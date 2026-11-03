@@ -1,5 +1,6 @@
 """Sonoff ZBM5 - Zigbee Switch Module."""
 
+from contextlib import suppress
 from typing import Any, Final
 
 import zigpy.types as t
@@ -11,7 +12,7 @@ from zigpy.zcl import (
     ClusterType,
 )
 from zigpy.zcl.clusters.general import OnOff
-from zigpy.zcl.foundation import BaseAttributeDefs, Status, ZCLAttributeDef
+from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, Status, ZCLAttributeDef
 
 from zhaquirks import LocalDataCluster
 from zhaquirks.builder import EntityPlatform, EntityType, QuirkBuilder
@@ -20,10 +21,14 @@ from zhaquirks.const import (
     BUTTON_1,
     BUTTON_2,
     BUTTON_3,
+    CLUSTER_ID,
     COMMAND,
     COMMAND_TOGGLE,
+    DOUBLE_PRESS,
     ENDPOINT_ID,
+    LONG_PRESS,
     SHORT_PRESS,
+    ZHA_SEND_EVENT,
 )
 
 
@@ -40,6 +45,22 @@ class SonoffDetachedRelayMask(t.bitmap8):
     Relay1 = 0b00000001
     Relay2 = 0b00000010
     Relay3 = 0b00000100
+
+
+class SonoffFastClickMask(t.bitmap8):
+    """fast click mask."""
+
+    Relay1 = 0b00000001
+    Relay2 = 0b00000010
+    Relay3 = 0b00000100
+
+
+class SonoffKeyAction(t.enum8):
+    """key action."""
+
+    Single_click = 0x01
+    Double_click = 0x02
+    Long_press = 0x03
 
 
 class SonoffCluster(CustomCluster):
@@ -59,6 +80,17 @@ class SonoffCluster(CustomCluster):
         detach_relay_mask = ZCLAttributeDef(
             id=0x0019,
             type=SonoffDetachedRelayMask,
+            manufacturer_code=None,
+        )
+        fast_click_mask = ZCLAttributeDef(
+            id=0x002B,
+            type=SonoffFastClickMask,
+            manufacturer_code=None,
+        )
+        key_action = ZCLAttributeDef(
+            id=0x0028,
+            type=SonoffKeyAction,
+            zcl_type=DataTypeId.uint8,
             manufacturer_code=None,
         )
 
@@ -82,11 +114,30 @@ class SonoffCluster(CustomCluster):
             return
         if event.attribute_id == self.AttributeDefs.detach_relay_mask.id:
             self.endpoint.sonoff_input_config.update_relay_states(event.value)
+        elif event.attribute_id == self.AttributeDefs.fast_click_mask.id:
+            self.endpoint.sonoff_input_config.update_fast_click_states(event.value)
+
+    def _update_attribute(self, attrid, value):
+        """Map key_action attribute updates into ZHA key events."""
+        if attrid == self.AttributeDefs.key_action.id:
+            with suppress(ValueError):
+                value = SonoffKeyAction(value).name
+
+        super()._update_attribute(attrid, value)
+
+        if attrid == self.AttributeDefs.key_action.id:
+            with suppress(Exception):
+                self.listener_event(ZHA_SEND_EVENT, value, {})
 
     async def apply_custom_configuration(self, *args, **kwargs):
         """Read detach_relay_mask during pairing to populate local relay states."""
         # XXX: We should have a quirks v2 API for adding attributes to ZCL_INIT_ATTRS
-        await self.read_attributes([self.AttributeDefs.detach_relay_mask.id])
+        await self.read_attributes(
+            [
+                self.AttributeDefs.detach_relay_mask.id,
+                self.AttributeDefs.fast_click_mask.id,
+            ]
+        )
 
 
 class SonoffInputConfigCluster(LocalDataCluster):
@@ -101,11 +152,20 @@ class SonoffInputConfigCluster(LocalDataCluster):
         relay_1_detached: Final = ZCLAttributeDef(id=0x0000, type=t.Bool)
         relay_2_detached: Final = ZCLAttributeDef(id=0x0001, type=t.Bool)
         relay_3_detached: Final = ZCLAttributeDef(id=0x0002, type=t.Bool)
+        relay_1_fast_click: Final = ZCLAttributeDef(id=0x0003, type=t.Bool)
+        relay_2_fast_click: Final = ZCLAttributeDef(id=0x0004, type=t.Bool)
+        relay_3_fast_click: Final = ZCLAttributeDef(id=0x0005, type=t.Bool)
 
     _RELAY_BITS: dict[int, int] = {
         AttributeDefs.relay_1_detached.id: SonoffDetachedRelayMask.Relay1,
         AttributeDefs.relay_2_detached.id: SonoffDetachedRelayMask.Relay2,
         AttributeDefs.relay_3_detached.id: SonoffDetachedRelayMask.Relay3,
+    }
+
+    _FAST_CLICK_BITS: dict[int, int] = {
+        AttributeDefs.relay_1_fast_click.id: SonoffFastClickMask.Relay1,
+        AttributeDefs.relay_2_fast_click.id: SonoffFastClickMask.Relay2,
+        AttributeDefs.relay_3_fast_click.id: SonoffFastClickMask.Relay3,
     }
 
     _DEFAULT_VALUES = {
@@ -119,24 +179,55 @@ class SonoffInputConfigCluster(LocalDataCluster):
         for attr_id, bit in self._RELAY_BITS.items():
             self._update_attribute(attr_id, bool(mask & bit))
 
+    def update_fast_click_states(self, mask: int) -> None:
+        """Update individual fast click states from a bitmap mask."""
+        for attr_id, bit in self._FAST_CLICK_BITS.items():
+            self._update_attribute(attr_id, bool(mask & bit))
+
     async def write_attributes(
         self,
         attributes: dict[str | int | ZCLAttributeDef, Any],
         **kwargs,
     ) -> list:
         """Translate per-relay writes into a mask write on real SonoffCluster."""
-        mask_attr_id = SonoffCluster.AttributeDefs.detach_relay_mask.id
-        mask = self.endpoint.sonoff_cluster.get(mask_attr_id, 0)
+        detach_mask_attr_id = SonoffCluster.AttributeDefs.detach_relay_mask.id
+        fast_click_mask_attr_id = SonoffCluster.AttributeDefs.fast_click_mask.id
+        mask = self.endpoint.sonoff_cluster.get(detach_mask_attr_id, 0)
+        fast_click_mask = self.endpoint.sonoff_cluster.get(fast_click_mask_attr_id, 0)
+
+        detach_changed = False
+        fast_click_changed = False
 
         for attr, value in attributes.items():
-            bit = self._RELAY_BITS.get(self.find_attribute(attr).id)
+            attr_id = self.find_attribute(attr).id
+            bit = self._RELAY_BITS.get(attr_id)
             if bit is not None:
-                if value:
-                    mask |= bit
-                else:
-                    mask &= ~bit
+                new_mask = (mask | bit) if value else (mask & ~bit)
+                if new_mask != mask:
+                    mask = new_mask
+                    detach_changed = True
+                continue
+            fast_click_bit = self._FAST_CLICK_BITS.get(attr_id)
+            if fast_click_bit is not None:
+                new_mask = (
+                    (fast_click_mask | fast_click_bit)
+                    if value
+                    else (fast_click_mask & ~fast_click_bit)
+                )
+                if new_mask != fast_click_mask:
+                    fast_click_mask = new_mask
+                    fast_click_changed = True
 
-        return await self.endpoint.sonoff_cluster.write_attributes({mask_attr_id: mask})
+        write_dict: dict[int, int] = {}
+        if detach_changed:
+            write_dict[detach_mask_attr_id] = mask
+        if fast_click_changed:
+            write_dict[fast_click_mask_attr_id] = fast_click_mask
+
+        if not write_dict:
+            return await super().write_attributes(attributes, **kwargs)
+
+        return await self.endpoint.sonoff_cluster.write_attributes(write_dict)
 
 
 # Base quirk for 1-channel device
@@ -146,11 +237,11 @@ zbm_1c_quirk = (
     .replaces(SonoffCluster)
     .adds(SonoffInputConfigCluster)
     .adds(OnOff, cluster_type=ClusterType.Client)
-    .prevent_default_entity_creation(
-        endpoint_id=1,
-        cluster_id=OnOff.cluster_id,
-        function=lambda entity: entity.device_class == "opening",
-    )
+    # .prevent_default_entity_creation(
+    #     endpoint_id=1,
+    #     cluster_id=OnOff.cluster_id,
+    #     function=lambda entity: entity.device_class == "opening",
+    # )
     .enum(
         SonoffCluster.AttributeDefs.work_mode.name,
         SonoffWorkMode,
@@ -167,8 +258,27 @@ zbm_1c_quirk = (
         fallback_name="Detach relay 1",
         translation_placeholders={"id": "1"},
     )
+    .switch(
+        SonoffInputConfigCluster.AttributeDefs.relay_1_fast_click.name,
+        SonoffInputConfigCluster.cluster_id,
+        translation_key="fast_click_id",
+        fallback_name="Fast click 1",
+        translation_placeholders={"id": "1"},
+    )
     .device_automation_triggers(
-        {(SHORT_PRESS, BUTTON_1): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: 1}}
+        {
+            (SHORT_PRESS, BUTTON_1): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: 1},
+            (DOUBLE_PRESS, BUTTON_1): {
+                CLUSTER_ID: SonoffCluster.cluster_id,
+                ENDPOINT_ID: 1,
+                COMMAND: "Double_click",
+            },
+            (LONG_PRESS, BUTTON_1): {
+                CLUSTER_ID: SonoffCluster.cluster_id,
+                ENDPOINT_ID: 1,
+                COMMAND: "Long_press",
+            },
+        }
     )
 )
 zbm_1c_quirk.add_to_registry()
@@ -177,12 +287,13 @@ zbm_2c_quirk = (
     zbm_1c_quirk.clone()
     .applies_to("SONOFF", "ZBM5-2C-80/86")
     .applies_to("SONOFF", "ZBM5-2C-120")
+    .replaces(SonoffCluster, endpoint_id=2)
     .adds(OnOff, endpoint_id=2, cluster_type=ClusterType.Client)
-    .prevent_default_entity_creation(
-        endpoint_id=2,
-        cluster_id=OnOff.cluster_id,
-        function=lambda entity: entity.device_class == "opening",
-    )
+    # .prevent_default_entity_creation(
+    #     endpoint_id=2,
+    #     cluster_id=OnOff.cluster_id,
+    #     function=lambda entity: entity.device_class == "opening",
+    # )
     .switch(
         SonoffInputConfigCluster.AttributeDefs.relay_2_detached.name,
         SonoffInputConfigCluster.cluster_id,
@@ -190,8 +301,27 @@ zbm_2c_quirk = (
         fallback_name="Detach relay 2",
         translation_placeholders={"id": "2"},
     )
+    .switch(
+        SonoffInputConfigCluster.AttributeDefs.relay_2_fast_click.name,
+        SonoffInputConfigCluster.cluster_id,
+        translation_key="fast_click_id",
+        fallback_name="Fast click 2",
+        translation_placeholders={"id": "2"},
+    )
     .device_automation_triggers(
-        {(SHORT_PRESS, BUTTON_2): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: 2}}
+        {
+            (SHORT_PRESS, BUTTON_2): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: 2},
+            (DOUBLE_PRESS, BUTTON_2): {
+                CLUSTER_ID: SonoffCluster.cluster_id,
+                ENDPOINT_ID: 2,
+                COMMAND: "Double_click",
+            },
+            (LONG_PRESS, BUTTON_2): {
+                CLUSTER_ID: SonoffCluster.cluster_id,
+                ENDPOINT_ID: 2,
+                COMMAND: "Long_press",
+            },
+        }
     )
 )
 zbm_2c_quirk.add_to_registry()
@@ -200,12 +330,13 @@ zbm_3c_quirk = (
     zbm_2c_quirk.clone()
     .applies_to("SONOFF", "ZBM5-3C-80/86")
     .applies_to("SONOFF", "ZBM5-3C-120")
+    .replaces(SonoffCluster, endpoint_id=3)
     .adds(OnOff, endpoint_id=3, cluster_type=ClusterType.Client)
-    .prevent_default_entity_creation(
-        endpoint_id=3,
-        cluster_id=OnOff.cluster_id,
-        function=lambda entity: entity.device_class == "opening",
-    )
+    # .prevent_default_entity_creation(
+    #     endpoint_id=3,
+    #     cluster_id=OnOff.cluster_id,
+    #     function=lambda entity: entity.device_class == "opening",
+    # )
     .switch(
         SonoffInputConfigCluster.AttributeDefs.relay_3_detached.name,
         SonoffInputConfigCluster.cluster_id,
@@ -213,8 +344,27 @@ zbm_3c_quirk = (
         fallback_name="Detach relay 3",
         translation_placeholders={"id": "3"},
     )
+    .switch(
+        SonoffInputConfigCluster.AttributeDefs.relay_3_fast_click.name,
+        SonoffInputConfigCluster.cluster_id,
+        translation_key="fast_click_id",
+        fallback_name="Fast click 3",
+        translation_placeholders={"id": "3"},
+    )
     .device_automation_triggers(
-        {(SHORT_PRESS, BUTTON_3): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: 3}}
+        {
+            (SHORT_PRESS, BUTTON_3): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: 3},
+            (DOUBLE_PRESS, BUTTON_3): {
+                CLUSTER_ID: SonoffCluster.cluster_id,
+                ENDPOINT_ID: 3,
+                COMMAND: "Double_click",
+            },
+            (LONG_PRESS, BUTTON_3): {
+                CLUSTER_ID: SonoffCluster.cluster_id,
+                ENDPOINT_ID: 3,
+                COMMAND: "Long_press",
+            },
+        }
     )
 )
 zbm_3c_quirk.add_to_registry()
