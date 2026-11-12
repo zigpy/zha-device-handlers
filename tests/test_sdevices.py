@@ -4,10 +4,11 @@ from unittest import mock
 
 import pytest
 from zigpy.profiles import zha
-from zigpy.zcl import ClusterType, foundation
+from zigpy.zcl import ClusterType, ReportingConfig, foundation
 from zigpy.zcl.clusters.closures import WindowCovering, WindowCoveringMode
-from zigpy.zcl.clusters.general import MultistateInput, OnOff
+from zigpy.zcl.clusters.general import DeviceTemperature, MultistateInput, OnOff
 from zigpy.zcl.clusters.homeautomation import Diagnostic
+from zigpy.zcl.clusters.smartenergy import Metering
 
 import zhaquirks
 from zhaquirks.builder.metadata import NumberMetadata, SwitchMetadata, ZCLEnumMetadata
@@ -25,6 +26,7 @@ from zhaquirks.sdevices import (
     SDevicesTwoButtonCluster,
     SDevicesWindowCoveringCluster,
 )
+from zhaquirks.sdevices.socket import _socket
 from zhaquirks.sdevices.switch import _single_button_switch, _two_button_switch
 
 zhaquirks.setup()
@@ -294,3 +296,75 @@ def test_existing_switch_extra_actions(
     cluster.add_listener(listener)
     cluster.update_attribute(PRESENT_VALUE, value)
     listener.zha_send_event.assert_called_once_with(action, {})
+
+
+def test_socket_emergency_flags_split_from_bitmap(zigpy_device_from_v2_quirk):
+    """The emergency bitmap is split into per-flag attributes on attribute update."""
+    device = zigpy_device_from_v2_quirk("SDevices", "SBDV-00202")
+    cluster = device.endpoints[1].sdevices_cluster
+
+    # one flag at a time -> only that flag's synthetic attribute flips
+    for attr_name, bitmap in (
+        ("emergency_overvoltage", 0x01),
+        ("emergency_undervoltage", 0x02),
+        ("emergency_overcurrent", 0x04),
+        ("emergency_overheat", 0x08),
+        ("emergency_no_data", 0x20),
+        ("emergency_wrong_data", 0x40),
+    ):
+        cluster.update_attribute(0x3001, bitmap)
+        assert cluster.get(attr_name) is True
+        others = {
+            "emergency_overvoltage",
+            "emergency_undervoltage",
+            "emergency_overcurrent",
+            "emergency_overheat",
+            "emergency_no_data",
+            "emergency_wrong_data",
+        } - {attr_name}
+        assert all(cluster.get(other) is False for other in others)
+
+    # all flags at once -> all set
+    cluster.update_attribute(0x3001, 0x6F)
+    assert all(
+        cluster.get(n) is True
+        for n in (
+            "emergency_overvoltage",
+            "emergency_undervoltage",
+            "emergency_overcurrent",
+            "emergency_overheat",
+            "emergency_no_data",
+            "emergency_wrong_data",
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_optional_metering_keeps_firmware_reporting(
+    zigpy_device_from_v2_quirk,
+):
+    """Energy setup binds and reads scaling without reprogramming reports."""
+    device = zigpy_device_from_v2_quirk(
+        "SDevices",
+        "SBDV-00202",
+        cluster_ids={1: {Metering.cluster_id: ClusterType.Server}},
+    )
+    cluster = device.endpoints[1].in_clusters[Metering.cluster_id]
+    cluster.bind = mock.AsyncMock()
+    cluster.read_attributes = mock.AsyncMock()
+    cluster._configure_reporting = mock.AsyncMock()
+
+    await cluster.apply_custom_configuration()
+    cluster.bind.assert_awaited_once()
+    cluster.read_attributes.assert_awaited_once_with(["multiplier", "divisor"])
+
+    attribute = Metering.AttributeDefs.current_summ_delivered
+    result = await cluster.configure_reporting_multiple(
+        {
+            attribute: ReportingConfig(
+                min_interval=1, max_interval=2, reportable_change=1
+            )
+        }
+    )
+    assert result == {attribute: foundation.Status.SUCCESS}
+    cluster._configure_reporting.assert_not_awaited()
