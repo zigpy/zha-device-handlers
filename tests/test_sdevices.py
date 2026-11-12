@@ -3,7 +3,7 @@
 from unittest import mock
 
 import pytest
-from zigpy.profiles import zha
+from zigpy.profiles import zha as zha_profile
 from zigpy.zcl import ClusterType, ReportingConfig, foundation
 from zigpy.zcl.clusters.closures import WindowCovering, WindowCoveringMode
 from zigpy.zcl.clusters.general import DeviceTemperature, MultistateInput, OnOff
@@ -11,37 +11,103 @@ from zigpy.zcl.clusters.homeautomation import Diagnostic
 from zigpy.zcl.clusters.hvac import Thermostat, UserInterface
 from zigpy.zcl.clusters.smartenergy import Metering
 
+from tests.common import ButtonEventRecorder
 import zhaquirks
-from zhaquirks.builder.metadata import NumberMetadata, SwitchMetadata, ZCLEnumMetadata
 from zhaquirks.clusters import CustomCluster
-from zhaquirks.const import (
-    BUTTON_1,
-    BUTTON_2,
-    COMMAND,
-    DOUBLE_PRESS,
-    LONG_PRESS,
-    SHORT_PRESS,
-)
 from zhaquirks.sdevices import (
     SDevicesButtonCluster,
     SDevicesCluster,
     SDevicesDeviceTemperatureCluster,
-    SDevicesMeteringCluster,
+    SDevicesNewButtonCluster,
     SDevicesOnOffCluster,
     SDevicesTwoButtonCluster,
-    SDevicesWindowCoveringCluster,
 )
-from zhaquirks.sdevices.socket import _socket
-from zhaquirks.sdevices.switch import _single_button_switch, _two_button_switch
-from zhaquirks.sdevices.thermostat import (
-    SDevicesProgrammingOperationMode,
-    SDevicesThermostatCluster,
-    _thermostat,
-)
+from zhaquirks.sdevices.thermostat import SDevicesThermostatCluster
 
 zhaquirks.setup()
 
 PRESENT_VALUE = MultistateInput.AttributeDefs.present_value.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", ("SBDV-00196", "SBDV-00197", "SBDV-00301"))
+async def test_single_button_event_entity(model, zigpy_device_from_v2_quirk):
+    """The working input fires standard events; only observed release is exposed."""
+    device = zigpy_device_from_v2_quirk(
+        "SDevices",
+        model,
+        cluster_ids={1: {MultistateInput.cluster_id: ClusterType.Server}},
+    )
+    recorder = await ButtonEventRecorder.create(device)
+    expected_types = ["single_press", "multi_press", "long_press_start"]
+    if model == "SBDV-00197":
+        expected_types.append("long_press_end")
+    assert recorder.event_types() == {"button_1": expected_types}
+
+    cluster = device.endpoints[1].multistate_input
+    for value in (1, 2, 0, 0, 255):
+        cluster.update_attribute(PRESENT_VALUE, value)
+    expected_events = [
+        ("button_1", "single_press"),
+        ("button_1", "multi_press", {"press_count": 2}),
+        ("button_1", "long_press_start"),
+        ("button_1", "long_press_start"),
+    ]
+    if model == "SBDV-00197":
+        expected_events.append(("button_1", "long_press_end"))
+    assert recorder.pop() == expected_events
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", ("SBDV-00199", "SBDV-00200", "SBDV-00302"))
+async def test_two_channel_button_event_entities(model, zigpy_device_from_v2_quirk):
+    """Each switch channel gets its own event; unobserved release stays out."""
+    device = zigpy_device_from_v2_quirk(
+        "SDevices",
+        model,
+        cluster_ids={
+            1: {MultistateInput.cluster_id: ClusterType.Server},
+            2: {MultistateInput.cluster_id: ClusterType.Server},
+        },
+    )
+    for endpoint_id in (1, 2):
+        device.endpoints[endpoint_id].profile_id = zha_profile.PROFILE_ID
+    recorder = await ButtonEventRecorder.create(device)
+    assert recorder.event_types() == {
+        "button_1": ["single_press", "multi_press", "long_press_start"],
+        "button_2": ["single_press", "multi_press", "long_press_start"],
+    }
+    assert recorder.entities["button_1"].child_device.id == "1"
+    assert recorder.entities["button_2"].child_device.id == "2"
+
+    for endpoint_id in (1, 2):
+        cluster = device.endpoints[endpoint_id].multistate_input
+        assert isinstance(cluster, (SDevicesTwoButtonCluster, SDevicesNewButtonCluster))
+        for value in (1, 2, 0, 255):
+            cluster.update_attribute(PRESENT_VALUE, value)
+    assert recorder.pop() == [
+        ("button_1", "single_press"),
+        ("button_1", "multi_press", {"press_count": 2}),
+        ("button_1", "long_press_start"),
+        ("button_2", "single_press"),
+        ("button_2", "multi_press", {"press_count": 2}),
+        ("button_2", "long_press_start"),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", ("SBDV-00199", "SBDV-00200", "SBDV-00302"))
+async def test_cover_mode_has_no_button_event_entities(
+    model, zigpy_device_from_v2_quirk
+):
+    """Cover signatures without MultistateInput do not expose inert buttons."""
+    device = zigpy_device_from_v2_quirk(
+        "SDevices",
+        model,
+        cluster_ids={3: {WindowCovering.cluster_id: ClusterType.Server}},
+    )
+    recorder = await ButtonEventRecorder.create(device)
+    assert recorder.event_types() == {}
 
 
 def _make_thermostat(zigpy_device_from_v2_quirk) -> SDevicesThermostatCluster:
@@ -827,3 +893,36 @@ async def test_thermostat_suppresses_configure_reporting(
 
     assert result == {attribute: foundation.Status.SUCCESS}
     cluster._configure_reporting.assert_not_awaited()
+
+
+@pytest.mark.parametrize("endpoint_id", (1, 2, 4, 5))
+def test_new_switch_generation_actions(endpoint_id, zigpy_device_from_v2_quirk):
+    """New button endpoints emit every converter action with the right channel."""
+    model = "SBDV-00301" if endpoint_id == 1 else "SBDV-00302"
+    device = zigpy_device_from_v2_quirk(
+        "SDevices",
+        model,
+        cluster_ids={endpoint_id: {MultistateInput.cluster_id: ClusterType.Server}},
+    )
+    cluster = device.endpoints[endpoint_id].multistate_input
+    listener = mock.MagicMock()
+    cluster.add_listener(listener)
+    expected_endpoint = endpoint_id - 3 if endpoint_id in (4, 5) else endpoint_id
+    for value, action in (
+        (0, "hold"),
+        (1, "single"),
+        (2, "double"),
+        (4, "both"),
+        (5, "on"),
+        (6, "off"),
+        (255, "hold_release"),
+    ):
+        cluster.update_attribute(PRESENT_VALUE, value)
+        expected_action = (
+            "both" if action == "both" else f"{action}_switch_{expected_endpoint}"
+        )
+        listener.zha_send_event.assert_called_with(expected_action, {})
+
+    listener.zha_send_event.reset_mock()
+    cluster.update_attribute(PRESENT_VALUE, 3)
+    listener.zha_send_event.assert_not_called()
