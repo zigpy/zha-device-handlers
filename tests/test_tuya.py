@@ -2272,3 +2272,17 @@ async def test_ts000f_attribute_report(
     attr_id = onoff_cluster.attributes_by_name[attribute].id
     assert listener.attribute_updates == [(attr_id, expected_value)]
     assert isinstance(listener.attribute_updates[0][1], type(expected_value))
+
+@pytest.mark.parametrize(
+    "manufacturer,model",
+    [
+        ("_TZE2841000000_sonkaxrd", "TS0601"),
+        ("_TZE284_sonkaxrd", "TS0601"),
+    ],
+)
+async def test_nous_e12_co_sensor(zigpy_device_from_v2_quirk, manufacturer, model):
+    """Test NOUS E12 carbon monoxide sensor."""
+    device = zigpy_device_from_v2_quirk(manufacturer, model)
+    assert device is not None
+
+
