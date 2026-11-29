@@ -19,6 +19,10 @@ Device specific behaviour handled here:
     exposed as the text attribute "schedule" in the Zigbee2MQTT format
     "06:00/20.5 08:00/15 ... (8 periods)" and shown as a sensor. It can be written with
     the zha.set_zigbee_cluster_attribute action. The device does not report it on its own.
+  * Writes are not cached. The attributes change only when the thermostat reports the
+    datapoint back, which it does for every write it applies. A switched off X5H sends no
+    reports at all, so an optimistic cache hid lost writes (see DeviceConfirmedWrites).
+    The schedule is the exception, the device never reports it.
   * The generic thermostat sensors pi_heating_demand, setpoint_change_source and
     setpoint_change_source_timestamp are not created, the device has no such datapoints.
 """
@@ -30,11 +34,13 @@ from typing import Any
 
 from zigpy.profiles import zha
 import zigpy.types as t
+from zigpy.typing import UNDEFINED, UndefinedType
 from zigpy.zcl import foundation
 from zigpy.zcl.clusters.hvac import RunningState, Thermostat
 
 from zhaquirks.builder import EntityType, UnitOfTemperature
 from zhaquirks.tuya import (
+    TUYA_MCU_COMMAND,
     TUYA_SET_TIME,
     TuyaCommand,
     TuyaData,
@@ -42,7 +48,7 @@ from zhaquirks.tuya import (
     TuyaTimePayload,
 )
 from zhaquirks.tuya.builder import TuyaQuirkBuilder, TuyaTemperatureMeasurement
-from zhaquirks.tuya.mcu import DPToAttributeMapping, TuyaMCUCluster
+from zhaquirks.tuya.mcu import DPToAttributeMapping, TuyaClusterData, TuyaMCUCluster
 from zhaquirks.tuya.tuya_trv import TuyaThermostatV2
 
 SCHEDULE_DP = 30
@@ -139,8 +145,60 @@ def signed16(value: int) -> int:
     return value
 
 
-class X5HManufCluster(TuyaMCUCluster):
+class DeviceConfirmedWrites:
+    """Send datapoint writes without caching the written value.
+
+    The generic Tuya MCU clusters cache a written value right away, although the
+    datapoint is sent without waiting for any reply. The X5H answers every write
+    it applies with a report of the datapoint, and it sends nothing at all while it
+    is switched off. A lost write, for example "heat" sent while the mesh recovers
+    from a power cut, then showed the thermostat as heating in Home Assistant while
+    it stayed off, with a frozen temperature. Here the value is cached only from
+    the device report, as the Zigbee2MQTT converter does, so the entities always
+    show what the thermostat really uses.
+    """
+
+    async def write_attributes(
+        self,
+        attributes: dict[str | int | foundation.ZCLAttributeDef, Any],
+        manufacturer: int | UndefinedType | None = UNDEFINED,
+        **kwargs,
+    ) -> list[list[foundation.WriteAttributesStatusRecord]]:
+        """Send the datapoints, the device report updates the attributes."""
+        for record in self._write_attr_records(attributes):
+            self.debug("write_attributes --> record: %s", record)
+            self.endpoint.device.command_bus.listener_event(
+                TUYA_MCU_COMMAND,
+                TuyaClusterData(
+                    endpoint_id=self.endpoint.endpoint_id,
+                    cluster_name=self.ep_attribute,
+                    cluster_attr=self.attributes[record.attrid].name,
+                    attr_value=record.value.value,
+                    expect_reply=False,
+                    manufacturer=manufacturer,
+                ),
+            )
+        return [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
+
+
+class X5HManufCluster(DeviceConfirmedWrites, TuyaMCUCluster):
     """Tuya MCU cluster with the X5H clock compensation and the raw schedule write."""
+
+    def tuya_mcu_command(self, cluster_data: TuyaClusterData) -> None:
+        """Send the datapoints without caching the value, see DeviceConfirmedWrites."""
+        tuya_commands = self.from_cluster_data(cluster_data)
+        if not tuya_commands:
+            self.warning("no MCU command for data %s", cluster_data)
+            return
+        for tuya_command in tuya_commands:
+            self.create_catching_task(
+                self.command(
+                    self.mcu_write_command,
+                    tuya_command,
+                    expect_reply=cluster_data.expect_reply,
+                    manufacturer=cluster_data.manufacturer,
+                )
+            )
 
     _last_time_sync: float = 0.0
 
@@ -210,7 +268,7 @@ class X5HManufCluster(TuyaMCUCluster):
         return result
 
 
-class X5HThermostat(TuyaThermostatV2):
+class X5HThermostat(DeviceConfirmedWrites, TuyaThermostatV2):
     """Thermostat cluster with the X5H setpoint range (5 to 60 C)."""
 
     _CONSTANT_ATTRIBUTES = {

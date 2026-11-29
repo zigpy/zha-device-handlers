@@ -157,6 +157,62 @@ async def test_setpoint_write_rounds(x5h):
     assert datapoint.data.payload == 215
 
 
+@pytest.mark.parametrize(
+    ("cluster_name", "attributes", "dp", "payload"),
+    [
+        ("thermostat", {"system_mode": Thermostat.SystemMode.Heat}, 1, True),
+        ("thermostat", {"occupied_heating_setpoint": 2350}, 16, 235),
+        ("tuya_manufacturer", {"local_temperature_calibration": -72}, 27, -72),
+        ("tuya_manufacturer", {"sensor_selection": 1}, 43, 1),
+    ],
+)
+async def test_write_waits_for_device_report(
+    x5h, cluster_name, attributes, dp, payload
+):
+    """A write is sent but not cached, only the device report updates the attribute."""
+    ep = x5h.endpoints[1]
+    cluster = getattr(ep, cluster_name)
+    (name,) = attributes
+    before = cluster.get(name)
+    listener = ClusterListener(cluster)
+    with mock.patch.object(
+        ep, "request", return_value=foundation.Status.SUCCESS
+    ) as request:
+        result = await cluster.write_attributes(attributes)
+        await wait_for_zigpy_tasks()
+
+    assert result == [
+        [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]
+    ]
+    (datapoint,) = sent_datapoints(ep.tuya_manufacturer, request)
+    assert datapoint.dp == dp
+    assert datapoint.data.payload == payload
+    assert cluster.get(name) == before
+    assert listener.attribute_updates == []
+
+
+async def test_lost_mode_write_keeps_off(x5h):
+    """A heat write that the switched off thermostat never applies leaves the mode off."""
+    ep = x5h.endpoints[1]
+    mcu = ep.tuya_manufacturer
+    hdr, data = mcu.deserialize(b"\t\x13\x02\x00\x06\x01\x01\x00\x01\x00")  # dp 1 off
+    with mock.patch.object(mcu, "send_time"):
+        mcu.handle_cluster_request(hdr, data)
+    assert ep.thermostat.get("system_mode") == Thermostat.SystemMode.Off
+
+    with mock.patch.object(ep, "request", return_value=foundation.Status.SUCCESS):
+        await ep.thermostat.write_attributes(
+            {"system_mode": Thermostat.SystemMode.Heat}
+        )
+        await wait_for_zigpy_tasks()
+    assert ep.thermostat.get("system_mode") == Thermostat.SystemMode.Off
+
+    hdr, data = mcu.deserialize(b"\t\x14\x02\x00\x07\x01\x01\x00\x01\x01")  # dp 1 on
+    with mock.patch.object(mcu, "send_time"):
+        mcu.handle_cluster_request(hdr, data)
+    assert ep.thermostat.get("system_mode") == Thermostat.SystemMode.Heat
+
+
 async def test_schedule_write(x5h):
     """The schedule text is sent as the raw DP 30."""
     ep = x5h.endpoints[1]
