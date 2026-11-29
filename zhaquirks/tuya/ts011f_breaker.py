@@ -47,6 +47,7 @@ from typing import Any, Final
 
 from zha.quirks import TUYA_PLUG_ONOFF
 import zigpy.types as t
+from zigpy.typing import UNDEFINED, UndefinedType
 from zigpy.zcl import foundation
 from zigpy.zcl.foundation import (
     BaseAttributeDefs,
@@ -74,12 +75,57 @@ from zhaquirks.tuya.builder import TuyaQuirkBuilder
 
 _LOGGER = logging.getLogger(__name__)
 
-CMD_OPTIONS_2: Final = 0xE6  # temperature, power
-CMD_OPTIONS_3: Final = 0xE7  # over-current, over-voltage, under-voltage
 PROTECTION_CLUSTER_ID: Final = 0xFC70  # local cluster, never sent on the wire
 REFRESH_COOLDOWN: Final = 30.0  # seconds a successful refresh stays fresh
 REPORT_TIMEOUT: Final = 5.0  # seconds to wait for the breaker's report
 RAW_PAYLOAD: Final = {"data": t.Bytes}
+
+
+class TongouThresholdCluster(TuyaZBExternalSwitchTypeCluster):
+    """Cluster 0xE001: stock external switch type attribute plus protection commands."""
+
+    class ServerCommandDefs(BaseCommandDefs):
+        """Commands to the breaker: one record to write, empty payload to query."""
+
+        set_options_2: Final = ZCLCommandDef(id=0xE6, schema=RAW_PAYLOAD)
+        set_options_3: Final = ZCLCommandDef(id=0xE7, schema=RAW_PAYLOAD)
+
+    class ClientCommandDefs(BaseCommandDefs):
+        """Reports from the breaker: every record of the group."""
+
+        options_2_report: Final = ZCLCommandDef(id=0xE6, schema=RAW_PAYLOAD)
+        options_3_report: Final = ZCLCommandDef(id=0xE7, schema=RAW_PAYLOAD)
+
+    async def send_options(self, command_id: int, payload: bytes = b"") -> None:
+        """Send a write (one record) or a query (no payload) to the breaker."""
+        reply = await self.command(command_id, payload)
+        client_cmds = TongouThresholdCluster.ClientCommandDefs
+        expected_schema = (
+            client_cmds.options_2_report.schema
+            if command_id == self.ServerCommandDefs.set_options_2.id
+            else client_cmds.options_3_report.schema
+        )
+        if isinstance(reply, expected_schema):
+            self._deliver_report(command_id, reply.data)
+
+    def handle_cluster_request(
+        self,
+        hdr: foundation.ZCLHeader,
+        args: Any,
+        *,
+        dst_addressing: t.AddrMode | None = None,
+    ) -> None:
+        """Forward settings reports to the protection cluster."""
+        if hdr.command_id in (
+            self.ClientCommandDefs.options_2_report.id,
+            self.ClientCommandDefs.options_3_report.id,
+        ):
+            self._deliver_report(hdr.command_id, args.data)
+        super().handle_cluster_request(hdr, args, dst_addressing=dst_addressing)
+
+    def _deliver_report(self, command_id: int, data: bytes) -> None:
+        """Hand a report's payload to the protection cluster."""
+        self.endpoint.tongou_protection.report_received(command_id, bytes(data))
 
 
 @dataclass(frozen=True)
@@ -105,7 +151,7 @@ class Setting:
 SETTINGS: Final = (
     Setting(
         1,
-        CMD_OPTIONS_3,
+        TongouThresholdCluster.ServerCommandDefs.set_options_3.id,
         "over_current",
         1,
         65,
@@ -114,7 +160,7 @@ SETTINGS: Final = (
     ),
     Setting(
         3,
-        CMD_OPTIONS_3,
+        TongouThresholdCluster.ServerCommandDefs.set_options_3.id,
         "over_voltage",
         90,
         265,
@@ -123,7 +169,7 @@ SETTINGS: Final = (
     ),
     Setting(
         4,
-        CMD_OPTIONS_3,
+        TongouThresholdCluster.ServerCommandDefs.set_options_3.id,
         "under_voltage",
         75,
         220,
@@ -132,7 +178,7 @@ SETTINGS: Final = (
     ),
     Setting(
         5,
-        CMD_OPTIONS_2,
+        TongouThresholdCluster.ServerCommandDefs.set_options_2.id,
         "temperature",
         40,
         100,
@@ -141,7 +187,7 @@ SETTINGS: Final = (
     ),
     Setting(
         7,
-        CMD_OPTIONS_2,
+        TongouThresholdCluster.ServerCommandDefs.set_options_2.id,
         "power",
         1,
         26,
@@ -163,50 +209,6 @@ def decode_records(data: bytes) -> Iterator[tuple[int, bool, int]]:
     for offset in range(0, len(data) - 3, 4):
         sid, enabled = data[offset], data[offset + 1]
         yield sid, bool(enabled), int.from_bytes(data[offset + 2 : offset + 4], "big")
-
-
-class TongouThresholdCluster(TuyaZBExternalSwitchTypeCluster):
-    """Cluster 0xE001: stock external switch type attribute plus protection commands."""
-
-    class ServerCommandDefs(BaseCommandDefs):
-        """Commands to the breaker: one record to write, empty payload to query."""
-
-        set_options_2: Final = ZCLCommandDef(id=CMD_OPTIONS_2, schema=RAW_PAYLOAD)
-        set_options_3: Final = ZCLCommandDef(id=CMD_OPTIONS_3, schema=RAW_PAYLOAD)
-
-    class ClientCommandDefs(BaseCommandDefs):
-        """Reports from the breaker: every record of the group."""
-
-        options_2_report: Final = ZCLCommandDef(id=CMD_OPTIONS_2, schema=RAW_PAYLOAD)
-        options_3_report: Final = ZCLCommandDef(id=CMD_OPTIONS_3, schema=RAW_PAYLOAD)
-
-    async def send_options(self, command_id: int, payload: bytes = b"") -> None:
-        """Send a write (one record) or a query (no payload) to the breaker."""
-        reply = await self.command(command_id, payload)
-        client_cmds = TongouThresholdCluster.ClientCommandDefs
-        expected_schema = (
-            client_cmds.options_2_report.schema
-            if command_id == CMD_OPTIONS_2
-            else client_cmds.options_3_report.schema
-        )
-        if isinstance(reply, expected_schema):
-            self._deliver_report(command_id, reply.data)
-
-    def handle_cluster_request(
-        self,
-        hdr: foundation.ZCLHeader,
-        args: Any,
-        *,
-        dst_addressing: t.AddrMode | None = None,
-    ) -> None:
-        """Forward settings reports to the protection cluster."""
-        if hdr.command_id in (CMD_OPTIONS_2, CMD_OPTIONS_3):
-            self._deliver_report(hdr.command_id, args.data)
-        super().handle_cluster_request(hdr, args, dst_addressing=dst_addressing)
-
-    def _deliver_report(self, command_id: int, data: bytes) -> None:
-        """Hand a report's payload to the protection cluster."""
-        self.endpoint.tongou_protection.report_received(command_id, bytes(data))
 
 
 class TongouProtectionCluster(LocalDataCluster):
@@ -241,12 +243,13 @@ class TongouProtectionCluster(LocalDataCluster):
         """Initialize synchronization primitives for serializing breaker access."""
         super().__init__(*args, **kwargs)
         self._lock = asyncio.Lock()
-        self._report_arrived = {
-            CMD_OPTIONS_2: asyncio.Event(),
-            CMD_OPTIONS_3: asyncio.Event(),
+        self._report_arrived: dict[int, asyncio.Event] = {
+            TongouThresholdCluster.ClientCommandDefs.options_2_report.id: asyncio.Event(),
+            TongouThresholdCluster.ClientCommandDefs.options_3_report.id: asyncio.Event(),
         }
-        self._refresh_task: asyncio.Task[None] | None = None
-        self._last_refresh = float("-inf")
+        self._last_refresh: dict[int, float] = dict.fromkeys(
+            self._report_arrived, float("-inf")
+        )
 
     def report_received(self, command_id: int, data: bytes) -> None:
         """Store every setting decoded from a breaker report."""
@@ -293,25 +296,74 @@ class TongouProtectionCluster(LocalDataCluster):
                 f"no report from the breaker after command 0x{command_id:02X}"
             ) from None
 
-    async def _refresh(self) -> None:
-        """Query both option groups so cached attributes match the breaker."""
-        async with self._lock:
+    def _resolve_attributes(
+        self, attributes: list[int | str | foundation.ZCLAttributeDef]
+    ) -> list[ZCLAttributeDef]:
+        """Resolve requested attribute identifiers to known attribute definitions."""
+        resolved: list[ZCLAttributeDef] = []
+        for attribute in attributes:
             try:
-                for command_id in (CMD_OPTIONS_3, CMD_OPTIONS_2):
+                resolved.append(self.find_attribute(attribute))
+            except KeyError:
+                continue
+        return resolved
+
+    def _command_ids_for(self, attr_defs: list[ZCLAttributeDef]) -> list[int]:
+        """Return the unique option group command IDs needed for the given attributes."""
+        command_ids: list[int] = []
+        for attr_def in attr_defs:
+            name, _, _ = attr_def.name.rpartition("_")
+            setting = SETTINGS_BY_NAME.get(name)
+            if setting is not None and setting.command_id not in command_ids:
+                command_ids.append(setting.command_id)
+        return command_ids
+
+    async def _refresh_groups(self, command_ids: list[int]) -> None:
+        """Query stale option groups so cached attributes match the breaker."""
+        async with self._lock:
+            now = time.monotonic()
+            for command_id in command_ids:
+                if now - self._last_refresh[command_id] < REFRESH_COOLDOWN:
+                    continue
+                try:
                     await self._exchange(command_id)
-            except Exception as exc:  # noqa: BLE001
-                _LOGGER.warning("Tongou breaker: reading settings failed: %r", exc)
-            else:
-                self._last_refresh = time.monotonic()
+                except Exception as exc:  # noqa: BLE001
+                    _LOGGER.warning(
+                        "Tongou breaker: reading settings (0x%02X) failed: %r",
+                        command_id,
+                        exc,
+                    )
+                else:
+                    self._last_refresh[command_id] = time.monotonic()
 
     async def read_attributes(
-        self, attributes: list[int | str], *args: Any, **kwargs: Any
+        self,
+        attributes: list[int | str | foundation.ZCLAttributeDef],
+        allow_cache: bool = False,
+        only_cache: bool = False,
+        manufacturer: int | UndefinedType | None = UNDEFINED,
+        **kwargs: Any,
     ) -> Any:
-        """Return cached attributes and trigger a background refresh if stale."""
-        refreshing = self._refresh_task is not None and not self._refresh_task.done()
-        if not refreshing and time.monotonic() - self._last_refresh >= REFRESH_COOLDOWN:
-            self._refresh_task = asyncio.create_task(self._refresh())
-        return await super().read_attributes(attributes, *args, **kwargs)
+        """Return attributes, querying stale option groups from the breaker."""
+        if not only_cache:
+            attr_defs = self._resolve_attributes(attributes)
+            needed = [
+                command_id
+                for command_id in self._command_ids_for(attr_defs)
+                if time.monotonic() - self._last_refresh[command_id] >= REFRESH_COOLDOWN
+            ]
+            if needed and (
+                not allow_cache
+                or any(self.get(attr_def.id) is None for attr_def in attr_defs)
+            ):
+                await self._refresh_groups(needed)
+        return await super().read_attributes(
+            attributes,
+            allow_cache=allow_cache,
+            only_cache=only_cache,
+            manufacturer=manufacturer,
+            **kwargs,
+        )
 
     async def _write(self, attribute_name: str, new_value: Any) -> None:
         """Modify one component of a setting and wait for hardware confirmation."""
@@ -349,8 +401,8 @@ class TongouProtectionCluster(LocalDataCluster):
 
     async def write_attributes(
         self,
-        attributes: dict[str | int, Any],
-        manufacturer: int | t.uint16_t | None = None,
+        attributes: dict[str | int | foundation.ZCLAttributeDef, Any],
+        manufacturer: int | UndefinedType | None = UNDEFINED,
         **kwargs: Any,
     ) -> list[list[foundation.WriteAttributesStatusRecord]]:
         """Write attributes to the breaker as 0xE6/0xE7 commands."""
