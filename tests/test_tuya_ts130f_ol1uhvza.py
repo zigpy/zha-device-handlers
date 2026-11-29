@@ -1,7 +1,6 @@
 """Test position handling for TS130F _TZ3210_ol1uhvza firmware 0x81."""
 
 import asyncio
-import json
 from unittest import mock
 
 import pytest
@@ -10,7 +9,6 @@ from zigpy.zcl import foundation
 from zigpy.zcl.clusters.closures import WindowCovering
 from zigpy.zcl.clusters.general import Ota
 
-from tests.zha_helpers import DEVICES_DIR
 from zhaquirks.tuya import ts130f_ol1uhvza
 from zhaquirks.tuya.ts130f import (
     ATTR_CURRENT_POSITION_LIFT_PERCENTAGE,
@@ -22,25 +20,12 @@ from zhaquirks.tuya.ts130f_ol1uhvza import MOVING_STATE, MotorState
 
 @pytest.fixture
 def cover_cluster(zigpy_device_from_quirk):
-    """Create the quirked cover using the diagnostic model and OTA version."""
-    diagnostic = json.loads(
-        (DEVICES_DIR / "tuya-ts130f-ol1uhvza-0x00000081.json").read_text()
-    )
+    """Create a cover with the tested model and OTA version."""
     device = zigpy_device_from_quirk(TuyaTS130FTOGP, apply_quirk=False)
-    device.manufacturer = diagnostic["manufacturer"]
-    device.model = diagnostic["model"]
-    ota_attributes = next(
-        cluster["attributes"]
-        for cluster in diagnostic["endpoints"]["1"]["out_clusters"]
-        if int(cluster["cluster_id"], 16) == Ota.cluster_id
-    )
-    version = next(
-        attr["value"]
-        for attr in ota_attributes
-        if attr["name"] == "current_file_version"
-    )
+    device.manufacturer = "_TZ3210_ol1uhvza"
+    device.model = "TS130F"
     device.endpoints[1].out_clusters[Ota.cluster_id].update_attribute(
-        Ota.AttributeDefs.current_file_version.id, version
+        Ota.AttributeDefs.current_file_version.id, 0x81
     )
     cover = DEVICE_REGISTRY.resolve(device).endpoints[1].window_covering
     cover.send_default_rsp = mock.MagicMock()
@@ -125,6 +110,41 @@ async def test_restart_of_motion_cancels_previous_position_write(
     )
 
 
+async def test_final_report_wins_over_stale_idle_value_near_open(
+    cover_cluster, writeback
+):
+    """Prefer a separate 97% report over 100% carried by the idle frame."""
+    _report(cover_cluster, motor=MotorState.OPENING, position=95)
+    _report(cover_cluster, position=97)
+    _report(cover_cluster, motor=MotorState.IDLE, position=100)
+    _report(cover_cluster, position=97)
+    await asyncio.wait_for(writeback.wait(), timeout=2)
+
+    cover_cluster.write_attributes.assert_awaited_once_with(
+        {ATTR_CURRENT_POSITION_LIFT_PERCENTAGE: 97}, update_cache=False
+    )
+
+
+async def test_new_motion_prevents_already_scheduled_write(cover_cluster, writeback):
+    """Skip a pending position write if movement restarted before it ran."""
+    _report(cover_cluster, motor=MotorState.OPENING, position=75)
+    await cover_cluster._write_position(69)
+    cover_cluster.write_attributes.assert_not_awaited()
+    cover_cluster.read_attributes.assert_not_awaited()
+
+
+async def test_failed_write_does_not_read_position(cover_cluster, writeback, caplog):
+    """Report a rejected lift write and keep the reported position."""
+    rejected = foundation.WriteAttributesStatusRecord(status=foundation.Status.FAILURE)
+    cover_cluster.write_attributes.return_value = [[rejected]]
+
+    await cover_cluster._write_position(69)
+
+    cover_cluster.write_attributes.assert_awaited_once()
+    cover_cluster.read_attributes.assert_not_awaited()
+    assert "TS130F rejected the lift position write" in caplog.text
+
+
 async def test_repeated_intermediate_position_shares_one_transmission(cover_cluster):
     """Coalesce duplicates during and immediately after a Zigbee exchange."""
     command = CMD_GO_TO_LIFT_PERCENTAGE
@@ -148,6 +168,37 @@ async def test_repeated_intermediate_position_shares_one_transmission(cover_clus
         first_response, duplicate_response = await asyncio.gather(first, duplicate)
         assert first_response == duplicate_response == response
         assert await cover_cluster.command(command, 80) == response
+        send.assert_awaited_once_with(command, 20)
+
+
+async def test_cancelled_first_caller_keeps_shared_position_transmission(cover_cluster):
+    """Cancelling the first caller leaves its send available to other callers."""
+    command = CMD_GO_TO_LIFT_PERCENTAGE
+    response = (command, foundation.Status.SUCCESS)
+    started = asyncio.Event()
+    release_response = asyncio.Event()
+
+    async def transmit(*args, **kwargs):
+        started.set()
+        await release_response.wait()
+        return response
+
+    with mock.patch.object(
+        WindowCovering, "command", new=mock.AsyncMock(side_effect=transmit)
+    ) as send:
+        first = asyncio.create_task(cover_cluster.command(command, 80))
+        await asyncio.wait_for(started.wait(), timeout=2)
+        duplicate = asyncio.create_task(cover_cluster.command(command, 80))
+        await asyncio.sleep(0)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+
+        third = asyncio.create_task(cover_cluster.command(command, 80))
+        await asyncio.sleep(0)
+        release_response.set()
+        duplicate_response, third_response = await asyncio.gather(duplicate, third)
+        assert duplicate_response == third_response == response
         send.assert_awaited_once_with(command, 20)
 
 

@@ -3,7 +3,6 @@
 import asyncio
 from enum import IntEnum
 import logging
-import math
 from typing import Any
 
 import zigpy.types as t
@@ -22,14 +21,13 @@ _LOGGER = logging.getLogger(__name__)
 
 FIRMWARE_VERSION = 0x81
 MOVING_STATE = TuyaCoveringCluster.AttributeDefs.tuya_moving_state.id
-CALIBRATION_TIME = TuyaCoveringCluster.AttributeDefs.calibration_time.id
 MOTOR_COMMANDS = (
     TuyaCoveringCluster.ServerCommandDefs.up_open.id,
     TuyaCoveringCluster.ServerCommandDefs.down_close.id,
     TuyaCoveringCluster.ServerCommandDefs.stop.id,
 )
 STOP_SETTLE_SECONDS = 1.0
-DEFAULT_FINAL_STEP = 7
+MAX_FINAL_STEP = 7
 DUPLICATE_POSITION_SECONDS = 1.0
 
 
@@ -49,6 +47,7 @@ class TuyaTS130FOl1uhvzaCoveringCluster(TuyaCoveringCluster):
         super().__init__(*args, **kwargs)
         self._direction: int | None = None
         self._reported_position: int | None = None
+        self._idle_position: int | None = None
         self._settle_timer: asyncio.TimerHandle | None = None
         self._recent_position_command: tuple[int, float, asyncio.Task[Any]] | None = (
             None
@@ -76,16 +75,19 @@ class TuyaTS130FOl1uhvzaCoveringCluster(TuyaCoveringCluster):
         # Repeated intermediate commands can cause nearly full travel.
         # https://github.com/Koenkk/zigbee-herdsman-converters/pull/13286
         task = asyncio.create_task(super().command(command_id, *args, **kwargs))
-        request = (target, now, task)
-        self._recent_position_command = request
-        success = False
-        try:
-            response = await task
-            success = response[1] == foundation.Status.SUCCESS
-            return response
-        finally:
-            if not success and self._recent_position_command is request:
-                self._recent_position_command = None
+        self._recent_position_command = (target, now, task)
+        task.add_done_callback(self._on_position_command_done)
+        return await asyncio.shield(task)
+
+    def _on_position_command_done(self, task: asyncio.Task[Any]) -> None:
+        success = (
+            not task.cancelled()
+            and task.exception() is None
+            and task.result()[1] == foundation.Status.SUCCESS
+        )
+        previous = self._recent_position_command
+        if not success and previous is not None and previous[2] is task:
+            self._recent_position_command = None
 
     def handle_cluster_general_request(
         self,
@@ -109,6 +111,7 @@ class TuyaTS130FOl1uhvzaCoveringCluster(TuyaCoveringCluster):
         if motor_state in (MotorState.OPENING, MotorState.CLOSING):
             if self._direction != motor_state or self._settle_timer is not None:
                 self._reported_position = None
+                self._idle_position = None
             if self._settle_timer is not None:
                 self._settle_timer.cancel()
                 self._settle_timer = None
@@ -117,33 +120,43 @@ class TuyaTS130FOl1uhvzaCoveringCluster(TuyaCoveringCluster):
         if self._direction is None:
             return
 
-        if position is not None and 0 <= position <= 100:
-            if self._settle_timer is None and motor_state != MotorState.IDLE:
+        if self._settle_timer is None and motor_state != MotorState.IDLE:
+            if position is not None and 0 <= position <= 100:
                 self._reported_position = position
-            elif self._reported_position is not None:
-                change = position - self._reported_position
-                if self._direction == MotorState.CLOSING:
-                    change = -change
-                if 0 <= change <= self._max_final_step():
-                    self._reported_position = position
+            return
 
-        if motor_state == MotorState.IDLE and self._settle_timer is None:
-            # Idle and the final lift position can arrive in separate frames.
+        plausible_position = None
+        if (
+            position is not None
+            and 0 <= position <= 100
+            and self._reported_position is not None
+        ):
+            change = position - self._reported_position
+            if self._direction == MotorState.CLOSING:
+                change = -change
+            if 0 <= change <= MAX_FINAL_STEP:
+                plausible_position = position
+
+        if self._settle_timer is None:
+            # The idle frame can echo a stale position. Prefer a separate lift
+            # report when one follows, using the idle value as a fallback.
+            self._idle_position = plausible_position
             self._settle_timer = asyncio.get_running_loop().call_later(
                 STOP_SETTLE_SECONDS, self._save_position_after_stop
             )
-
-    def _max_final_step(self) -> int:
-        travel_time = self.get(CALIBRATION_TIME)
-        if not travel_time:
-            return DEFAULT_FINAL_STEP
-        # The stored travel time is in tenths of a second.
-        return math.ceil(1000 * STOP_SETTLE_SECONDS / travel_time) + 1
+        elif plausible_position is not None:
+            self._reported_position = plausible_position
+            self._idle_position = None
 
     def _save_position_after_stop(self) -> None:
-        position = self._reported_position
+        position = (
+            self._idle_position
+            if self._idle_position is not None
+            else self._reported_position
+        )
         self._settle_timer = None
         self._reported_position = None
+        self._idle_position = None
         self._direction = None
         if position is not None:
             self.create_catching_task(self._write_position(position))
