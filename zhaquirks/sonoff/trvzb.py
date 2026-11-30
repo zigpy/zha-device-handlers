@@ -217,7 +217,8 @@ BASE_TRVZB_QUIRK = (
     )
 )
 
-# TRVZB base for both firmware variants below, only cloned from
+# Shared TRVZB definition, not registered itself: the two firmware variants
+# below clone it
 TRVZB_QUIRK = (
     BASE_TRVZB_QUIRK.clone()
     .applies_to("SONOFF", "TRVZB")
