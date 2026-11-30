@@ -82,6 +82,7 @@ from zhaquirks.xiaomi import (
 )
 import zhaquirks.xiaomi.aqara.cube
 import zhaquirks.xiaomi.aqara.cube_aqgl01
+import zhaquirks.xiaomi.aqara.curtain_c3
 import zhaquirks.xiaomi.aqara.driver_curtain_e1
 from zhaquirks.xiaomi.aqara.feeder_acn001 import (
     FEEDER_ATTR,
@@ -3584,3 +3585,111 @@ async def test_aqara_t1_mini_switch_press_events(
     assert listener.zha_send_event.mock_calls == [
         mock.call(command, {VALUE: present_value})
     ]
+
+
+C3_ENDPOINT_CLUSTERS = {
+    1: {
+        WindowCovering.cluster_id: ClusterType.Server,
+        zhaquirks.xiaomi.aqara.curtain_c3.AqaraCurtainC3Cluster.cluster_id: (
+            ClusterType.Server
+        ),
+    }
+}
+
+
+def _c3_device(zigpy_device_from_v2_quirk):
+    """Build the quirked Aqara Curtain Controller C3 device."""
+    return zigpy_device_from_v2_quirk(
+        "Aqara", "lumi.curtain.acn04", cluster_ids=C3_ENDPOINT_CLUSTERS
+    )
+
+
+def test_c3_quirk_applied(zigpy_device_from_v2_quirk):
+    """Test the C3 quirk replaces the WindowCovering and Aqara clusters."""
+    device = _c3_device(zigpy_device_from_v2_quirk)
+    ep = device.endpoints[1]
+
+    assert isinstance(
+        ep.in_clusters[WindowCovering.cluster_id],
+        zhaquirks.xiaomi.aqara.curtain_c3.WindowCoveringC3,
+    )
+    assert isinstance(
+        ep.in_clusters[
+            zhaquirks.xiaomi.aqara.curtain_c3.AqaraCurtainC3Cluster.cluster_id
+        ],
+        zhaquirks.xiaomi.aqara.curtain_c3.AqaraCurtainC3Cluster,
+    )
+
+
+def test_c3_manufacturer_attributes():
+    """Test the C3 manufacturer-cluster attribute ids and types."""
+    attrs = zhaquirks.xiaomi.aqara.curtain_c3.AqaraCurtainC3Cluster.AttributeDefs
+
+    assert attrs.hand_open.id == 0x0401
+    assert attrs.manual_stop.id == 0x043A
+    assert attrs.adaptive_pulling_speed.id == 0x0442
+    # 0x0442 is uint8 on this firmware: a bool write is rejected (INVALID_DATA_TYPE)
+    assert attrs.adaptive_pulling_speed.type is t.uint8_t
+    assert attrs.curtain_speed.id == 0x043B
+    assert attrs.status.id == 0x0421
+    assert attrs.last_manual_operation.id == 0x0425
+    assert attrs.calibration_status.id == 0x0426
+
+    # reverse_direction (0x0400) is UNSUPPORTED on this model, so it is not exposed
+    assert not hasattr(attrs, "reverse_direction")
+
+
+@pytest.mark.parametrize(
+    "command, command_id, value",
+    [
+        (
+            WindowCovering.ServerCommandDefs.up_open.id,
+            WindowCovering.ServerCommandDefs.go_to_lift_percentage.id,
+            0,
+        ),
+        (
+            WindowCovering.ServerCommandDefs.down_close.id,
+            WindowCovering.ServerCommandDefs.go_to_lift_percentage.id,
+            100,
+        ),
+        (
+            WindowCovering.ServerCommandDefs.stop.id,
+            WindowCovering.ServerCommandDefs.stop.id,
+            None,
+        ),
+    ],
+)
+async def test_c3_commands(zigpy_device_from_v2_quirk, command, command_id, value):
+    """Test the C3 remaps open/close to go_to_lift_percentage and passes stop through.
+
+    The motor honors the discrete up_open/down_close commands only inverted, while
+    go_to_lift_percentage is correct, so open/close are remapped to the right end.
+    """
+    device = _c3_device(zigpy_device_from_v2_quirk)
+    window_covering_cluster = device.endpoints[1].window_covering
+    p = mock.patch.object(window_covering_cluster, "request", mock.AsyncMock())
+
+    with p as request_mock:
+        request_mock.return_value = (foundation.Status.SUCCESS, "done")
+
+        await window_covering_cluster.command(command)
+        assert request_mock.call_count == 1
+        assert request_mock.call_args[0][1] == command_id
+        if value is not None:
+            assert request_mock.call_args[0][3] == value
+
+
+async def test_c3_go_to_lift_percentage_passthrough(zigpy_device_from_v2_quirk):
+    """Test a real percentage move (the position slider) is not remapped."""
+    device = _c3_device(zigpy_device_from_v2_quirk)
+    window_covering_cluster = device.endpoints[1].window_covering
+    gotlp = WindowCovering.ServerCommandDefs.go_to_lift_percentage.id
+    p = mock.patch.object(window_covering_cluster, "request", mock.AsyncMock())
+
+    with p as request_mock:
+        request_mock.return_value = (foundation.Status.SUCCESS, "done")
+
+        await window_covering_cluster.command(gotlp, 37)
+        assert request_mock.call_count == 1
+        assert request_mock.call_args[0][1] == gotlp
+        assert request_mock.call_args[0][3] == 37
