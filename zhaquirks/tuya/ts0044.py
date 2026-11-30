@@ -534,3 +534,5 @@ class TuyaTS0044SixEndpointRemote(CustomDevice, Tuya4ButtonTriggers):
             },
         },
     }
+
+    button_event_entities = smart_remote_button_events(replacement, buttons=4)
