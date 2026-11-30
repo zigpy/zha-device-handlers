@@ -3,7 +3,6 @@
 from typing import Any, Final
 
 import zigpy.types as t
-from zigpy.typing import UNDEFINED
 from zigpy.zcl import (
     AttributeReadEvent,
     AttributeReportedEvent,
@@ -148,51 +147,13 @@ class SonoffInputConfigCluster(LocalDataCluster):
         return await self.endpoint.sonoff_cluster.write_attributes({mask_attr_id: mask})
 
 
-def _button_event(
-    builder: QuirkBuilder, gang: int, button: str, *, multi_gang: bool
-) -> QuirkBuilder:
-    """Add the button event entity of a gang's button and return the builder.
+def _zbm5(builder: QuirkBuilder) -> QuirkBuilder:
+    """Add the clusters and the device-wide entities of a ZBM5.
 
-    The button reports each press as a single toggle, with no hold or multi press.
-    Whether the toggle is sent when the button goes down or when it is released is not
-    confirmed on hardware, so it is a `single_press`, which holds either way.
+    The work mode is a setting of the whole device, so it stays on the main device
+    of a multi-gang model too.
     """
-    return builder.button_event(
-        events=[
-            ButtonEvent(
-                event_type=ButtonEventType.SINGLE_PRESS,
-                trigger=(SHORT_PRESS, button),
-            )
-        ],
-        cluster_id=OnOff.cluster_id,
-        cluster_type=ClusterType.Client,
-        endpoint_id=gang,
-        unique_id_suffix=f"button_{gang}" if multi_gang else "button",
-        translation_key="button",
-        fallback_name="Button",
-    )
-
-
-_DETACH_RELAY_ATTRIBUTES: Final = (
-    SonoffInputConfigCluster.AttributeDefs.relay_1_detached,
-    SonoffInputConfigCluster.AttributeDefs.relay_2_detached,
-    SonoffInputConfigCluster.AttributeDefs.relay_3_detached,
-)
-_BUTTONS: Final = (BUTTON_1, BUTTON_2, BUTTON_3)
-
-
-def _add_gangs(builder: QuirkBuilder, gangs: int) -> QuirkBuilder:
-    """Add the clusters and entities of the device and each of its gangs.
-
-    Each gang of a multi-gang model is a child device, with the id and name ZHA's
-    automatic split gives it (these models are on ZHA's allowlist). A child device
-    defined in a quirk takes every entity on its endpoint, so the work mode of the
-    whole device is kept on the main device, and the detach relay switches, which are
-    all on endpoint 1, are assigned to the child device of their relay. The child
-    device names the gang, so the entity names don't number it.
-    """
-    multi_gang = gangs > 1
-    builder = (
+    return (
         builder.replaces(SonoffCluster)
         .adds(SonoffInputConfigCluster)
         .enum(
@@ -201,65 +162,152 @@ def _add_gangs(builder: QuirkBuilder, gangs: int) -> QuirkBuilder:
             SonoffCluster.cluster_id,
             entity_type=EntityType.DIAGNOSTIC,
             entity_platform=EntityPlatform.SENSOR,
-            child_device_id=None if multi_gang else UNDEFINED,
+            child_device_id=None,
             translation_key="work_mode",
             fallback_name="Work mode",
         )
     )
 
-    for gang in range(1, gangs + 1):
-        if multi_gang:
-            builder = builder.child_device(
-                str(gang),
+
+def _gang(
+    builder: QuirkBuilder,
+    gang: int,
+    *,
+    detached_attribute: ZCLAttributeDef,
+    button: str,
+    button_unique_id_suffix: str,
+    child_device_id: str | None,
+) -> QuirkBuilder:
+    """Add a gang's button and its detach relay switch to the given device.
+
+    The button sends a toggle from the gang's endpoint. The detach relay switches of
+    all gangs are attributes on endpoint 1, so each is assigned to the device of its
+    relay with `child_device_id`. The button reports each press as a single toggle,
+    with no hold or multi press, and whether it is sent when the button goes down or
+    when it is released is not confirmed on hardware, so it is a `single_press`,
+    which holds either way.
+    """
+    return (
+        builder.adds(OnOff, endpoint_id=gang, cluster_type=ClusterType.Client)
+        .removes_entity(
+            EntityFilter(
                 endpoint_id=gang,
-                translation_key="channel",
-                translation_placeholders={"index": str(gang)},
-                fallback_name=f"Channel {gang}",
+                cluster_id=OnOff.cluster_id,
+                device_class=BinarySensorDeviceClass.OPENING,
             )
-
-        builder = (
-            builder.adds(OnOff, endpoint_id=gang, cluster_type=ClusterType.Client)
-            .removes_entity(
-                EntityFilter(
-                    endpoint_id=gang,
-                    cluster_id=OnOff.cluster_id,
-                    device_class=BinarySensorDeviceClass.OPENING,
+        )
+        .switch(
+            detached_attribute.name,
+            SonoffInputConfigCluster.cluster_id,
+            child_device_id=child_device_id,
+            translation_key="detach_relay",
+            fallback_name="Detach relay",
+        )
+        .device_automation_triggers(
+            {(SHORT_PRESS, button): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: gang}}
+        )
+        .button_event(
+            events=[
+                ButtonEvent(
+                    event_type=ButtonEventType.SINGLE_PRESS,
+                    trigger=(SHORT_PRESS, button),
                 )
-            )
-            .switch(
-                _DETACH_RELAY_ATTRIBUTES[gang - 1].name,
-                SonoffInputConfigCluster.cluster_id,
-                child_device_id=str(gang) if multi_gang else UNDEFINED,
-                translation_key="detach_relay",
-                fallback_name="Detach relay",
-            )
-            .device_automation_triggers(
-                {
-                    (SHORT_PRESS, _BUTTONS[gang - 1]): {
-                        COMMAND: COMMAND_TOGGLE,
-                        ENDPOINT_ID: gang,
-                    }
-                }
-            )
+            ],
+            cluster_id=OnOff.cluster_id,
+            cluster_type=ClusterType.Client,
+            endpoint_id=gang,
+            unique_id_suffix=button_unique_id_suffix,
+            translation_key="button",
+            fallback_name="Button",
         )
-        builder = _button_event(
-            builder, gang, _BUTTONS[gang - 1], multi_gang=multi_gang
-        )
-
-    return builder
+    )
 
 
-_add_gangs(
-    QuirkBuilder("SONOFF", "ZBM5-1C-80/86").applies_to("SONOFF", "ZBM5-1C-120"),
-    gangs=1,
-).add_to_registry()
+def _channel(builder: QuirkBuilder, gang: int) -> QuirkBuilder:
+    """Make a gang a child device, with the id and name ZHA's automatic split uses.
 
-_add_gangs(
-    QuirkBuilder("SONOFF", "ZBM5-2C-80/86").applies_to("SONOFF", "ZBM5-2C-120"),
-    gangs=2,
-).add_to_registry()
+    The multi-gang models are on ZHA's allowlist; a quirk that defines child devices
+    replaces that split, so each gang is defined here the way ZHA defines it.
+    """
+    return builder.child_device(
+        str(gang),
+        endpoint_id=gang,
+        translation_key="channel",
+        translation_placeholders={"index": str(gang)},
+        fallback_name=f"Channel {gang}",
+    )
 
-_add_gangs(
-    QuirkBuilder("SONOFF", "ZBM5-3C-80/86").applies_to("SONOFF", "ZBM5-3C-120"),
-    gangs=3,
-).add_to_registry()
+
+_DETACHED = SonoffInputConfigCluster.AttributeDefs
+
+
+# 1 gang: no child devices, everything is on the device itself
+_zbm5_1c = _zbm5(
+    QuirkBuilder("SONOFF", "ZBM5-1C-80/86").applies_to("SONOFF", "ZBM5-1C-120")
+)
+_zbm5_1c = _gang(
+    _zbm5_1c,
+    1,
+    detached_attribute=_DETACHED.relay_1_detached,
+    button=BUTTON_1,
+    button_unique_id_suffix="button",
+    child_device_id=None,
+)
+_zbm5_1c.add_to_registry()
+
+# 2 gangs: "Channel 1" and "Channel 2", each with its relay, button and detach switch
+_zbm5_2c = _zbm5(
+    QuirkBuilder("SONOFF", "ZBM5-2C-80/86").applies_to("SONOFF", "ZBM5-2C-120")
+)
+_zbm5_2c = _channel(_zbm5_2c, 1)
+_zbm5_2c = _channel(_zbm5_2c, 2)
+_zbm5_2c = _gang(
+    _zbm5_2c,
+    1,
+    detached_attribute=_DETACHED.relay_1_detached,
+    button=BUTTON_1,
+    button_unique_id_suffix="button_1",
+    child_device_id="1",
+)
+_zbm5_2c = _gang(
+    _zbm5_2c,
+    2,
+    detached_attribute=_DETACHED.relay_2_detached,
+    button=BUTTON_2,
+    button_unique_id_suffix="button_2",
+    child_device_id="2",
+)
+_zbm5_2c.add_to_registry()
+
+# 3 gangs: "Channel 1" to "Channel 3", each with its relay, button and detach switch
+_zbm5_3c = _zbm5(
+    QuirkBuilder("SONOFF", "ZBM5-3C-80/86").applies_to("SONOFF", "ZBM5-3C-120")
+)
+_zbm5_3c = _channel(_zbm5_3c, 1)
+_zbm5_3c = _channel(_zbm5_3c, 2)
+_zbm5_3c = _channel(_zbm5_3c, 3)
+_zbm5_3c = _gang(
+    _zbm5_3c,
+    1,
+    detached_attribute=_DETACHED.relay_1_detached,
+    button=BUTTON_1,
+    button_unique_id_suffix="button_1",
+    child_device_id="1",
+)
+_zbm5_3c = _gang(
+    _zbm5_3c,
+    2,
+    detached_attribute=_DETACHED.relay_2_detached,
+    button=BUTTON_2,
+    button_unique_id_suffix="button_2",
+    child_device_id="2",
+)
+_zbm5_3c = _gang(
+    _zbm5_3c,
+    3,
+    detached_attribute=_DETACHED.relay_3_detached,
+    button=BUTTON_3,
+    button_unique_id_suffix="button_3",
+    child_device_id="3",
+)
+_zbm5_3c.add_to_registry()
