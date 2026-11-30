@@ -126,37 +126,54 @@ class AqaraT1MiniSwitchCluster(XiaomiAqaraE1Cluster):
             _LOGGER.debug("Wrote operation mode, response: %s", result)
 
 
-# The device counts the presses itself and reports a hold at the hold threshold
-# and its release. The shake of the AQ3 stays a device trigger.
-BUTTON_EVENT_ENTITIES = (
-    ButtonEventMetadata(
-        events=[
-            ButtonEvent(
-                event_type=ButtonEventType.SINGLE_PRESS,
-                trigger=(SHORT_PRESS, SHORT_PRESS),
-            ),
+def _button_event_entities(*, triple: bool = False) -> tuple[ButtonEventMetadata, ...]:
+    """Return the button event entity of an Aqara mini switch.
+
+    The device counts the presses itself and reports a hold at the hold threshold
+    and its release. The b1acn01 also reports triple presses; its quadruple press
+    stays a device trigger until a report of it is confirmed. The shake of the AQ3
+    stays a device trigger.
+    """
+    events = [
+        ButtonEvent(
+            event_type=ButtonEventType.SINGLE_PRESS,
+            trigger=(SHORT_PRESS, SHORT_PRESS),
+        ),
+        ButtonEvent(
+            event_type=ButtonEventType.MULTI_PRESS,
+            trigger=(DOUBLE_PRESS, DOUBLE_PRESS),
+            press_count=2,
+        ),
+    ]
+    if triple:
+        events.append(
             ButtonEvent(
                 event_type=ButtonEventType.MULTI_PRESS,
-                trigger=(DOUBLE_PRESS, DOUBLE_PRESS),
-                press_count=2,
-            ),
-            ButtonEvent(
-                event_type=ButtonEventType.LONG_PRESS_START,
-                trigger=(LONG_PRESS, LONG_PRESS),
-            ),
-            ButtonEvent(
-                event_type=ButtonEventType.LONG_PRESS_END,
-                trigger=(LONG_RELEASE, LONG_RELEASE),
-            ),
-        ],
-        cluster_id=MultistateInput.cluster_id,
-        cluster_type=ClusterType.Server,
-        endpoint_id=1,
-        unique_id_suffix="button",
-        translation_key="button",
-        fallback_name="Button",
-    ),
-)
+                trigger=(TRIPLE_PRESS, TRIPLE_PRESS),
+                press_count=3,
+            )
+        )
+    events += [
+        ButtonEvent(
+            event_type=ButtonEventType.LONG_PRESS_START,
+            trigger=(LONG_PRESS, LONG_PRESS),
+        ),
+        ButtonEvent(
+            event_type=ButtonEventType.LONG_PRESS_END,
+            trigger=(LONG_RELEASE, LONG_RELEASE),
+        ),
+    ]
+    return (
+        ButtonEventMetadata(
+            events=events,
+            cluster_id=MultistateInput.cluster_id,
+            cluster_type=ClusterType.Server,
+            endpoint_id=1,
+            unique_id_suffix="button",
+            translation_key="button",
+            fallback_name="Button",
+        ),
+    )
 
 
 class SwitchAQ3(XiaomiCustomDevice):
@@ -206,7 +223,7 @@ class SwitchAQ3(XiaomiCustomDevice):
         (LONG_RELEASE, LONG_RELEASE): {COMMAND: COMMAND_RELEASE},
     }
 
-    button_event_entities = BUTTON_EVENT_ENTITIES
+    button_event_entities = _button_event_entities()
 
 
 class SwitchAQ3B(XiaomiCustomDevice):
@@ -255,7 +272,7 @@ class SwitchAQ3B(XiaomiCustomDevice):
         (LONG_RELEASE, LONG_RELEASE): {COMMAND: COMMAND_RELEASE},
     }
 
-    button_event_entities = BUTTON_EVENT_ENTITIES
+    button_event_entities = _button_event_entities(triple=True)
 
 
 class SwitchAQ3B2(XiaomiCustomDevice):
@@ -311,4 +328,4 @@ class SwitchAQ3B2(XiaomiCustomDevice):
         (LONG_RELEASE, LONG_RELEASE): {COMMAND: COMMAND_RELEASE},
     }
 
-    button_event_entities = BUTTON_EVENT_ENTITIES
+    button_event_entities = _button_event_entities()
