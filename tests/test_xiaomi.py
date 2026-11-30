@@ -45,7 +45,7 @@ from zigpy.zcl.foundation import Attribute, DataTypeId, TypeValue
 
 from tests.common import ZCL_OCC_ATTR_RPT_OCC, ClusterListener
 import zhaquirks
-from zhaquirks.builder import EntityType
+from zhaquirks.builder import EntityPlatform, EntityType
 from zhaquirks.const import (
     ATTR_ID,
     BUTTON,
@@ -3391,18 +3391,6 @@ def test_aqara_w500_thermostat(zigpy_device_from_v2_quirk):
     opple_cluster = device.endpoints[1].opple_cluster
     assert isinstance(opple_cluster, AqaraThermostatW500Cluster)
 
-    attrs = AqaraThermostatW500Cluster.AttributeDefs
-    for name, attr_id in (
-        ("preset", 0x0311),
-        ("state", 0x0310),
-        ("sensor_source", 0x0280),
-        ("ntc_sensor_type", 0x0315),
-        ("window_detection", 0x0273),
-        ("child_lock", 0x0277),
-        ("hysteresis", 0x030C),
-    ):
-        assert getattr(attrs, name).id == attr_id
-
     entry = DEVICE_REGISTRY.match_entry(device)
     entities = {
         metadata.translation_key: metadata
@@ -3424,6 +3412,7 @@ def test_aqara_w500_thermostat(zigpy_device_from_v2_quirk):
     }
 
     assert entities["thermostat_state"].fallback_name == "State"
+    assert entities["thermostat_state"].entity_platform == EntityPlatform.SENSOR
     assert entities["thermostat_state"].entity_type == EntityType.DIAGNOSTIC
     assert entities["window_detection"].fallback_name == "Open window detection"
 

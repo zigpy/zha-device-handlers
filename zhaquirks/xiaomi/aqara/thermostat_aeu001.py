@@ -5,7 +5,7 @@ from __future__ import annotations
 from zigpy import types as t
 from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, ZCLAttributeDef
 
-from zhaquirks.builder import EntityType, QuirkBuilder, UnitOfTemperature
+from zhaquirks.builder import EntityPlatform, EntityType, QuirkBuilder, UnitOfTemperature
 from zhaquirks.xiaomi import LUMI, XiaomiAqaraE1Cluster
 
 XIAOMI_MFG_CODE = 0x115F
@@ -43,7 +43,6 @@ class AqaraNTCType(t.enum32):
     NTC_10k = 10
     NTC_50k = 50
     NTC_100k = 100
-    Unknown = 10000
 
 
 class AqaraThermostatW500Cluster(XiaomiAqaraE1Cluster):
@@ -121,6 +120,7 @@ class AqaraThermostatW500Cluster(XiaomiAqaraE1Cluster):
         AqaraThermostatW500Cluster.AttributeDefs.state.name,
         AqaraThermostatState,
         AqaraThermostatW500Cluster.cluster_id,
+        entity_platform=EntityPlatform.SENSOR,
         entity_type=EntityType.DIAGNOSTIC,
         translation_key="thermostat_state",
         fallback_name="State",
