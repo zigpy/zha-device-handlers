@@ -42,15 +42,16 @@ from zhaquirks.xiaomi import LUMI, XiaomiAqaraE1Cluster
 
 
 def _enum_label(enum_cls):
-    """Return a converter that maps a raw/enum value to its member name."""
+    """Return a converter that maps a raw/enum value to its member name.
+
+    An unknown value is surfaced as zigpy's ``undefined_0x..`` member name rather
+    than a bare integer; ``enum8`` never raises for an out-of-range value.
+    """
 
     def convert(value):
         if value is None:
             return None
-        try:
-            return enum_cls(value).name
-        except ValueError:
-            return str(value)
+        return enum_cls(value).name
 
     return convert
 

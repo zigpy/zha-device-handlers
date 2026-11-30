@@ -8,6 +8,8 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from zha.application import Platform
+from zha.quirks import DEVICE_REGISTRY
 import zigpy.device
 from zigpy.profiles import zha
 import zigpy.types as t
@@ -43,6 +45,7 @@ from zigpy.zcl.clusters.smartenergy import Metering
 from zigpy.zcl.foundation import Attribute, DataTypeId, TypeValue
 
 from tests.common import ZCL_OCC_ATTR_RPT_OCC, ClusterListener
+from tests.zha_helpers import join_device_from_diagnostics, zha_gateway
 import zhaquirks
 from zhaquirks.const import (
     ATTR_ID,
@@ -3693,3 +3696,57 @@ async def test_c3_go_to_lift_percentage_passthrough(zigpy_device_from_v2_quirk):
         assert request_mock.call_count == 1
         assert request_mock.call_args[0][1] == gotlp
         assert request_mock.call_args[0][3] == 37
+
+
+def test_c3_enum_label_converter():
+    """Test the C3 sensor enum-label converter handles value, None and unknowns."""
+    curtain_status = zhaquirks.xiaomi.aqara.curtain_c3.CurtainStatus
+    convert = zhaquirks.xiaomi.aqara.curtain_c3._enum_label(curtain_status)
+
+    assert convert(curtain_status.Opening) == "Opening"
+    assert convert(0x00) == "Opening"
+    assert convert(None) is None
+    # a value outside the enum surfaces zigpy's undefined member name
+    assert convert(0xEE) == "undefined_0xee"
+
+
+async def test_c3_entities_from_diagnostics():
+    """Test the C3 quirk builds the expected entities from a real device dump."""
+    async with zha_gateway() as gateway:
+        device = await join_device_from_diagnostics(
+            gateway, "aqara-lumi-curtain-acn04-0xd7f8578b.json", DEVICE_REGISTRY
+        )
+
+        assert device.quirk_applied
+        endpoint = device.device.endpoints[1]
+        assert isinstance(
+            endpoint.in_clusters[WindowCovering.cluster_id],
+            zhaquirks.xiaomi.aqara.curtain_c3.WindowCoveringC3,
+        )
+        assert isinstance(
+            endpoint.in_clusters[
+                zhaquirks.xiaomi.aqara.curtain_c3.AqaraCurtainC3Cluster.cluster_id
+            ],
+            zhaquirks.xiaomi.aqara.curtain_c3.AqaraCurtainC3Cluster,
+        )
+
+        created = {
+            (platform, getattr(entity, "translation_key", None))
+            for (platform, _uid), entity in device.platform_entities.items()
+        }
+
+    # the quirk-provided entities for every configurable setting and sensor
+    assert (Platform.COVER, "cover") in created
+    assert (Platform.SWITCH, "hand_open") in created  # assisted open/close
+    assert (Platform.SWITCH, "manual_stop") in created
+    assert (Platform.SWITCH, "adaptive_pulling_speed") in created
+    assert (Platform.NUMBER, "curtain_speed") in created
+    assert (Platform.BUTTON, "set_end_1") in created
+    assert (Platform.BUTTON, "set_end_2") in created
+    assert (Platform.BUTTON, "reset_calibration") in created
+    assert (Platform.BUTTON, "beep") in created
+    assert (Platform.SENSOR, "status") in created
+    assert (Platform.SENSOR, "last_manual_operation") in created
+    assert (Platform.SENSOR, "calibration_status") in created
+    assert (Platform.SENSOR, "traverse_time") in created
+    assert (Platform.BINARY_SENSOR, "calibrated") in created
