@@ -3564,6 +3564,8 @@ async def test_aqara_e1_switch_b1lc04_write_attrs(
     assert attr.value.type == data_type
     assert attr.value.value == value
     assert call_args.kwargs["manufacturer"] == 0x115F
+
+
 async def test_aqara_t1_mini_switch_sets_event_mode(zigpy_device_from_quirk):
     """Test configuring the Aqara T1 mini switch puts it in event mode."""
     device = zigpy_device_from_quirk(SwitchAQ3B2)
