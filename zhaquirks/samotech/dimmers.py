@@ -5,16 +5,17 @@ and SM309-S-2CH (two-channel inline dimmer). All three expose the
 manufacturer-specific external switch type attribute (0x8803, uint8) on
 the Basic cluster: push-button / on-off / 3-way.
 
-Attribute access uses the device's own manufacturer code (0x100B,
-Samotech) from the node descriptor.
+The attribute is read and written with manufacturer code 0x100B, the code
+the device's node descriptor advertises (Signify's registered code; the
+firmware is built by Sunricher).
 """
 
-from zigpy.quirks import CustomCluster
 import zigpy.types as t
 from zigpy.zcl.clusters.general import Basic, LevelControl, OnOff
 from zigpy.zcl.foundation import ZCLAttributeDef
 
 from zhaquirks.builder import EntityType, QuirkBuilder
+from zhaquirks.clusters import CustomCluster
 
 
 class ExternalSwitchType(t.enum8):
@@ -34,7 +35,7 @@ class SamotechBasicCluster(CustomCluster, Basic):
         external_switch_type = ZCLAttributeDef(
             id=0x8803,
             type=t.uint8_t,
-            is_manufacturer_specific=True,
+            manufacturer_code=0x100B,
         )
 
 
@@ -78,9 +79,26 @@ class SamotechBasicCluster(CustomCluster, Basic):
 # duplicate "On level" / "On/Off transition time" / "Power-on behaviour" /
 # "Power-on level" config entities. Strip the entity-producing clusters from the
 # phantom endpoints so only the two genuine channels remain.
+#
+# Each channel is a child device, with the ids and names ZHA's automatic split
+# would use; the external switch type stays on the main device.
 (
     QuirkBuilder("Samotech", "SM309-S-2CH")
     .replaces(SamotechBasicCluster)
+    .child_device(
+        "1",
+        endpoint_ids=[1],
+        translation_key="channel",
+        translation_placeholders={"index": "1"},
+        fallback_name="Channel 1",
+    )
+    .child_device(
+        "2",
+        endpoint_ids=[2],
+        translation_key="channel",
+        translation_placeholders={"index": "2"},
+        fallback_name="Channel 2",
+    )
     .removes(OnOff.cluster_id, endpoint_id=3)
     .removes(LevelControl.cluster_id, endpoint_id=3)
     .removes(OnOff.cluster_id, endpoint_id=4)
