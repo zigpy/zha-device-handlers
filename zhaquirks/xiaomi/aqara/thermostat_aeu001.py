@@ -5,7 +5,12 @@ from __future__ import annotations
 from zigpy import types as t
 from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, ZCLAttributeDef
 
-from zhaquirks.builder import EntityPlatform, EntityType, QuirkBuilder, UnitOfTemperature
+from zhaquirks.builder import (
+    EntityPlatform,
+    EntityType,
+    QuirkBuilder,
+    UnitOfTemperature,
+)
 from zhaquirks.xiaomi import LUMI, XiaomiAqaraE1Cluster
 
 XIAOMI_MFG_CODE = 0x115F
