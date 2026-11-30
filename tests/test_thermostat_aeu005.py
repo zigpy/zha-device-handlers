@@ -44,7 +44,6 @@ from zhaquirks.xiaomi.aqara.thermostat_aeu005 import (
     AqaraW600FCC0,
     AqaraW600Status,
     AqaraW600Thermostat,
-    W600TemperatureSource,
     _all_success,
     _decode_w600_preset_table,
     _iter_status_records,
@@ -1303,23 +1302,35 @@ async def test_failed_external_selection_then_29_degree_input_has_no_format_cras
 
     fcc0, status = status_clusters
     fcc0.update_attribute(0x0280, 0)
-    common = {
-        "endpoint": SimpleNamespace(id=1),
-        "device": SimpleNamespace(ieee=fcc0.endpoint.device.ieee),
-        "from_quirk": True,
-    }
-    select = ZCLEnumSelectEntity(
-        cluster=fcc0,
-        attribute_name="temperature_source",
-        enum=W600TemperatureSource,
-        **common,
+    entry = next(
+        entry
+        for entry in DEVICE_REGISTRY
+        if isinstance(entry.device_match, DeviceMatch)
+        and any(
+            info.manufacturer == AQARA and info.model == MODEL
+            for info in entry.device_match.applies_to
+        )
     )
-    number = NumberConfigurationEntity(
-        cluster=status,
-        attribute_name="external_temperature_input",
-        multiplier=0.01,
-        **common,
+    keys = ("temperature_source_control", "external_temperature_input")
+    metadata = sorted(
+        (
+            item
+            for item in entry.zha_device_factory.quirk_definition.entity_metadata
+            if item.translation_key in keys
+        ),
+        key=lambda item: keys.index(item.translation_key),
     )
+    # Build entities through ZHA discovery instead of private constructor kwargs.
+    device = SimpleNamespace(
+        ieee=fcc0.endpoint.device.ieee,
+        name=MODEL,
+        endpoints={1: SimpleNamespace(id=1, zigpy_endpoint=fcc0.endpoint)},
+        quirk_metadata=SimpleNamespace(entity_metadata=metadata),
+    )
+    entities = list(discover_quirks_v2_entities(device))
+    select = next(e for e in entities if isinstance(e, ZCLEnumSelectEntity))
+    number = next(e for e in entities if isinstance(e, NumberConfigurationEntity))
+    assert len(entities) == 2
     with patch.object(
         CustomCluster,
         "write_attributes",
