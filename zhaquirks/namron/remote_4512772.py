@@ -3,7 +3,7 @@
 from zigpy.zcl import ClusterType
 from zigpy.zcl.clusters.general import LevelControl, OnOff, Ota, PowerConfiguration
 
-from zhaquirks.builder import QuirkBuilder
+from zhaquirks.builder import ButtonEvent, ButtonEventType, QuirkBuilder
 from zhaquirks.const import (
     BUTTON_1,
     BUTTON_2,
@@ -98,7 +98,7 @@ _TRIGGERS = {
 }
 
 
-(
+namron_remote = (
     QuirkBuilder("NAMRON AS", "4512772")
     .applies_to("NAMRON AS", "4512773")
     .device_automation_triggers(_TRIGGERS)
@@ -122,5 +122,33 @@ _TRIGGERS = {
     .prevent_default_entity_creation(
         endpoint_id=4, cluster_id=Ota.cluster_id, cluster_type=ClusterType.Client
     )
-    .add_to_registry()
 )
+
+# Holding a button starts a move (the on-side button up, the off-side button down).
+# As for this manufacturer's other remotes, the short press is left out, as it is
+# not confirmed when in the press the remote sends it. The stop does not tell the
+# two buttons of a channel apart, so it is classified by the hold.
+for index, (endpoint_id, on_button, off_button) in enumerate(CHANNELS):
+    for number, button in enumerate((on_button, off_button), start=2 * index + 1):
+        namron_remote.button_event(
+            events=[
+                ButtonEvent(
+                    event_type=ButtonEventType.LONG_PRESS_START,
+                    trigger=(LONG_PRESS, button),
+                ),
+                ButtonEvent(
+                    event_type=ButtonEventType.LONG_PRESS_END,
+                    trigger=(LONG_RELEASE, button),
+                    while_held=True,
+                ),
+            ],
+            cluster_id=OnOff.cluster_id,
+            cluster_type=ClusterType.Client,
+            endpoint_id=endpoint_id,
+            unique_id_suffix=f"button_{number}",
+            translation_key="button_numbered",
+            translation_placeholders={"number": str(number)},
+            fallback_name=f"Button {number}",
+        )
+
+namron_remote.add_to_registry()
