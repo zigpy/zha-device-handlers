@@ -18,7 +18,10 @@ clusters are bound to a target (e.g. the coordinator). That binding is a manual
 step the quirk cannot perform; until a row is bound it stays silent.
 """
 
-from zhaquirks.builder import QuirkBuilder
+from zigpy.zcl import ClusterType
+from zigpy.zcl.clusters.general import OnOff
+
+from zhaquirks.builder import ButtonEvent, ButtonEventType, QuirkBuilder
 from zhaquirks.const import (
     CLUSTER_ID,
     COMMAND,
@@ -75,14 +78,54 @@ for _row, _ep in ROW_ENDPOINTS.items():
     _TRIGGERS.update(_row_triggers(_row, _ep))
 
 
+def _row_button_events(builder: QuirkBuilder) -> QuirkBuilder:
+    """Add a button event entity for each half of every rocker row.
+
+    A short tap sends on/off when the half is released (a hold of the same half
+    sends a step instead, after about a second), and the release after a hold sends
+    a stop that doesn't tell the halves apart.
+    """
+    for row, endpoint in ROW_ENDPOINTS.items():
+        for half, short_press, hold in (
+            ("on", f"on_row_{row}", f"up_row_{row}"),
+            ("off", f"off_row_{row}", f"down_row_{row}"),
+        ):
+            builder.button_event(
+                events=[
+                    ButtonEvent(
+                        event_type=ButtonEventType.PRESS_END,
+                        trigger=(SHORT_PRESS, short_press),
+                    ),
+                    ButtonEvent(
+                        event_type=ButtonEventType.LONG_PRESS_START,
+                        trigger=(LONG_PRESS, hold),
+                        repeats=True,
+                    ),
+                    ButtonEvent(
+                        event_type=ButtonEventType.LONG_PRESS_END,
+                        trigger=(LONG_RELEASE, f"stop_row_{row}"),
+                        while_held=True,
+                    ),
+                ],
+                cluster_id=OnOff.cluster_id,
+                cluster_type=ClusterType.Client,
+                endpoint_id=endpoint,
+                unique_id_suffix=f"button_{row}_{half}",
+                translation_key=f"button_numbered_{half}",
+                translation_placeholders={"number": str(row)},
+                fallback_name=f"{half.capitalize()} button {row}",
+            )
+    return builder
+
+
 (
-    QuirkBuilder("Busch-Jaeger", "RM01")
-    .device_automation_triggers(_TRIGGERS)
-    .add_to_registry()
+    _row_button_events(
+        QuirkBuilder("Busch-Jaeger", "RM01").device_automation_triggers(_TRIGGERS)
+    ).add_to_registry()
 )
 
 (
-    QuirkBuilder("Busch-Jaeger", "RB01")
-    .device_automation_triggers(_TRIGGERS)
-    .add_to_registry()
+    _row_button_events(
+        QuirkBuilder("Busch-Jaeger", "RB01").device_automation_triggers(_TRIGGERS)
+    ).add_to_registry()
 )
