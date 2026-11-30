@@ -3,8 +3,10 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from zha.quirks import DEVICE_REGISTRY
 import zigpy.types as t
 
+import zhaquirks
 from zhaquirks.neo.neo_water_valve import (
     ATTR_BTN_FUNC,
     ATTR_NOTIF_MASK,
@@ -28,10 +30,7 @@ def _make_cluster():
 
 def test_v2_quirk_registers():
     """Both models must be registered in the quirk registry."""
-    import zhaquirks
-
     zhaquirks.setup()
-    from zha.quirks import DEVICE_REGISTRY
 
     keys = {str(k) for k in DEVICE_REGISTRY._registry}
     assert any("NAS-WV10B6" in k for k in keys)
