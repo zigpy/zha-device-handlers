@@ -726,6 +726,31 @@ def test_raw_profile_sensor_retains_entity_identity():
     assert raw.reporting_config is None
 
 
+def test_valve_position_sensor_is_numeric_measurement():
+    """Verify valve position sensor is a percent measurement with stable identity."""
+
+    entry = next(
+        entry
+        for entry in DEVICE_REGISTRY
+        if isinstance(entry.device_match, DeviceMatch)
+        and any(
+            info.manufacturer == AQARA and info.model == MODEL
+            for info in entry.device_match.applies_to
+        )
+    )
+    metadata = entry.zha_device_factory.quirk_definition.entity_metadata
+    item = next(
+        item for item in metadata if item.translation_key == "valve_position_raw"
+    )
+    assert item.state_class == w600.SensorStateClass.MEASUREMENT
+    assert item.unit == "%"
+    assert item.device_class is None
+    assert item.unique_id_suffix == f"{AqaraW600FCC0.cluster_id}-valve_position_raw"
+    assert item.fallback_name == "Valve position (raw)"
+    assert item.attribute_name == "valve_position_raw"
+    assert item.cluster_id == AqaraW600FCC0.cluster_id
+
+
 @pytest.mark.parametrize("enabled", [0, 1])
 async def test_abnormal_notification_uses_uint8_manufacturer_write(clusters, enabled):
     """Verify abnormal notification uses uint8 manufacturer write."""

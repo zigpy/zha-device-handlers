@@ -1694,6 +1694,8 @@ _REPORTING = ReportingConfig(min_interval=5, max_interval=900, reportable_change
         attribute_name=AqaraW600FCC0.AttributeDefs.valve_position_raw.name,
         cluster_id=AqaraW600FCC0.cluster_id,
         endpoint_id=1,
+        state_class=SensorStateClass.MEASUREMENT,
+        unit="%",
         suggested_display_precision=2,
         entity_type=EntityType.DIAGNOSTIC,
         reporting_config=_REPORTING,
