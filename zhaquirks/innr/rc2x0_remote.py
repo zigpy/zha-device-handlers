@@ -379,8 +379,8 @@ def _remote(
             reporting_config=ReportingConfig(
                 min_interval=0, max_interval=0xFFFE, reportable_change=1
             ),
-            translation_key="remote_mode",
-            fallback_name="Remote mode",
+            translation_key="operation_mode",
+            fallback_name="Operation mode",
         )
         .device_automation_triggers(triggers)
     )

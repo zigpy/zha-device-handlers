@@ -375,12 +375,12 @@
     ],
     "select": [
       {
-        "fallback_name": "Remote mode",
+        "fallback_name": "Operation mode",
         "unique_id": "ab:cd:ef:12:a4:00:fd:01-1-key_report_mask",
         "migrate_unique_ids": [],
         "platform": "select",
         "class_name": "ZCLEnumSelectEntity",
-        "translation_key": "remote_mode",
+        "translation_key": "operation_mode",
         "translation_placeholders": null,
         "device_class": null,
         "state_class": null,
