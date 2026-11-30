@@ -110,13 +110,17 @@ class CustomSonoffCluster(CustomCluster):
             type=t.bitmap8,
             manufacturer_code=None,
         )
-        # TRV-ZBT only: adaptive control lives here instead of 0x6017
+        # Adaptive control on the TRV-ZBT and on TRVZB firmware 1.4.9 and newer
         temperature_control_mode = ZCLAttributeDef(
             id=0x6013,
             type=t.enum8,
             manufacturer_code=None,
         )
 
+
+# TRVZB firmware 1.4.9 moved adaptive mode from `smart_temperature_control` (0x6017)
+# to `temperature_control_mode` (0x6013), the attribute the TRV-ZBT uses.
+TRVZB_TEMPERATURE_CONTROL_MODE_FW_VERSION = 0x00001409
 
 BASE_TRVZB_QUIRK = (
     QuirkBuilder()
@@ -213,7 +217,8 @@ BASE_TRVZB_QUIRK = (
     )
 )
 
-(
+# TRVZB base for both firmware variants below, only cloned from
+TRVZB_QUIRK = (
     BASE_TRVZB_QUIRK.clone()
     .applies_to("SONOFF", "TRVZB")
     .number(
@@ -240,12 +245,40 @@ BASE_TRVZB_QUIRK = (
         translation_key="frost_protection_temperature",
         fallback_name="Frost protection temperature",
     )
+)
+
+(
+    # firmware before 1.4.9, and devices not reporting a firmware version:
+    # adaptive mode is `smart_temperature_control` (0x6017, 0 = off, 2 = on)
+    TRVZB_QUIRK.clone(omit_man_model_data=False)
+    .firmware_version_filter(
+        max_version=TRVZB_TEMPERATURE_CONTROL_MODE_FW_VERSION, allow_missing=True
+    )
     .switch(
         CustomSonoffCluster.AttributeDefs.smart_temperature_control.name,
-        # ControlModeType,
         CustomSonoffCluster.cluster_id,
         on_value=2,
         off_value=0,
+        translation_key="adaptive_mode",
+        fallback_name="Adaptive mode",
+    )
+    .add_to_registry()
+)
+
+(
+    # firmware 1.4.9 and newer: adaptive mode is `temperature_control_mode`
+    # (0x6013, 1 = manual, 2 = adaptive) like on the TRV-ZBT, while 0x6017 reads 1
+    # with adaptive mode on or off; the unique ID suffix keeps the existing entity
+    TRVZB_QUIRK.clone(omit_man_model_data=False)
+    .firmware_version_filter(
+        min_version=TRVZB_TEMPERATURE_CONTROL_MODE_FW_VERSION, allow_missing=False
+    )
+    .switch(
+        CustomSonoffCluster.AttributeDefs.temperature_control_mode.name,
+        CustomSonoffCluster.cluster_id,
+        on_value=2,
+        off_value=1,
+        unique_id_suffix=CustomSonoffCluster.AttributeDefs.smart_temperature_control.name,
         translation_key="adaptive_mode",
         fallback_name="Adaptive mode",
     )
