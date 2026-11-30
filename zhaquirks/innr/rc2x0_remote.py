@@ -203,8 +203,12 @@ class InnrDeviceConfigurationCluster(CustomCluster):
         if hdr.command_id == self.ClientCommandDefs.key_event_report.id and isinstance(
             args, KeyEventReport
         ):
-            # Only Hub mode sends key events. Keep a mask other than the default.
-            if self.get(self.AttributeDefs.key_report_mask.name) == TOUCHLINK_MODE_MASK:
+            # Only Hub mode sends key events. Keep a mask other than the default, and
+            # also set it when it isn't known yet, e.g. after the initial read failed.
+            if self.get(self.AttributeDefs.key_report_mask.name) in (
+                None,
+                TOUCHLINK_MODE_MASK,
+            ):
                 self.mode_seen(self.hub_mode_mask)
 
             self.listener_event(

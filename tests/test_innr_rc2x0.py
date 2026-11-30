@@ -132,6 +132,16 @@ async def test_key_event_keeps_custom_mask(rc250):
     assert cluster.get(KEY_REPORT_MASK.name) == 0x3B
 
 
+async def test_key_event_sets_uncached_mask(rc250):
+    """Test that a key event shows Hub mode when the mask isn't known yet."""
+    cluster = rc250.endpoints[1].in_clusters[CLUSTER]
+    assert cluster.get(KEY_REPORT_MASK.name) is None
+
+    send(rc250, CLUSTER, key_event_frame(KeyId.center, KeyEvent.short_release))
+
+    assert cluster.get(KEY_REPORT_MASK.name) == 0x1A
+
+
 async def test_other_write_errors_raise(rc250):
     """Test that only the mask write is taken as done without a response."""
     cluster = rc250.endpoints[1].in_clusters[CLUSTER]
