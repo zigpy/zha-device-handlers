@@ -33,6 +33,7 @@ def ptm216z(MockAppController):
         application_id=ApplicationID.SrcID,
         src_id=SrcID(0x0155F443),
     )
+    gpd.extra_commissioning_payload = b""
     gpd.device_id = DeviceID.GenericSwitch
     return gpd
 
@@ -63,6 +64,7 @@ def test_ptm216z_matches(MockAppController, src_id):
         application_id=ApplicationID.SrcID,
         src_id=SrcID(src_id),
     )
+    gpd.extra_commissioning_payload = b""
     gpd.device_id = DeviceID.GenericSwitch
 
     entry = DEVICE_REGISTRY.match_green_power_entry(gpd)
@@ -78,6 +80,7 @@ def test_ptm216z_does_not_match_ptm215ze(MockAppController):
         application_id=ApplicationID.SrcID,
         src_id=SrcID(0x0155F443),
     )
+    gpd.extra_commissioning_payload = b""
     gpd.device_id = DeviceID.OnOffSwitch
 
     assert DEVICE_REGISTRY.match_green_power_entry(gpd) is None
@@ -90,6 +93,7 @@ def test_ptm216z_does_not_match_outside_src_id_block(MockAppController):
         application_id=ApplicationID.SrcID,
         src_id=SrcID(0x01700001),
     )
+    gpd.extra_commissioning_payload = b""
     gpd.device_id = DeviceID.GenericSwitch
 
     assert DEVICE_REGISTRY.match_green_power_entry(gpd) is None
@@ -289,6 +293,7 @@ def ptm215z(MockAppController):
         application_id=ApplicationID.SrcID,
         src_id=SrcID(0x01A41D99),
     )
+    gpd.extra_commissioning_payload = b""
     gpd.device_id = DeviceID.OnOffSwitch
     return gpd
 
@@ -324,6 +329,7 @@ def test_ptm215z_matches(MockAppController, src_id):
         application_id=ApplicationID.SrcID,
         src_id=SrcID(src_id),
     )
+    gpd.extra_commissioning_payload = b""
     gpd.device_id = DeviceID.OnOffSwitch
 
     entry = DEVICE_REGISTRY.match_green_power_entry(gpd)
@@ -353,6 +359,7 @@ def test_ptm215z_does_not_match(MockAppController, src_id, device_id):
         application_id=ApplicationID.SrcID,
         src_id=SrcID(src_id),
     )
+    gpd.extra_commissioning_payload = b""
     gpd.device_id = device_id
 
     entry = DEVICE_REGISTRY.match_green_power_entry(gpd)
