@@ -4,11 +4,23 @@ from unittest import mock
 
 import pytest
 import zigpy.types as t
-from zigpy.zcl import AttributeUnsupportedEvent
-from zigpy.zcl.clusters.general import PowerConfiguration
+from zigpy.zcl import AttributeUnsupportedEvent, ClusterType
+from zigpy.zcl.clusters.general import OnOff, PowerConfiguration
 from zigpy.zcl.foundation import ReadAttributeRecord, Status
 
 import zhaquirks
+from zhaquirks.const import (
+    ARGS,
+    BUTTON_1,
+    BUTTON_2,
+    BUTTON_3,
+    CLUSTER_ID,
+    COMMAND,
+    ENDPOINT_ID,
+    PARAMS,
+    TURN_OFF,
+    TURN_ON,
+)
 from zhaquirks.legrand import LEGRAND
 
 zhaquirks.setup()
@@ -141,3 +153,34 @@ async def test_legrand_identify_command(zigpy_device_from_v2_quirk):
         assert request.call_args_list[1].kwargs["identify_time"] == IDENTIFY_TIME
         assert "effect_id" not in request.call_args_list[1].kwargs
         assert "effect_variant" not in request.call_args_list[1].kwargs
+
+
+@pytest.mark.parametrize("endpoint_id", [1, 2, 3])
+@pytest.mark.parametrize("command", ["on", "off"])
+def test_legrand_triple_remote_switch_triggers_per_rocker(
+    zigpy_device_from_v2_quirk, endpoint_id, command
+):
+    """Test an on or off from one rocker matches only that rocker's trigger."""
+
+    device = zigpy_device_from_v2_quirk(
+        f" {LEGRAND}",
+        " NLWO - Triple remote switch",
+        cluster_ids={ep: {OnOff.cluster_id: ClusterType.Client} for ep in (1, 2, 3)},
+    )
+
+    # The `zha_event` data for the command, as ZHA builds it
+    event_data = {
+        ENDPOINT_ID: endpoint_id,
+        CLUSTER_ID: OnOff.cluster_id,
+        COMMAND: command,
+        ARGS: [],
+        PARAMS: {},
+    }
+    matching = {
+        trigger
+        for trigger, trigger_data in device.device_automation_triggers.items()
+        if all(event_data.get(key) == value for key, value in trigger_data.items())
+    }
+
+    button = (BUTTON_1, BUTTON_2, BUTTON_3)[endpoint_id - 1]
+    assert matching == {(TURN_ON if command == "on" else TURN_OFF, button)}
