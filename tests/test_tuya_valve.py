@@ -302,3 +302,87 @@ def test_water_meter_id(value, expected):
     """Test the meter serial decoding."""
 
     assert zhaquirks.tuya.tuya_valve.water_meter_id(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (26482, 26.482),
+        (b"\x00\x00\x67\x72", 26.482),
+    ],
+)
+def test_water_meter_consumption(value, expected):
+    """Test the total consumption decoding."""
+
+    assert zhaquirks.tuya.tuya_valve.water_meter_consumption(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (b"\x00\x00\x00\x00\x00\x00\x15\xba", 5.562),  # bytes 4..7 of a full buffer
+        (b"\x00\x00\x15\xba", 5.562),  # short payload: read it as a number
+        (5562, 5.562),
+    ],
+)
+def test_water_meter_buffer_consumption(value, expected):
+    """Test the month and day counter decoding."""
+
+    assert zhaquirks.tuya.tuya_valve.water_meter_buffer_consumption(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (b"\x00\x00\x00\x1d", 0.029),  # first 4 bytes
+        (b"\x00\x00\x00\x1d\xff\xff\xff\xff", 0.029),  # trailing bytes ignored
+        (29, 0.029),
+    ],
+)
+def test_water_meter_head_consumption(value, expected):
+    """Test the reverse flow and flow rate decoding."""
+
+    assert zhaquirks.tuya.tuya_valve.water_meter_head_consumption(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (24, "empty_pipe_alarm,transducer_alarm"),
+        (256, "battery_alarm"),
+        (0x180000, "empty_pipe_alarm,transducer_alarm"),  # 32 bit mask, byte swapped
+        (b"\x18\x00", "empty_pipe_alarm,transducer_alarm"),
+    ],
+)
+def test_water_meter_faults_payloads(value, expected):
+    """Test the fault bitmap decoding for every payload shape."""
+
+    assert zhaquirks.tuya.tuya_valve.water_meter_faults(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (25023165, "00000025023165"),
+        (b"00000025023165", "00000025023165"),
+        (bytes.fromhex("00000025023165"), "00000025023165"),
+        (b"\x00\x00", ""),  # padding only
+    ],
+)
+def test_water_meter_id_payloads(value, expected):
+    """Test the meter serial decoding for every payload shape."""
+
+    assert zhaquirks.tuya.tuya_valve.water_meter_id(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (369, 3.69),
+        (b"\x00\x00\x01\x71", 3.69),
+    ],
+)
+def test_water_meter_voltage(value, expected):
+    """Test the supply voltage decoding."""
+
+    assert zhaquirks.tuya.tuya_valve.water_meter_voltage(value) == expected
