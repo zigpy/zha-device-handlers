@@ -1,6 +1,6 @@
 """Tuya DP based switches."""
 
-from zha.quirks import TUYA_PLUG_MANUFACTURER, EntityType
+from zha.quirks import TUYA_PLUG_MANUFACTURER
 import zigpy.device
 from zigpy.profiles import zgp, zha
 import zigpy.types as t
@@ -14,7 +14,7 @@ from zigpy.zcl.clusters.general import (
     Time,
 )
 
-from zhaquirks.builder import QuirkBuilder
+from zhaquirks.builder import EntityType, QuirkBuilder
 from zhaquirks.const import (
     DEVICE_TYPE,
     ENDPOINTS,
