@@ -243,3 +243,62 @@ async def test_giex_03_quirk(zigpy_device_from_v2_quirk, model, manuf):
         assert status == [
             foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
         ]
+
+
+async def test_water_meter_no_valve_quirk(zigpy_device_from_v2_quirk):
+    """Test the TS0601 ultrasonic water meter without a valve."""
+
+    device = zigpy_device_from_v2_quirk("_TZE284_ajlu4cud", "TS0601")
+    tuya_cluster = device.endpoints[1].tuya_manufacturer
+
+    def datapoint(dp_id: int, dp_type: int, payload: bytes) -> bytes:
+        return bytes([dp_id, dp_type]) + len(payload).to_bytes(2, "big") + payload
+
+    def report(*datapoints: bytes) -> bytes:
+        return b"\x09\x01\x02\x00" + bytes([len(datapoints)]) + b"".join(datapoints)
+
+    hdr, data = tuya_cluster.deserialize(
+        report(
+            datapoint(1, 0x02, (26482).to_bytes(4, "big")),
+            datapoint(5, 0x05, b"\x18\x00"),
+            datapoint(16, 0x02, (25023165).to_bytes(4, "big")),
+            datapoint(22, 0x02, (1810).to_bytes(4, "big")),
+            datapoint(26, 0x02, (369).to_bytes(4, "big")),
+        )
+    )
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+
+    assert tuya_cluster.get("water_consumed") == 26.482
+    assert tuya_cluster.get("faults") == "empty_pipe_alarm,transducer_alarm"
+    assert tuya_cluster.get("meter_id") == "00000025023165"
+    assert device.endpoints[1].temperature.get("measured_value") == 1810
+    assert tuya_cluster.get("voltage") == 3.69
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (0, "no_alarm"),
+        (24, "empty_pipe_alarm,transducer_alarm"),  # bitmap decoded little endian
+        (256, "battery_alarm"),
+        (b"\x18\x00", "empty_pipe_alarm,transducer_alarm"),  # already big endian
+    ],
+)
+def test_water_meter_faults(value, expected):
+    """Test the fault bitmap decoding."""
+
+    assert zhaquirks.tuya.tuya_valve.water_meter_faults(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (25023165, "00000025023165"),
+        (b"00000025023165", "00000025023165"),
+        (bytes.fromhex("00000025023165"), "00000025023165"),
+    ],
+)
+def test_water_meter_id(value, expected):
+    """Test the meter serial decoding."""
+
+    assert zhaquirks.tuya.tuya_valve.water_meter_id(value) == expected
