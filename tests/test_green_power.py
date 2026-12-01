@@ -131,7 +131,7 @@ def test_green_power_quirk_builder_no_match(zigpy_gpd):
     assert not hasattr(zigpy_gpd, QUIRK_REGISTRY_ENTRY_ATTR)
 
 
-def test_green_power_quirk_builder_ieee_prefix(MockAppController):
+def test_green_power_quirk_builder_ieee_starts_with(MockAppController):
     """Test matching an IEEE-addressed GPD by address prefix."""
     gpd = ZigpyGreenPowerDevice(
         MockAppController,
@@ -144,7 +144,7 @@ def test_green_power_quirk_builder_ieee_prefix(MockAppController):
 
     entry = (
         GreenPowerQuirkBuilder(registry=registry)
-        .ieee_prefix("04:cd:15")
+        .ieee_starts_with("04:cd:15")
         .friendly_name(manufacturer="Acme", model="Switch")
         .add_to_registry()
     )
@@ -152,7 +152,7 @@ def test_green_power_quirk_builder_ieee_prefix(MockAppController):
     assert registry.match_green_power_entry(gpd) is entry
 
 
-def test_green_power_quirk_builder_extra_commissioning_payload_prefix(zigpy_gpd):
+def test_green_power_quirk_builder_extra_commissioning_payload_starts_with(zigpy_gpd):
     """Test matching the data trailing the commissioning payload by prefix."""
     registry = DeviceRegistry()
 
@@ -165,7 +165,7 @@ def test_green_power_quirk_builder_extra_commissioning_payload_prefix(zigpy_gpd)
     extra_entry = (
         GreenPowerQuirkBuilder(registry=registry)
         .applies_to(device_id=DeviceID.OnOffSwitch)
-        .extra_commissioning_payload_prefix(b"qerh7pox@GP0001")
+        .extra_commissioning_payload_starts_with(b"qerh7pox@GP0001")
         .friendly_name(manufacturer="Acme", model="Switch with extra data")
         .add_to_registry()
     )

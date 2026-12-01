@@ -156,12 +156,12 @@ class GreenPowerQuirkBuilder:
         self.src_id_ranges.append((SrcID(lower), SrcID(upper)))
         return self
 
-    def ieee_prefix(self, prefix: str) -> Self:
+    def ieee_starts_with(self, prefix: str) -> Self:
         """Match IEEE-addressed GPDs whose address begins with `prefix` ("04:cd:15")."""
         self.ieee_prefixes.append(bytes(int(octet, 16) for octet in prefix.split(":")))
         return self
 
-    def extra_commissioning_payload_prefix(self, prefix: bytes) -> Self:
+    def extra_commissioning_payload_starts_with(self, prefix: bytes) -> Self:
         """Match GPDs whose commissioning payload is followed by data starting with `prefix`."""
         self.extra_payload_prefix = prefix
         return self
