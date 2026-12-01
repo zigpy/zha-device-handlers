@@ -98,10 +98,12 @@ class ExtraCommissioningPayloadFilter:
 
     def __call__(self, device: zigpy.device.GreenPowerDevice) -> bool:
         """Return True if the trailing data starts with `prefix`, or is empty without one."""
-        if self.prefix is None:
-            return device.extra_commissioning_payload == b""
+        payload = device.extra_commissioning_payload
 
-        return device.extra_commissioning_payload.startswith(self.prefix)
+        if self.prefix is None:
+            return payload == b""
+
+        return payload is not None and payload.startswith(self.prefix)
 
 
 class GreenPowerQuirkBuilder:

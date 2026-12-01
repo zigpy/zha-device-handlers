@@ -181,6 +181,9 @@ def test_green_power_quirk_builder_extra_commissioning_payload_starts_with(zigpy
     zigpy_gpd.extra_commissioning_payload = b"qerh7pox"
     assert registry.match_green_power_entry(zigpy_gpd) is None
 
+    zigpy_gpd.extra_commissioning_payload = None
+    assert registry.match_green_power_entry(zigpy_gpd) is None
+
 
 def test_green_power_quirk_builder_requires_criteria():
     """Test that a quirk without matching criteria is rejected."""
