@@ -547,6 +547,7 @@ def _read_event(
         attribute_name=cluster.find_attribute(attribute_id).name,
         attribute_id=attribute_id,
         manufacturer_code=None,
+        data_type=None,
         raw_value=raw_value,
         value=value,
     )
@@ -727,7 +728,7 @@ def test_mini_zb1gp_synchronizes_protection_attribute_events(
         (
             replace(REAL_PROTECTION_STATE, over_current_ma=14000),
             lambda value: AttributeReportedEvent(
-                **common, raw_value=value, value=value
+                **common, data_type=None, raw_value=value, value=value
             ),
         ),
         (
@@ -737,7 +738,11 @@ def test_mini_zb1gp_synchronizes_protection_attribute_events(
         (
             replace(REAL_PROTECTION_STATE, over_current_ma=12000),
             lambda value: AttributeWrittenEvent(
-                **common, value=value, status=foundation.Status.SUCCESS
+                **common,
+                raw_value=value,
+                data_type=None,
+                value=value,
+                status=foundation.Status.SUCCESS,
             ),
         ),
     )
@@ -756,6 +761,8 @@ def test_mini_zb1gp_synchronizes_protection_attribute_events(
     cluster._handle_protection_change(
         AttributeWrittenEvent(
             **common,
+            raw_value=encode_protection_modify_array(failed_state),
+            data_type=None,
             value=encode_protection_modify_array(failed_state),
             status=foundation.Status.FAILURE,
         )
