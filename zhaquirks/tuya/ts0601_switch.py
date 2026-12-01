@@ -1,9 +1,8 @@
 """Tuya DP based switches."""
 
-from zha.quirks import TUYA_PLUG_MANUFACTURER
+from zha.quirks import TUYA_PLUG_MANUFACTURER, EntityType
 import zigpy.device
 from zigpy.profiles import zgp, zha
-from zigpy.quirks.v2 import EntityType
 import zigpy.types as t
 from zigpy.zcl.clusters.general import (
     Basic,
@@ -502,6 +501,7 @@ class PowerOnBehavior(t.enum8):
         dp_id=14,
         attribute_name="power_on_behavior",
         enum_class=PowerOnBehavior,
+        entity_type=EntityType.CONFIG,
         translation_key="power_on_behavior",
         fallback_name="Power-on behavior",
     )
@@ -509,6 +509,7 @@ class PowerOnBehavior(t.enum8):
         dp_id=107,
         attribute_name="switch_type",
         enum_class=SwitchType,
+        entity_type=EntityType.CONFIG,
         translation_key="switch_type",
         fallback_name="Switch type",
     )
@@ -516,6 +517,7 @@ class PowerOnBehavior(t.enum8):
         dp_id=113,
         attribute_name="switch_mode_l1_l2",
         enum_class=SwitchMode,
+        entity_type=EntityType.CONFIG,
         translation_key="switch_mode_l1_l2",
         fallback_name="Switch mode 1-2",
     )
@@ -523,6 +525,7 @@ class PowerOnBehavior(t.enum8):
         dp_id=114,
         attribute_name="switch_mode_l3_l4",
         enum_class=SwitchMode,
+        entity_type=EntityType.CONFIG,
         translation_key="switch_mode_l3_l4",
         fallback_name="Switch mode 3-4",
     )
@@ -530,6 +533,7 @@ class PowerOnBehavior(t.enum8):
         dp_id=115,
         attribute_name="switch_mode_l5_l6",
         enum_class=SwitchMode,
+        entity_type=EntityType.CONFIG,
         translation_key="switch_mode_l5_l6",
         fallback_name="Switch mode 5-6",
     )
