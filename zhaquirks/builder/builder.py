@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import Enum
@@ -1351,15 +1351,17 @@ class QuirkBuilder:
         return self
 
     def channel_child_devices(
-        self, *channels: int | Iterable[int], count: int | None = None
+        self, *channels: int | Sequence[int], count: int | None = None
     ) -> Self:
         """Expose the channels of the device as child devices, like ZHA's split.
 
-        Each argument is one channel: its endpoint id, or the endpoint ids of a channel
-        that spans several endpoints (e.g. a relay and the input that controls it).
-        The channels are named "Channel 1", "Channel 2", ... in the given order, with
-        the translation key and placeholder of ZHA's automatic split, and each gets
-        the id of its first endpoint, the id ZHA's split gives that endpoint's channel.
+        Each argument is one channel: its endpoint id, or a list of the endpoint ids of
+        a channel that spans several endpoints (e.g. a relay and the input that
+        controls it). The channels are named "Channel 1", "Channel 2", ... in the given
+        order, with the translation key and placeholder of ZHA's automatic split, and
+        each gets the id of its first endpoint. ZHA's split numbers the channels by
+        ascending endpoint id and gives each the id of its output endpoint, so list
+        them in that order, output endpoint first, to get the same child devices.
 
         With `count` instead of endpoints, the channels have no endpoints and the ids
         "1" to "<count>", for devices that expose all channels on one endpoint (e.g.
@@ -1370,28 +1372,53 @@ class QuirkBuilder:
         only moves entity kinds that repeat on several channels, so keep the others
         on the main device with `child_device_id=None`.
         """
+        if any(
+            child_device.translation_key == CHILD_DEVICE_TRANSLATION_KEY_CHANNEL
+            for child_device in self.child_devices or ()
+        ):
+            raise ValueError(
+                "The quirk already defines channels, define all of them in one call"
+            )
+
         if count is not None:
             if channels:
                 raise ValueError("Use either channel endpoints or count, not both")
-            if isinstance(count, bool) or not isinstance(count, int) or count < 1:
-                raise ValueError(f"`count` must be a positive integer, not {count!r}")
+            if isinstance(count, bool) or not isinstance(count, int) or count < 2:
+                raise ValueError(
+                    f"`count` must be an integer of at least 2, not {count!r}"
+                )
             channel_endpoints: list[tuple[str, list[int]]] = [
                 (str(index), []) for index in range(1, count + 1)
             ]
         else:
-            if not channels:
-                raise ValueError("Give the channel endpoints or a count")
+            if len(channels) < 2:
+                raise ValueError(
+                    "Give the endpoints of at least two channels, or a count"
+                )
             channel_endpoints = []
+            seen_endpoint_ids: set[int] = set()
             for channel in channels:
-                endpoint_ids = [channel] if isinstance(channel, int) else list(channel)
+                if isinstance(channel, int):
+                    endpoint_ids = [channel]
+                elif isinstance(channel, (list, tuple, range)):
+                    endpoint_ids = list(channel)
+                else:
+                    endpoint_ids = []
                 if not endpoint_ids or not all(
                     isinstance(endpoint_id, int) and not isinstance(endpoint_id, bool)
                     for endpoint_id in endpoint_ids
                 ):
                     raise ValueError(
-                        "A channel must be an endpoint id or a non-empty iterable of"
+                        "A channel must be an endpoint id or a non-empty list of"
                         f" endpoint ids, not {channel!r}"
                     )
+                if len(set(endpoint_ids)) != len(
+                    endpoint_ids
+                ) or seen_endpoint_ids.intersection(endpoint_ids):
+                    raise ValueError(
+                        f"Each endpoint can only be given once, not in {channel!r}"
+                    )
+                seen_endpoint_ids.update(endpoint_ids)
                 channel_endpoints.append((str(endpoint_ids[0]), endpoint_ids))
 
         for index, (child_device_id, endpoint_ids) in enumerate(
