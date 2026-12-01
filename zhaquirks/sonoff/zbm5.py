@@ -18,7 +18,6 @@ from zhaquirks.builder import (
     BinarySensorDeviceClass,
     ButtonEvent,
     ButtonEventType,
-    EntityFilter,
     EntityPlatform,
     EntityType,
     QuirkBuilder,
@@ -190,11 +189,9 @@ def _gang(
     return (
         builder.adds(OnOff, endpoint_id=gang, cluster_type=ClusterType.Client)
         .removes_entity(
-            EntityFilter(
-                endpoint_id=gang,
-                cluster_id=OnOff.cluster_id,
-                device_class=BinarySensorDeviceClass.OPENING,
-            )
+            endpoint_id=gang,
+            cluster_id=OnOff.cluster_id,
+            device_class=BinarySensorDeviceClass.OPENING,
         )
         .switch(
             detached_attribute.name,
