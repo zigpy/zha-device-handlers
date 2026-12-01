@@ -499,12 +499,22 @@ class InovelliQuirkBuilder(QuirkBuilder):
             endpoint_id=endpoint_id,
         )
 
-    def inovelli_smart_bulb_mode(self, endpoint_id: int = 1) -> Self:
-        """Add the smart bulb mode switch entity."""
-        return self._inovelli_switch(
-            "smart_bulb_mode",
-            fallback_name="Smart bulb mode",
+    def inovelli_smart_bulb_mode(
+        self, endpoint_id: int = 1, *, attribute_name: str = "smart_bulb_mode"
+    ) -> Self:
+        """Add the smart bulb mode switch entity.
+
+        The fan clusters (VZM35-SN, VZM36 fan endpoint) define attribute 0x0034
+        only as ``smart_fan_mode``, so pass that name there. The unique_id suffix
+        and the translation key stay those of ``smart_bulb_mode``.
+        """
+        return self.switch(
+            attribute_name=attribute_name,
+            cluster_id=INOVELLI_CLUSTER_ID,
             endpoint_id=endpoint_id,
+            unique_id_suffix=self._inovelli_suffix("smart_bulb_mode"),
+            translation_key="smart_bulb_mode",
+            fallback_name="Smart bulb mode",
         )
 
     def inovelli_smart_fan_mode(self, endpoint_id: int = 1) -> Self:
