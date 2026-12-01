@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import dataclasses
 from dataclasses import dataclass
 import inspect
 import pathlib
@@ -89,6 +90,20 @@ class GreenPowerQuirkFactory:
         return self.base(zigpy_device, gateway, quirk_definition=self.quirk_definition)
 
 
+@dataclass(frozen=True)
+class ExtraCommissioningPayloadFilter:
+    """Match the opaque data trailing the GPD's commissioning payload."""
+
+    prefix: bytes | None
+
+    def __call__(self, device: zigpy.device.GreenPowerDevice) -> bool:
+        """Return True if the trailing data starts with `prefix`, or is empty without one."""
+        if self.prefix is None:
+            return device.extra_commissioning_payload == b""
+
+        return device.extra_commissioning_payload.startswith(self.prefix)
+
+
 class GreenPowerQuirkBuilder:
     """Builder compiling a declarative Green Power quirk into a registry entry."""
 
@@ -101,6 +116,7 @@ class GreenPowerQuirkBuilder:
         self.src_id_ranges: list[tuple[SrcID, SrcID]] = []
         self.ieee_prefixes: list[bytes] = []
         self.filters: list[GreenPowerFilterType] = []
+        self.extra_payload_prefix: bytes | None = None
         self.friendly_manufacturer: str | None = None
         self.friendly_model: str | None = None
         self.added_entities: list[AddedEntityMetadata] = []
@@ -143,6 +159,11 @@ class GreenPowerQuirkBuilder:
     def ieee_prefix(self, prefix: str) -> Self:
         """Match IEEE-addressed GPDs whose address begins with `prefix` ("04:cd:15")."""
         self.ieee_prefixes.append(bytes(int(octet, 16) for octet in prefix.split(":")))
+        return self
+
+    def extra_commissioning_payload_prefix(self, prefix: bytes) -> Self:
+        """Match GPDs whose commissioning payload is followed by data starting with `prefix`."""
+        self.extra_payload_prefix = prefix
         return self
 
     def filter(self, filter_function: GreenPowerFilterType) -> Self:
@@ -224,6 +245,14 @@ class GreenPowerQuirkBuilder:
                 "At least one matching criterion must be specified for a Green Power"
                 " quirk"
             )
+
+        device_match = dataclasses.replace(
+            device_match,
+            filters=(
+                *device_match.filters,
+                ExtraCommissioningPayloadFilter(self.extra_payload_prefix),
+            ),
+        )
 
         if self.friendly_manufacturer is None or self.friendly_model is None:
             raise ValueError("A Green Power quirk must have a friendly name")
