@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import Enum
@@ -39,7 +39,10 @@ from zha.quirks import (
     QuirkSource,
     ReplaceZigpyDevice,
 )
-from zha.zigbee.child_device import DEVICE_LEVEL_CLUSTERS
+from zha.zigbee.child_device import (
+    CHILD_DEVICE_TRANSLATION_KEY_CHANNEL,
+    DEVICE_LEVEL_CLUSTERS,
+)
 from zha.zigbee.device import ZigbeeDevice
 import zigpy.device
 import zigpy.endpoint
@@ -1322,14 +1325,8 @@ class QuirkBuilder:
         overrides the device-level rule.
 
         Defining a child device replaces the automatic split of an allowlisted device
-        in ZHA, and entities can only refer to child devices the quirk defines. To keep
-        the child devices ZHA creates for such a device without the quirk, define one
-        per split endpoint (`endpoint_id=`) the way ZHA does: id `str(endpoint_id)`,
-        `translation_key="channel"`, `translation_placeholders={"index": ...}`
-        (1-based, in endpoint order) and `fallback_name="Channel <index>"`. ZHA's split
-        only moves entity kinds that repeat on several split endpoints, while a defined
-        child device takes every entity on its endpoints, so keep the others on the
-        main device with `child_device_id=None`.
+        in ZHA, and entities can only refer to child devices the quirk defines. For the
+        "Channel <n>" child devices of ZHA's split, use `channel_child_devices`.
         """
         if endpoint_id is not None and endpoint_ids is not None:
             raise ValueError("Use either endpoint_id or endpoint_ids, not both")
@@ -1351,6 +1348,62 @@ class QuirkBuilder:
                 fallback_name=fallback_name,
             )
         )
+        return self
+
+    def channel_child_devices(
+        self, *channels: int | Iterable[int], count: int | None = None
+    ) -> Self:
+        """Expose the channels of the device as child devices, like ZHA's split.
+
+        Each argument is one channel: its endpoint id, or the endpoint ids of a channel
+        that spans several endpoints (e.g. a relay and the input that controls it).
+        The channels are named "Channel 1", "Channel 2", ... in the given order, with
+        the translation key and placeholder of ZHA's automatic split, and each gets
+        the id of its first endpoint, the id ZHA's split gives that endpoint's channel.
+
+        With `count` instead of endpoints, the channels have no endpoints and the ids
+        "1" to "<count>", for devices that expose all channels on one endpoint (e.g.
+        Tuya data points). Assign their entities with `child_device_id`.
+
+        The child devices are defined with `child_device`, so a channel takes every
+        entity on its endpoints except those of device-level clusters. ZHA's split
+        only moves entity kinds that repeat on several channels, so keep the others
+        on the main device with `child_device_id=None`.
+        """
+        if count is not None:
+            if channels:
+                raise ValueError("Use either channel endpoints or count, not both")
+            if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+                raise ValueError(f"`count` must be a positive integer, not {count!r}")
+            channel_endpoints: list[tuple[str, list[int]]] = [
+                (str(index), []) for index in range(1, count + 1)
+            ]
+        else:
+            if not channels:
+                raise ValueError("Give the channel endpoints or a count")
+            channel_endpoints = []
+            for channel in channels:
+                endpoint_ids = [channel] if isinstance(channel, int) else list(channel)
+                if not endpoint_ids or not all(
+                    isinstance(endpoint_id, int) and not isinstance(endpoint_id, bool)
+                    for endpoint_id in endpoint_ids
+                ):
+                    raise ValueError(
+                        "A channel must be an endpoint id or a non-empty iterable of"
+                        f" endpoint ids, not {channel!r}"
+                    )
+                channel_endpoints.append((str(endpoint_ids[0]), endpoint_ids))
+
+        for index, (child_device_id, endpoint_ids) in enumerate(
+            channel_endpoints, start=1
+        ):
+            self.child_device(
+                child_device_id,
+                endpoint_ids=endpoint_ids,
+                translation_key=CHILD_DEVICE_TRANSLATION_KEY_CHANNEL,
+                translation_placeholders={"index": str(index)},
+                fallback_name=f"Channel {index}",
+            )
         return self
 
     def disable_child_devices(self) -> Self:

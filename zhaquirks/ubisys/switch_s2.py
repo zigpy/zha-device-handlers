@@ -80,20 +80,7 @@ class UbisysS2InputConfigCluster(UbisysInputConfigCluster):
     # to their channel. The meter on endpoint 5 measures the whole device and stays on
     # the main device. The child device names the channel, so the entity names don't
     # number it.
-    .child_device(
-        "1",
-        endpoint_ids=[1, 3],
-        translation_key="channel",
-        translation_placeholders={"index": "1"},
-        fallback_name="Channel 1",
-    )
-    .child_device(
-        "2",
-        endpoint_ids=[2, 4],
-        translation_key="channel",
-        translation_placeholders={"index": "2"},
-        fallback_name="Channel 2",
-    )
+    .channel_child_devices([1, 3], [2, 4])
     .enum(
         attribute_name=UbisysS2InputConfigCluster.AttributeDefs.input_mode_1.name,
         enum_class=InputMode,

@@ -21,20 +21,7 @@ from zhaquirks.builder import QuirkBuilder
     # relay's endpoint and its input's endpoint. ZHA's automatic split would only take
     # the relay endpoints and leave the input settings on the main device; the ids and
     # names match the child devices it would create.
-    .child_device(
-        "1",
-        endpoint_ids=[1, 3],
-        translation_key="channel",
-        translation_placeholders={"index": "1"},
-        fallback_name="Channel 1",
-    )
-    .child_device(
-        "2",
-        endpoint_ids=[2, 4],
-        translation_key="channel",
-        translation_placeholders={"index": "2"},
-        fallback_name="Channel 2",
-    )
+    .channel_child_devices([1, 3], [2, 4])
     .replaces_entity(
         DeviceTemperature,
         WholeDegreeDeviceTemperature,
