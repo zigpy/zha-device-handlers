@@ -31,6 +31,28 @@ from zhaquirks.const import (
     ZHA_SEND_EVENT,
 )
 
+# ============================================================
+# Quirk Metadata
+# ============================================================
+QUIRK_METADATA = {
+    "name": "SONOFF ZBM5",
+    "model": (
+        "ZBM5-1C-80/86, ZBM5-1C-120, "
+        "ZBM5-2C-80/86, ZBM5-2C-120, "
+        "ZBM5-3C-80/86, ZBM5-3C-120"
+    ),
+    "version": "1.1",
+    "update_date": "2026-12-02",
+    "author": "SONOFF",
+    "manufacturer": "SONOFF",
+    "description": (
+        "SONOFF ZBM5 smart switch module quirk with detached relay, "
+        "fast click and button action support. The fast click switches and "
+        "the double/long press triggers are only exposed on firmware v1.0.9 "
+        "and newer."
+    ),
+}
+
 
 class SonoffWorkMode(t.enum8):
     """work mode."""
@@ -230,7 +252,43 @@ class SonoffInputConfigCluster(LocalDataCluster):
         return await self.endpoint.sonoff_cluster.write_attributes(write_dict)
 
 
-# Base quirk for 1-channel device
+# Firmware version (OTA `current_file_version`) that introduced the fast click
+# (0x002B) and key action (0x0028) attributes: v1.0.9. SONOFF encodes the
+# version as `<major><minor><patch>`, so v1.0.9 is 0x00001009.
+ZBM5_KEY_ACTION_MIN_FW_VERSION = 0x00001009
+
+
+def _add_key_action_features(builder: QuirkBuilder, channels: int) -> QuirkBuilder:
+    """Add the fast click switches and double/long press triggers of all channels."""
+    for channel in range(1, channels + 1):
+        button = (BUTTON_1, BUTTON_2, BUTTON_3)[channel - 1]
+        builder = builder.switch(
+            getattr(
+                SonoffInputConfigCluster.AttributeDefs, f"relay_{channel}_fast_click"
+            ).name,
+            SonoffInputConfigCluster.cluster_id,
+            translation_key="fast_click_id",
+            fallback_name=f"Fast click {channel}",
+            translation_placeholders={"id": str(channel)},
+        ).device_automation_triggers(
+            {
+                (DOUBLE_PRESS, button): {
+                    CLUSTER_ID: SonoffCluster.cluster_id,
+                    ENDPOINT_ID: channel,
+                    COMMAND: SonoffKeyAction.Double_click.name,
+                },
+                (LONG_PRESS, button): {
+                    CLUSTER_ID: SonoffCluster.cluster_id,
+                    ENDPOINT_ID: channel,
+                    COMMAND: SonoffKeyAction.Long_press.name,
+                },
+            }
+        )
+
+    return builder
+
+
+# Base quirk for 1-channel device, with the parts every firmware version supports
 zbm_1c_quirk = (
     QuirkBuilder("SONOFF", "ZBM5-1C-80/86")
     .applies_to("SONOFF", "ZBM5-1C-120")
@@ -258,31 +316,15 @@ zbm_1c_quirk = (
         fallback_name="Detach relay 1",
         translation_placeholders={"id": "1"},
     )
-    .switch(
-        SonoffInputConfigCluster.AttributeDefs.relay_1_fast_click.name,
-        SonoffInputConfigCluster.cluster_id,
-        translation_key="fast_click_id",
-        fallback_name="Fast click 1",
-        translation_placeholders={"id": "1"},
-    )
     .device_automation_triggers(
         {
             (SHORT_PRESS, BUTTON_1): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: 1},
-            (DOUBLE_PRESS, BUTTON_1): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 1,
-                COMMAND: "Double_click",
-            },
-            (LONG_PRESS, BUTTON_1): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 1,
-                COMMAND: "Long_press",
-            },
         }
     )
 )
-zbm_1c_quirk.add_to_registry()
 
+
+# Base quirk for 2-channel device
 zbm_2c_quirk = (
     zbm_1c_quirk.clone()
     .applies_to("SONOFF", "ZBM5-2C-80/86")
@@ -301,31 +343,15 @@ zbm_2c_quirk = (
         fallback_name="Detach relay 2",
         translation_placeholders={"id": "2"},
     )
-    .switch(
-        SonoffInputConfigCluster.AttributeDefs.relay_2_fast_click.name,
-        SonoffInputConfigCluster.cluster_id,
-        translation_key="fast_click_id",
-        fallback_name="Fast click 2",
-        translation_placeholders={"id": "2"},
-    )
     .device_automation_triggers(
         {
             (SHORT_PRESS, BUTTON_2): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: 2},
-            (DOUBLE_PRESS, BUTTON_2): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 2,
-                COMMAND: "Double_click",
-            },
-            (LONG_PRESS, BUTTON_2): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 2,
-                COMMAND: "Long_press",
-            },
         }
     )
 )
-zbm_2c_quirk.add_to_registry()
 
+
+# Base quirk for 3-channel device
 zbm_3c_quirk = (
     zbm_2c_quirk.clone()
     .applies_to("SONOFF", "ZBM5-3C-80/86")
@@ -344,27 +370,43 @@ zbm_3c_quirk = (
         fallback_name="Detach relay 3",
         translation_placeholders={"id": "3"},
     )
-    .switch(
-        SonoffInputConfigCluster.AttributeDefs.relay_3_fast_click.name,
-        SonoffInputConfigCluster.cluster_id,
-        translation_key="fast_click_id",
-        fallback_name="Fast click 3",
-        translation_placeholders={"id": "3"},
-    )
     .device_automation_triggers(
         {
             (SHORT_PRESS, BUTTON_3): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: 3},
-            (DOUBLE_PRESS, BUTTON_3): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 3,
-                COMMAND: "Double_click",
-            },
-            (LONG_PRESS, BUTTON_3): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 3,
-                COMMAND: "Long_press",
-            },
         }
     )
 )
-zbm_3c_quirk.add_to_registry()
+
+# Firmware tiers of the ZBM5 family: (min_version, max_version, allow_missing,
+# features added on top of the base quirk). v1.0.9 is the first tier reporting
+# the fast click mask and key actions.
+ZBM5_FIRMWARE_TIERS = (
+    (None, ZBM5_KEY_ACTION_MIN_FW_VERSION, True, ()),
+    (ZBM5_KEY_ACTION_MIN_FW_VERSION, None, False, (_add_key_action_features,)),
+)
+
+# (channels, base quirk) pairs sharing the same firmware tiers
+ZBM5_BASE_QUIRKS = (
+    (1, zbm_1c_quirk),
+    (2, zbm_2c_quirk),
+    (3, zbm_3c_quirk),
+)
+
+
+def _register_zbm5_quirks() -> None:
+    """Register every ZBM5 channel count for each firmware tier."""
+    for channels, base_quirk in ZBM5_BASE_QUIRKS:
+        for min_version, max_version, allow_missing, features in ZBM5_FIRMWARE_TIERS:
+            builder = base_quirk.clone(
+                omit_man_model_data=False
+            ).firmware_version_filter(
+                min_version=min_version,
+                max_version=max_version,
+                allow_missing=allow_missing,
+            )
+            for add_feature in features:
+                builder = add_feature(builder, channels)
+            builder.add_to_registry()
+
+
+_register_zbm5_quirks()
