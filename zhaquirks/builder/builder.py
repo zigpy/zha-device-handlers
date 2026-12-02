@@ -1360,9 +1360,9 @@ class QuirkBuilder:
 
     def device_command(
         self,
+        *,
         name: str,
         handler: Callable[..., Awaitable[Any]],
-        *,
         schema: vol.Schema,
         legacy_zcl_command: LegacyZCLCommand | None = None,
     ) -> Self:

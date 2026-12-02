@@ -663,8 +663,8 @@ def xbee_quirk(
 
     for command in AT_COMMANDS:
         builder.device_command(
-            command.name,
-            (
+            name=command.name,
+            handler=(
                 _setting_command(command)
                 if isinstance(command, ATSettingDef)
                 else _action_command(command)
@@ -680,8 +680,8 @@ def xbee_quirk(
         )
 
     builder.device_command(
-        "send_data",
-        _send_data,
+        name="send_data",
+        handler=_send_data,
         schema=vol.Schema({vol.Required("data"): str}),
         legacy_zcl_command=LegacyZCLCommand(
             endpoint_id=XBeeEndpoint.DATA,

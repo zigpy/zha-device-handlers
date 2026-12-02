@@ -28,8 +28,8 @@ async def test_device_command() -> None:
     (
         QuirkBuilder("CentraLite", "3405-L")
         .device_command(
-            "set_value",
-            handler,
+            name="set_value",
+            handler=handler,
             schema=vol.Schema({vol.Required("value"): vol.Coerce(int)}),
             legacy_zcl_command=LEGACY_ZCL_COMMAND,
         )
@@ -64,7 +64,7 @@ async def test_device_command_without_params() -> None:
     registry = DeviceRegistry()
     (
         QuirkBuilder("CentraLite", "3405-L")
-        .device_command("reset", handler, schema=vol.Schema({}))
+        .device_command(name="reset", handler=handler, schema=vol.Schema({}))
         .add_to_registry(registry)
     )
 
@@ -83,8 +83,8 @@ def test_device_command_duplicate_name() -> None:
     with pytest.raises(ValueError, match="Duplicate device command names"):
         (
             QuirkBuilder("CentraLite", "3405-L")
-            .device_command("reset", handler, schema=vol.Schema({}))
-            .device_command("reset", handler, schema=vol.Schema({}))
+            .device_command(name="reset", handler=handler, schema=vol.Schema({}))
+            .device_command(name="reset", handler=handler, schema=vol.Schema({}))
             .add_to_registry(DeviceRegistry())
         )
 
@@ -97,14 +97,14 @@ def test_device_command_duplicate_legacy_zcl_command() -> None:
         (
             QuirkBuilder("CentraLite", "3405-L")
             .device_command(
-                "reset",
-                handler,
+                name="reset",
+                handler=handler,
                 schema=vol.Schema({}),
                 legacy_zcl_command=LEGACY_ZCL_COMMAND,
             )
             .device_command(
-                "restart",
-                handler,
+                name="restart",
+                handler=handler,
                 schema=vol.Schema({}),
                 legacy_zcl_command=LEGACY_ZCL_COMMAND,
             )

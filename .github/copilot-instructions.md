@@ -387,8 +387,8 @@ import probatio as vol
 from zhaquirks.builder import LegacyZCLCommand
 
 .device_command(
-    "send_data",
-    send_data,
+    name="send_data",
+    handler=send_data,
     schema=vol.Schema({vol.Required("data"): str}),
     legacy_zcl_command=LegacyZCLCommand(
         endpoint_id=232,
