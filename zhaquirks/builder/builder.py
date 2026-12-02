@@ -52,7 +52,7 @@ from zigpy.zdo.types import NodeDescriptor
 
 from zhaquirks.builder.device import (
     DeviceCommand,
-    DeviceCommandFallback,
+    LegacyZCLCommand,
     QuirkV2Device,
     QuirkV2Factory,
 )
@@ -545,13 +545,13 @@ class QuirkBuilder:
         if len(command_names) != len(set(command_names)):
             raise ValueError(f"Duplicate device command names: {command_names}")
 
-        fallbacks = [
-            command.fallback
+        legacy_zcl_commands = [
+            command.legacy_zcl_command
             for command in self.device_commands
-            if command.fallback is not None
+            if command.legacy_zcl_command is not None
         ]
-        if len(fallbacks) != len(set(fallbacks)):
-            raise ValueError(f"Duplicate device command fallbacks: {fallbacks}")
+        if len(legacy_zcl_commands) != len(set(legacy_zcl_commands)):
+            raise ValueError(f"Duplicate legacy ZCL commands: {legacy_zcl_commands}")
 
         child_device_ids = [
             child_device.id for child_device in self.child_devices or ()
@@ -1364,16 +1364,21 @@ class QuirkBuilder:
         handler: Callable[..., Awaitable[Any]],
         *,
         schema: vol.Schema,
-        fallback: DeviceCommandFallback | None = None,
+        legacy_zcl_command: LegacyZCLCommand | None = None,
     ) -> Self:
         """Add a device command, run as `await handler(device, **schema(params))`.
 
         A last resort for functionality that cannot be exposed as a standard entity.
-        `device` is the ZHA device. With a `fallback`, the command also runs for the
-        cluster command that `zha.issue_zigbee_cluster_command` used for it before.
+        `device` is the ZHA device. `legacy_zcl_command` is the ZCL command the quirk
+        exposed the device command as before.
         """
         self.device_commands.append(
-            DeviceCommand(name=name, handler=handler, schema=schema, fallback=fallback)
+            DeviceCommand(
+                name=name,
+                handler=handler,
+                schema=schema,
+                legacy_zcl_command=legacy_zcl_command,
+            )
         )
         return self
 

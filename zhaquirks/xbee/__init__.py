@@ -43,7 +43,7 @@ from zhaquirks.builder import (
     SensorStateClass,
     UnitOfElectricPotential,
 )
-from zhaquirks.builder.device import DeviceCommandFallback, QuirkV2Device
+from zhaquirks.builder.device import LegacyZCLCommand, QuirkV2Device
 from zhaquirks.device import CustomZigpyDevice
 from zhaquirks.xbee.at_commands import (
     AT_COMMANDS,
@@ -670,7 +670,7 @@ def xbee_quirk(
                 else _action_command(command)
             ),
             schema=_at_device_command_schema(command),
-            fallback=DeviceCommandFallback(
+            legacy_zcl_command=LegacyZCLCommand(
                 endpoint_id=XBeeEndpoint.AT,
                 cluster_id=XBeeCluster.AT_REQUEST,
                 cluster_type=ClusterType.Client,
@@ -683,7 +683,7 @@ def xbee_quirk(
         "send_data",
         _send_data,
         schema=vol.Schema({vol.Required("data"): str}),
-        fallback=DeviceCommandFallback(
+        legacy_zcl_command=LegacyZCLCommand(
             endpoint_id=XBeeEndpoint.DATA,
             cluster_id=XBeeCluster.SERIAL_DATA,
             cluster_type=ClusterType.Server,

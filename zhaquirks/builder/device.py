@@ -32,8 +32,8 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, kw_only=True)
-class DeviceCommandFallback:
-    """The cluster command that `zha.issue_zigbee_cluster_command` runs a device command for.
+class LegacyZCLCommand:
+    """The ZCL command a quirk exposed a device command as before.
 
     `command_type` is the side whose commands contain the command: `Server` for the
     commands a server cluster receives, `Client` for the ones a client cluster receives.
@@ -53,7 +53,7 @@ class DeviceCommand:
     name: str
     handler: Callable[..., Awaitable[Any]]
     schema: vol.Schema
-    fallback: DeviceCommandFallback | None = None
+    legacy_zcl_command: LegacyZCLCommand | None = None
 
 
 def create_added_entities(

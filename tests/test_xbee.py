@@ -846,24 +846,25 @@ async def test_is_device_command_event() -> None:
         ]
 
 
-async def test_at_device_command_fallbacks() -> None:
+async def test_at_device_command_legacy_zcl_commands() -> None:
     """Test that the AT device commands keep the legacy cluster command IDs."""
     async with zha_gateway() as gateway:
         device = await join_device_from_diagnostics(
             gateway, "digi-xbee3.json", DEVICE_REGISTRY
         )
-        fallbacks = {
-            name: command.fallback for name, command in device.device_commands.items()
+        legacy_zcl_commands = {
+            name: command.legacy_zcl_command
+            for name, command in device.device_commands.items()
         }
 
-        assert fallbacks["DH"].command_id == 1
-        assert fallbacks["TP"].command_id == 67
-        assert fallbacks["IS"].command_id == 92
-        assert fallbacks["AS"].command_id == 93
-        assert fallbacks["TP"].endpoint_id == XBeeEndpoint.AT
-        assert fallbacks["TP"].cluster_id == XBeeCluster.AT_REQUEST
-        assert fallbacks["send_data"].endpoint_id == XBeeEndpoint.DATA
-        assert fallbacks["send_data"].cluster_id == XBeeCluster.SERIAL_DATA
+        assert legacy_zcl_commands["DH"].command_id == 1
+        assert legacy_zcl_commands["TP"].command_id == 67
+        assert legacy_zcl_commands["IS"].command_id == 92
+        assert legacy_zcl_commands["AS"].command_id == 93
+        assert legacy_zcl_commands["TP"].endpoint_id == XBeeEndpoint.AT
+        assert legacy_zcl_commands["TP"].cluster_id == XBeeCluster.AT_REQUEST
+        assert legacy_zcl_commands["send_data"].endpoint_id == XBeeEndpoint.DATA
+        assert legacy_zcl_commands["send_data"].cluster_id == XBeeCluster.SERIAL_DATA
 
 
 async def test_send_data_device_command() -> None:

@@ -9,9 +9,9 @@ from zha.quirks import DeviceRegistry
 from zigpy.zcl import ClusterType
 
 from tests.zha_helpers import join_device_from_diagnostics, zha_gateway
-from zhaquirks.builder import DeviceCommandFallback, QuirkBuilder
+from zhaquirks.builder import LegacyZCLCommand, QuirkBuilder
 
-FALLBACK = DeviceCommandFallback(
+LEGACY_ZCL_COMMAND = LegacyZCLCommand(
     endpoint_id=1,
     cluster_id=0xFC00,
     cluster_type=ClusterType.Server,
@@ -31,7 +31,7 @@ async def test_device_command() -> None:
             "set_value",
             handler,
             schema=vol.Schema({vol.Required("value"): vol.Coerce(int)}),
-            fallback=FALLBACK,
+            legacy_zcl_command=LEGACY_ZCL_COMMAND,
         )
         .add_to_registry(registry)
     )
@@ -41,7 +41,9 @@ async def test_device_command() -> None:
             gateway, "centralite-3405-l-0x10025310.json", registry
         )
 
-        assert device.device_commands["set_value"].fallback == FALLBACK
+        assert (
+            device.device_commands["set_value"].legacy_zcl_command == LEGACY_ZCL_COMMAND
+        )
 
         result = await device.async_issue_device_command("set_value", {"value": "5"})
         assert result == "result"
@@ -87,16 +89,24 @@ def test_device_command_duplicate_name() -> None:
         )
 
 
-def test_device_command_duplicate_fallback() -> None:
-    """Test that device command fallbacks must be unique."""
+def test_device_command_duplicate_legacy_zcl_command() -> None:
+    """Test that the legacy ZCL commands of device commands must be unique."""
     handler = mock.AsyncMock()
 
-    with pytest.raises(ValueError, match="Duplicate device command fallbacks"):
+    with pytest.raises(ValueError, match="Duplicate legacy ZCL commands"):
         (
             QuirkBuilder("CentraLite", "3405-L")
-            .device_command("reset", handler, schema=vol.Schema({}), fallback=FALLBACK)
             .device_command(
-                "restart", handler, schema=vol.Schema({}), fallback=FALLBACK
+                "reset",
+                handler,
+                schema=vol.Schema({}),
+                legacy_zcl_command=LEGACY_ZCL_COMMAND,
+            )
+            .device_command(
+                "restart",
+                handler,
+                schema=vol.Schema({}),
+                legacy_zcl_command=LEGACY_ZCL_COMMAND,
             )
             .add_to_registry(DeviceRegistry())
         )
