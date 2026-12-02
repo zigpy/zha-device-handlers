@@ -61,6 +61,8 @@ CONTROLLER_ENDPOINT = 232
 
 # The water flow direction only changes with a heating/cooling changeover
 SYSTEM_STATUS_WATER_MAX_AGE = 3600
+# Wait between reads while the controller hasn't answered
+SYSTEM_STATUS_WATER_RETRY = 300
 
 
 class DanfossOutputStatus(t.enum8):
@@ -253,6 +255,7 @@ class DanfossIcon2DiagnosticCluster(CustomizedStandardCluster, Diagnostic):
         )
 
     _system_status_water_updated: float | None = None
+    _system_status_water_read: float | None = None
 
     @property
     def cooling(self) -> bool:
@@ -268,11 +271,14 @@ class DanfossIcon2DiagnosticCluster(CustomizedStandardCluster, Diagnostic):
         if (
             self._system_status_water_updated is not None
             and now - self._system_status_water_updated < SYSTEM_STATUS_WATER_MAX_AGE
+        ) or (
+            self._system_status_water_read is not None
+            and now - self._system_status_water_read < SYSTEM_STATUS_WATER_RETRY
         ):
             return
 
-        # Also limits the reads while one is pending or the device doesn't answer
-        self._system_status_water_updated = now
+        # Limits the reads while one is pending or the device doesn't answer
+        self._system_status_water_read = now
         self.create_catching_task(
             self.read_attributes([self.AttributeDefs.system_status_water.name])
         )

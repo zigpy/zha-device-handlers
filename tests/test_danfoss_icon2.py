@@ -1,5 +1,6 @@
 """Tests for the Danfoss Icon2 main controller quirk."""
 
+import asyncio
 from unittest import mock
 
 import pytest
@@ -14,6 +15,7 @@ import zhaquirks
 from zhaquirks.danfoss.icon2 import (
     CONTROLLER_ENDPOINT,
     SYSTEM_STATUS_WATER_MAX_AGE,
+    SYSTEM_STATUS_WATER_RETRY,
     DanfossIcon2DiagnosticCluster,
     DanfossIcon2ThermostatCluster,
     DanfossOutputStatus,
@@ -199,6 +201,35 @@ async def test_icon2_system_status_water_refresh(zigpy_device_from_v2_quirk):
         zone2.update_attribute(output_status, DanfossOutputStatus.Active)
         await wait_for_zigpy_tasks()
         assert read_mock.call_count == 1
+
+
+async def test_icon2_system_status_water_retry(zigpy_device_from_v2_quirk):
+    """An unanswered read of the water flow is retried after a short wait."""
+    device = _icon2(zigpy_device_from_v2_quirk)
+    diagnostic = device.endpoints[CONTROLLER_ENDPOINT].diagnostic
+    zone = device.endpoints[1].thermostat
+    output_status = DanfossIcon2ThermostatCluster.AttributeDefs.output_status.id
+
+    async def activate(now: float) -> None:
+        zone.update_attribute(output_status, DanfossOutputStatus.Inactive)
+        with mock.patch("zhaquirks.danfoss.icon2.time.monotonic", return_value=now):
+            zone.update_attribute(output_status, DanfossOutputStatus.Active)
+            await wait_for_zigpy_tasks()
+
+    with mock.patch.object(
+        diagnostic, "read_attributes", side_effect=asyncio.TimeoutError
+    ) as read_mock:
+        await activate(1000.0)
+        assert read_mock.call_count == 1
+
+        # Not retried right away
+        await activate(1000.0 + SYSTEM_STATUS_WATER_RETRY - 1)
+        assert read_mock.call_count == 1
+
+        # But well before the max age of a value
+        await activate(1000.0 + SYSTEM_STATUS_WATER_RETRY)
+        assert read_mock.call_count == 2
+        assert zone.get("running_state") == Thermostat.RunningState.Heat_State_On
 
 
 async def test_icon2_without_controller_endpoint(zigpy_device_from_v2_quirk):
