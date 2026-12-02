@@ -10,6 +10,12 @@ from zigpy.zcl.clusters.general import LevelControl, OnOff
 from tests.common import ClusterListener, wait_for_zigpy_tasks
 import zhaquirks
 from zhaquirks.tuya.mcu import TuyaClusterData, TuyaLevelControl, TuyaMCUCluster
+from zhaquirks.tuya.ts110e import (
+    TUYA_CUSTOM_LEVEL_COMMAND,
+    DimmerSwitchWithNeutral1Gang,
+    DimmerSwitchWithNeutral2Gang,
+    F000LevelControlCluster,
+)
 
 zhaquirks.setup()
 
@@ -402,3 +408,40 @@ async def test_multi_gang_dimmer(zigpy_device_from_v2_quirk, manufacturer, gangs
         else:
             assert onoff_listener.attribute_updates == []
             assert level_listener.attribute_updates == []
+
+
+@pytest.mark.parametrize(
+    "quirk", (DimmerSwitchWithNeutral1Gang, DimmerSwitchWithNeutral2Gang)
+)
+async def test_ts110e_level_commands(zigpy_device_from_quirk, quirk):
+    """Test the TS110E level cluster's command conversion and fallthrough."""
+
+    device = zigpy_device_from_quirk(quirk)
+    level_cluster = device.endpoints[1].level
+    assert isinstance(level_cluster, F000LevelControlCluster)
+
+    with mock.patch.object(
+        level_cluster.endpoint, "request", return_value=foundation.Status.SUCCESS
+    ) as request:
+        # move_to_level is sent as the Tuya level command, scaled to 10-1000
+        await level_cluster.move_to_level(level=254, transition_time=0)
+        assert request.call_count == 1
+        assert request.call_args.kwargs["command_id"] == TUYA_CUSTOM_LEVEL_COMMAND
+        assert request.call_args.kwargs["data"][-4:] == b"\xe8\x03\x00\x00"
+
+        # other commands are sent unchanged
+        request.reset_mock()
+        await level_cluster.stop()
+        assert request.call_count == 1
+        assert (
+            request.call_args.kwargs["command_id"]
+            == LevelControl.ServerCommandDefs.stop.id
+        )
+
+        request.reset_mock()
+        await level_cluster.step(step_mode=0, step_size=10, transition_time=5)
+        assert request.call_count == 1
+        assert (
+            request.call_args.kwargs["command_id"]
+            == LevelControl.ServerCommandDefs.step.id
+        )
