@@ -379,6 +379,27 @@ v1 quirks (`CustomDevice` subclasses) expose the same entities in a `button_even
 - `.skip_configuration()` - Skip attribute reporting configuration
 - `.add_to_registry()` - **Required** - Registers the quirk
 
+**Device Commands:**
+A last resort for functionality that cannot be exposed as a standard entity. Use an entity whenever one fits. `schema` is a `probatio` schema that validates the params, and the handler runs as `await handler(device, **schema(params))` with the ZHA device. `fallback` names the cluster command that `zha.issue_zigbee_cluster_command` used for it before, e.g. on a cluster that the quirk used to fake:
+```python
+import probatio as vol
+
+from zhaquirks.builder import DeviceCommandFallback
+
+.device_command(
+    "send_data",
+    send_data,
+    schema=vol.Schema({vol.Required("data"): str}),
+    fallback=DeviceCommandFallback(
+        endpoint_id=232,
+        cluster_id=0x0011,
+        cluster_type=ClusterType.Server,
+        command_type=ClusterType.Server,
+        command_id=0x00,
+    ),
+)
+```
+
 ```python
 # Example: Show user-friendly name instead of model code
 .friendly_name(

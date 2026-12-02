@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
+
+import probatio as vol
 
 # `discovery` must be imported before `zha.zigbee.device`: the platform modules
 # it loads participate in an import cycle with the device module and cannot be
@@ -27,6 +29,31 @@ from zhaquirks.builder.metadata import AddedEntityMetadata, QuirkDefinition
 
 if TYPE_CHECKING:
     from zha.application.gateway import Gateway
+
+
+@dataclass(frozen=True, kw_only=True)
+class DeviceCommandFallback:
+    """The cluster command that `zha.issue_zigbee_cluster_command` runs a device command for.
+
+    `command_type` is the side whose commands contain the command: `Server` for the
+    commands a server cluster receives, `Client` for the ones a client cluster receives.
+    """
+
+    endpoint_id: int
+    cluster_id: int
+    cluster_type: ClusterType
+    command_type: ClusterType
+    command_id: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class DeviceCommand:
+    """A command of a device, run with `params` validated by `schema`."""
+
+    name: str
+    handler: Callable[..., Awaitable[Any]]
+    schema: vol.Schema
+    fallback: DeviceCommandFallback | None = None
 
 
 def create_added_entities(
@@ -87,6 +114,20 @@ class QuirkV2Device(ZigbeeDevice):
     def quirk_metadata(self) -> QuirkDefinition:
         """Return the ZHA-level quirk metadata for this device."""
         return self._quirk_definition
+
+    @cached_property
+    def device_commands(self) -> Mapping[str, DeviceCommand]:
+        """Return the commands of the device, by name."""
+        return {
+            command.name: command for command in self._quirk_definition.device_commands
+        }
+
+    async def async_issue_device_command(
+        self, name: str, params: Mapping[str, Any]
+    ) -> Any:
+        """Run a device command with `params`, validated by the command's schema."""
+        command = self.device_commands[name]
+        return await command.handler(self, **command.schema(dict(params)))
 
     def discover_entities(self) -> Iterator[PlatformEntity]:
         """Yield the default entities plus the quirk's exposed and added entities."""

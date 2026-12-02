@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import Enum
@@ -13,6 +13,7 @@ from types import FrameType
 from typing import Any, Self, overload
 
 from frozendict import frozendict
+import probatio as vol
 from zha.application import (  # noqa: F401
     EntityPlatform,
     EntityType,
@@ -49,7 +50,12 @@ from zigpy.zcl import Cluster, ClusterType
 from zigpy.zcl.foundation import ZCLAttributeDef
 from zigpy.zdo.types import NodeDescriptor
 
-from zhaquirks.builder.device import QuirkV2Device, QuirkV2Factory
+from zhaquirks.builder.device import (
+    DeviceCommand,
+    DeviceCommandFallback,
+    QuirkV2Device,
+    QuirkV2Factory,
+)
 from zhaquirks.builder.discovery import QUIRKS_ENTITY_META_TO_ENTITY_CLASS
 from zhaquirks.builder.metadata import (
     AddedEntityMetadata,
@@ -485,6 +491,7 @@ class QuirkBuilder:
             tuple[str, str], dict[str, str]
         ] = {}
         self.child_devices: list[ChildDeviceMetadata] | None = None
+        self.device_commands: list[DeviceCommand] = []
 
         current_frame: FrameType = inspect.currentframe()
         caller: FrameType = current_frame.f_back
@@ -534,6 +541,18 @@ class QuirkBuilder:
 
     def _validate(self) -> None:
         """Validate the quirk as a whole."""
+        command_names = [command.name for command in self.device_commands]
+        if len(command_names) != len(set(command_names)):
+            raise ValueError(f"Duplicate device command names: {command_names}")
+
+        fallbacks = [
+            command.fallback
+            for command in self.device_commands
+            if command.fallback is not None
+        ]
+        if len(fallbacks) != len(set(fallbacks)):
+            raise ValueError(f"Duplicate device command fallbacks: {fallbacks}")
+
         child_device_ids = [
             child_device.id for child_device in self.child_devices or ()
         ]
@@ -1339,6 +1358,25 @@ class QuirkBuilder:
         self.device_automation_triggers_metadata.update(device_automation_triggers)
         return self
 
+    def device_command(
+        self,
+        name: str,
+        handler: Callable[..., Awaitable[Any]],
+        *,
+        schema: vol.Schema,
+        fallback: DeviceCommandFallback | None = None,
+    ) -> Self:
+        """Add a device command, run as `await handler(device, **schema(params))`.
+
+        A last resort for functionality that cannot be exposed as a standard entity.
+        `device` is the ZHA device. With a `fallback`, the command also runs for the
+        cluster command that `zha.issue_zigbee_cluster_command` used for it before.
+        """
+        self.device_commands.append(
+            DeviceCommand(name=name, handler=handler, schema=schema, fallback=fallback)
+        )
+        return self
+
     def child_device(
         self,
         child_device_id: str,
@@ -1655,6 +1693,7 @@ class QuirkBuilder:
             child_devices=(
                 tuple(self.child_devices) if self.child_devices is not None else None
             ),
+            device_commands=tuple(self.device_commands),
         )
 
         # Shared QuirkV2Device (or custom subclass) bound to this definition; no subclass minted.
