@@ -227,6 +227,7 @@ class XBeeOnOff(LocalDataCluster, OnOff):
         """Xbee change pin state command, requires zigpy_xbee."""
         pin_name = ENDPOINT_TO_AT.get(self._endpoint.endpoint_id)
         if command_id == OnOff.ServerCommandDefs.toggle.id:
+            # An unknown state turns the pin on
             on = not self.get(OnOff.AttributeDefs.on_off.name)
         elif command_id in (
             OnOff.ServerCommandDefs.off.id,
@@ -238,7 +239,8 @@ class XBeeOnOff(LocalDataCluster, OnOff):
 
         if on is None or pin_name is None:
             # The pin endpoints only exist in the quirk, the device has no ZCL
-            # endpoint to send other commands to
+            # endpoint to send other commands, or commands for an endpoint
+            # without a pin, to
             return foundation.GENERAL_COMMANDS[
                 foundation.GeneralCommand.Default_Response
             ].schema(

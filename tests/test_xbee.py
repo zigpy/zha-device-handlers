@@ -135,6 +135,17 @@ async def test_digital_output(zigpy_device_from_quirk):
         assert onoff_cluster.get("on_off") == 0
         m1.reset_mock()
 
+        # Toggling a pin with an unknown state turns it on
+        other_cluster = xbee3_device.endpoints[0xD1].in_clusters[OnOff.cluster_id]
+        assert other_cluster.get("on_off") is None
+        await other_cluster.toggle()
+
+        m1.assert_awaited_once()
+        assert m1.await_args[0][1] == "D1"
+        assert m1.await_args[0][2] == 5
+        assert other_cluster.get("on_off") == 1
+        m1.reset_mock()
+
         # Other commands aren't supported and send nothing
         with mock.patch.object(onoff_cluster, "request") as request:
             rsp = await onoff_cluster.on_with_timed_off(
