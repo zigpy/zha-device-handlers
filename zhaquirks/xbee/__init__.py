@@ -1,690 +1,686 @@
-"""Module for xbee devices as remote sensors/switches.
+"""Digi XBee modules as remote sensors and switches.
 
 See xbee.md for additional information.
 """
 
+from __future__ import annotations
+
 import asyncio
+from collections.abc import Callable
+from datetime import UTC, datetime
 import enum
 import logging
 from typing import Any
 
-from zigpy.profiles import zha
+import probatio as vol
+from zha.application.const import ZHA_EVENT
+from zha.application.platforms import PlatformEntity
+from zha.application.platforms.number import BaseNumber
+from zha.application.platforms.sensor import BaseSensor, LQISensor, RSSISensor
+from zha.application.platforms.switch import BaseSwitch
+from zha.zigbee.device import ZHAEvent
+import zigpy.device
+from zigpy.store import StoredValue, StoreValueUpdatedEvent
 import zigpy.types as t
-from zigpy.zcl import foundation
+from zigpy.zcl import ClusterType, foundation
 from zigpy.zcl.clusters.general import (
     AnalogInput,
     AnalogOutput,
     Basic,
-    BinaryInput,
     LevelControl,
     OnOff,
 )
-from zigpy.zcl.foundation import BaseCommandDefs
+from zigpy.zcl.helpers import (
+    AttributeCacheLoadResult,
+    AttributeCacheRow,
+    AttributeCacheRowChange,
+)
+import zigpy_xbee.api
 
-from zhaquirks import EventableCluster, LocalDataCluster
-from zhaquirks.const import ENDPOINTS, INPUT_CLUSTERS, OUTPUT_CLUSTERS, PROFILE_ID
-from zhaquirks.legacy import CustomDevice
-
-from .types import ATCommand, BinaryString, Bytes, IOSample
+from zhaquirks.builder import (
+    PERCENTAGE,
+    QuirkBuilder,
+    SensorDeviceClass,
+    SensorStateClass,
+    UnitOfElectricPotential,
+)
+from zhaquirks.builder.device import DeviceCommandFallback, QuirkV2Device
+from zhaquirks.device import CustomZigpyDevice
+from zhaquirks.xbee.at_commands import (
+    AT_COMMANDS,
+    ATActionDef,
+    ATCommandDef,
+    ATCommands,
+    ATSettingDef,
+)
+from zhaquirks.xbee.types import (
+    ANALOG_SAMPLE_COUNT,
+    ATCommandName,
+    ATCommandStatus,
+    ATString,
+    IOSample,
+    PinMode,
+    RemoteATCommandOptions,
+    RemoteATCommandRequest,
+    RemoteATCommandResponse,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
-DATA_IN_CMD = 0x0000
-DIO_APPLY_CHANGES = 0x02
-DIO_PIN_HIGH = 0x05
-DIO_PIN_LOW = 0x04
-ON_OFF_CMD = 0x0000
-SAMPLE_DATA_CMD = 0x0000
-SERIAL_DATA_CMD = 0x0000
-AT_RESPONSE_CMD = 0x0000
-XBEE_DATA_CLUSTER = 0x11
-XBEE_AT_REQUEST_CLUSTER = 0x21
-XBEE_AT_RESPONSE_CLUSTER = 0xA1
+XBEE_PROFILE_ID = 0xC105
 XBEE_AT_ENDPOINT = 0xE6
 XBEE_DATA_ENDPOINT = 0xE8
+XBEE_DATA_CLUSTER = 0x11
+XBEE_AT_REQUEST_CLUSTER = 0x21
 XBEE_IO_CLUSTER = 0x92
-XBEE_PROFILE_ID = 0xC105
-ATTR_ON_OFF = 0x0000
-ATTR_PRESENT_VALUE = 0x0055
-PIN_ANALOG_OUTPUT = 2
+XBEE_AT_RESPONSE_CLUSTER = 0xA1
 
 REMOTE_AT_COMMAND_TIMEOUT = 30
+REMOTE_AT_COMMAND_FRAME_TYPE = 0x32
+
+# The analog sample of this index is the supply voltage, in mV
+SUPPLY_VOLTAGE_SAMPLE = 7
+
+# The AT command that configures each digital I/O pin
+PIN_COMMANDS: tuple[ATSettingDef[PinMode], ...] = (
+    ATCommands.D0,  # AD0/DIO0/Commissioning
+    ATCommands.D1,  # AD1/DIO1/SPI_nATTN
+    ATCommands.D2,  # AD2/DIO2/SPI_CLK
+    ATCommands.D3,  # AD3/DIO3
+    ATCommands.D4,  # DIO4/SPI_MOSI
+    ATCommands.D5,  # DIO5/Assoc
+    ATCommands.D6,  # DIO6/RTS
+    ATCommands.D7,  # DIO7/CTS
+    ATCommands.D8,  # DIO8
+    ATCommands.D9,  # DIO9
+    ATCommands.P0,  # DIO10/PWM0
+    ATCommands.P1,  # DIO11/PWM1
+    ATCommands.P2,  # DIO12/SPI_MISO
+    ATCommands.P3,  # DIO13/DOUT
+    ATCommands.P4,  # DIO14/DIN
+)
+ANALOG_PINS = (0, 1, 2, 3)
+
+# The AT command of each PWM output, and the pin it is on
+PWM_COMMANDS: tuple[ATSettingDef[t.uint16_t_be], ...] = (ATCommands.M0, ATCommands.M1)
+PWM_PINS = (10, 11)
+
+# Entities and events were exposed on a fake endpoint per pin, starting at 0xD0
+LEGACY_PIN_ENDPOINT = 0xD0
+
+DIGITAL_PIN_STATES = tuple(
+    StoredValue(namespace="xbee", key=f"digital_{pin}", type=bool)
+    for pin in range(len(PIN_COMMANDS))
+)
+ANALOG_SAMPLES = tuple(
+    StoredValue(namespace="xbee", key=f"analog_{index}", type=int)
+    for index in range(ANALOG_SAMPLE_COUNT)
+)
+PWM_DUTY_CYCLES = tuple(
+    StoredValue(namespace="xbee", key=f"pwm_{output}", type=int)
+    for output in range(len(PWM_COMMANDS))
+)
 
 
-# https://github.com/zigpy/zigpy-xbee/blob/dev/zigpy_xbee/api.py
-AT_COMMANDS = {
-    # Addressing commands
-    "DH": t.uint32_t_be,
-    "DL": t.uint32_t_be,
-    "MY": t.uint16_t_be,
-    "MP": t.uint16_t_be,
-    "NC": t.uint32_t_be,  # 0 - MAX_CHILDREN.
-    "SH": t.uint32_t_be,
-    "SL": t.uint32_t_be,
-    "NI": Bytes,  # 20 byte printable ascii string
-    # "SE": t.uint8_t,
-    # "DE": t.uint8_t,
-    # "CI": t.uint16_t_be,
-    "TO": t.uint8_t,
-    "NP": t.uint16_t_be,
-    "DD": t.uint32_t_be,
-    "CR": t.uint8_t,  # 0 - 0x3F
-    # Networking commands
-    "CH": t.uint8_t,  # 0x0B - 0x1A
-    "DA": None,  # no param
-    # "ID": t.uint64_t_be,
-    "OP": t.uint64_t_be,
-    "NH": t.uint8_t,
-    "BH": t.uint8_t,  # 0 - 0x1E
-    "OI": t.uint16_t_be,
-    "NT": t.uint8_t,  # 0x20 - 0xFF
-    "NO": t.uint8_t,  # bitfield, 0 - 3
-    "SC": t.uint16_t_be,  # 1 - 0xFFFF
-    "SD": t.uint8_t,  # 0 - 7
-    # "ZS": t.uint8_t,  # 0 - 2
-    "NJ": t.uint8_t,
-    "JV": t.Bool,
-    "NW": t.uint16_t_be,  # 0 - 0x64FF
-    "JN": t.Bool,
-    "AR": t.uint8_t,
-    "DJ": t.Bool,  # WTF, docs
-    "II": t.uint16_t_be,
-    # Security commands
-    # "EE": t.Bool,
-    # "EO": t.uint8_t,
-    # "NK": Bytes,  # 128-bit value
-    # "KY": Bytes,  # 128-bit value
-    # RF interfacing commands
-    "PL": t.uint8_t,  # 0 - 4 (basically an Enum)
-    "PM": t.Bool,
-    "DB": t.uint8_t,
-    "PP": t.uint8_t,  # RO
-    "AP": t.uint8_t,  # 1-2 (an Enum)
-    "AO": t.uint8_t,  # 0 - 3 (an Enum)
-    "BD": t.uint8_t,  # 0 - 7 (an Enum)
-    "NB": t.uint8_t,  # 0 - 3 (an Enum)
-    "SB": t.uint8_t,  # 0 - 1 (an Enum)
-    "RO": t.uint8_t,
-    "D6": t.uint8_t,  # 0 - 5 (an Enum)
-    "D7": t.uint8_t,  # 0 - 7 (an Enum)
-    "P3": t.uint8_t,  # 0 - 5 (an Enum)
-    "P4": t.uint8_t,  # 0 - 5 (an Enum)
-    # I/O commands
-    "IR": t.uint16_t_be,
-    "IC": t.uint16_t_be,
-    "D0": t.uint8_t,  # 0 - 5 (an Enum)
-    "D1": t.uint8_t,  # 0 - 5 (an Enum)
-    "D2": t.uint8_t,  # 0 - 5 (an Enum)
-    "D3": t.uint8_t,  # 0 - 5 (an Enum)
-    "D4": t.uint8_t,  # 0 - 5 (an Enum)
-    "D5": t.uint8_t,  # 0 - 5 (an Enum)
-    "D8": t.uint8_t,  # 0 - 5 (an Enum)
-    "D9": t.uint8_t,  # 0 - 5 (an Enum)
-    "P0": t.uint8_t,  # 0 - 5 (an Enum)
-    "P1": t.uint8_t,  # 0 - 5 (an Enum)
-    "P2": t.uint8_t,  # 0 - 5 (an Enum)
-    "P5": t.uint8_t,  # 0 - 5 (an Enum)
-    "P6": t.uint8_t,  # 0 - 5 (an Enum)
-    "P7": t.uint8_t,  # 0 - 5 (an Enum)
-    "P8": t.uint8_t,  # 0 - 5 (an Enum)
-    "P9": t.uint8_t,  # 0 - 5 (an Enum)
-    "LT": t.uint8_t,
-    "PR": t.uint16_t_be,
-    "RP": t.uint8_t,
-    "%V": t.uint16_t_be,  # read only
-    "V+": t.uint16_t_be,
-    "TP": t.int16s_be,
-    "M0": t.uint16_t_be,  # 0 - 0x3FF
-    "M1": t.uint16_t_be,  # 0 - 0x3FF
-    # Diagnostics commands
-    "VR": t.uint16_t_be,
-    "HV": t.uint16_t_be,
-    "AI": t.uint8_t,
-    # AT command options
-    "CT": t.uint16_t_be,  # 2 - 0x028F
-    "CN": None,
-    "GT": t.uint16_t_be,
-    "CC": t.uint8_t,
-    # Sleep commands
-    "SM": t.uint8_t,
-    "SN": t.uint16_t_be,
-    "SP": t.uint16_t_be,
-    "ST": t.uint16_t_be,
-    "SO": t.uint8_t,
-    "WH": t.uint16_t_be,
-    "SI": None,
-    "PO": t.uint16_t_be,  # 0 - 0x3E8
-    # Execution commands
-    "AC": None,
-    "WR": None,
-    "RE": None,
-    "FR": None,
-    "NR": t.Bool,
-    "CB": t.uint8_t,
-    "DN": Bytes,  # "up to 20-Byte printable ASCII string"
-    "IS": IOSample,
-    "AS": None,
-    # Stuff I've guessed
-    # "CE": t.uint8_t,
-}
-
-# 4 AO lines
-# 10 digital
-# Discovered endpoint information: <SimpleDescriptor endpoint=232 profile=49413
-# device_type=1 device_version=0 input_clusters=[] output_clusters=[]>
-
-
-ENDPOINT_TO_AT = {
-    0xD0: "D0",
-    0xD1: "D1",
-    0xD2: "D2",
-    0xD3: "D3",
-    0xD4: "D4",
-    0xD5: "D5",
-    0xD6: "D6",
-    0xD7: "D7",
-    0xD8: "D8",
-    0xD9: "D9",
-    0xDA: "P0",
-    0xDB: "P1",
-    0xDC: "P2",
-    0xDD: "P3",
-    0xDE: "P4",
-}
-
-
-class ATCommandResult(enum.IntEnum):
-    """AT command results."""
-
-    OK = 0
-    ERROR = 1
-    INVALID_COMMAND = 2
-    INVALID_PARAMETER = 3
-    TX_FAILURE = 4
-
-
-class XBeeBasic(LocalDataCluster, Basic):
-    """XBee Basic Cluster."""
-
-    _CONSTANT_ATTRIBUTES = {
-        0x0000: 0x02,  # ZCLVersion
-        0x0007: Basic.PowerSource.Unknown,  # PowerSource
+def legacy_event_data(ieee: t.EUI64, command: str, args: dict[str, Any]) -> dict:
+    """Return the `zha_event` data of the cluster that relayed XBee events before."""
+    return {
+        "unique_id": f"{ieee}:{XBEE_DATA_ENDPOINT}:0x{LevelControl.cluster_id:04x}_CLIENT",
+        "endpoint_id": XBEE_DATA_ENDPOINT,
+        "cluster_id": LevelControl.cluster_id,
+        "command": command,
+        "args": args,
+        "params": {},
     }
 
 
-class XBeeOnOff(LocalDataCluster, OnOff):
-    """XBee on/off cluster."""
+def _legacy_attribute_rows() -> dict[
+    tuple[int, int, int], tuple[StoredValue, Callable]
+]:
+    """Return the store values of the cached attributes of the legacy pin endpoints."""
+    rows: dict[tuple[int, int, int], tuple[StoredValue, Callable]] = {}
 
-    async def command(
-        self, command_id, *args, manufacturer=None, expect_reply=True, tsn=None
-    ):
-        """Xbee change pin state command, requires zigpy_xbee."""
-        pin_name = ENDPOINT_TO_AT.get(self._endpoint.endpoint_id)
-        if command_id not in [0, 1] or pin_name is None:
-            return super().command(command_id, *args)
-        if command_id == 0:
-            pin_cmd = DIO_PIN_LOW
-        else:
-            pin_cmd = DIO_PIN_HIGH
-        await self._endpoint.device.remote_at(pin_name, pin_cmd)
-        self._update_attribute(ATTR_ON_OFF, command_id)
-        return foundation.GENERAL_COMMANDS[
-            foundation.GeneralCommand.Default_Response
-        ].schema(command_id=command_id, status=foundation.Status.SUCCESS)
-
-
-class XBeeAnalogInput(LocalDataCluster, AnalogInput):
-    """XBee Analog Input Cluster."""
-
-
-class XBeePWM(LocalDataCluster, AnalogOutput):
-    """XBee PWM Cluster."""
-
-    _CONSTANT_ATTRIBUTES = {
-        0x0041: float(0x03FF),  # max_present_value
-        0x0045: 0.0,  # min_present_value
-        0x0051: 0,  # out_of_service
-        0x006A: 1.0,  # resolution
-        0x006F: 0x00,  # status_flags
-    }
-
-    _ep_id_2_pwm = {0xDA: "M0", 0xDB: "M1"}
-
-    async def write_attributes(
-        self,
-        attributes: dict[str | int | foundation.ZCLAttributeDef, Any],
-        **kwargs,
-    ) -> list[list[foundation.WriteAttributesStatusRecord]]:
-        """Intercept present_value attribute write."""
-        attr_id = None
-        if ATTR_PRESENT_VALUE in attributes:
-            attr_id = ATTR_PRESENT_VALUE
-        elif "present_value" in attributes:
-            attr_id = "present_value"
-        if attr_id:
-            duty_cycle = int(round(float(attributes[attr_id])))
-            at_command = self._ep_id_2_pwm.get(self._endpoint.endpoint_id)
-            await self._endpoint.device.remote_at(at_command, duty_cycle)
-
-            at_command = ENDPOINT_TO_AT.get(self._endpoint.endpoint_id)
-            await self._endpoint.device.remote_at(at_command, PIN_ANALOG_OUTPUT)
-
-        return await super().write_attributes(attributes, **kwargs)
-
-    async def read_attributes_raw(self, attributes, manufacturer=None, **kwargs):
-        """Intercept present_value attribute read."""
-        if ATTR_PRESENT_VALUE in attributes or "present_value" in attributes:
-            at_command = self._ep_id_2_pwm.get(self._endpoint.endpoint_id)
-            result = await self._endpoint.device.remote_at(at_command)
-            self._update_attribute(ATTR_PRESENT_VALUE, float(result))
-        return await super().read_attributes_raw(attributes, manufacturer, **kwargs)
-
-
-class XBeeRemoteATRequest(LocalDataCluster):
-    """Remote AT Command Request Cluster."""
-
-    cluster_id = XBEE_AT_REQUEST_CLUSTER
-
-    class ServerCommandDefs(BaseCommandDefs):
-        """Server command definitions."""
-
-        pass
-
-    # Dynamically create command definitions
-    for index, (command_id, command_type) in enumerate(AT_COMMANDS.items()):
-        setattr(
-            ServerCommandDefs,
-            command_id.replace("%", "Percent").replace("+", "Plus"),
-            foundation.ZCLCommandDef(
-                id=index + 1,
-                schema={"param?": command_type} if command_type is not None else {},
-                is_manufacturer_specific=True,
-            ),
-        )
-
-    _seq: int = 1
-
-    def remote_at_command(self, cmd_name, *args, apply_changes=True, **kwargs):
-        """Execute a Remote AT Command and Return Response."""
-        if hasattr(self._endpoint.device.application, "remote_at_command"):
-            return self._endpoint.device.application.remote_at_command(
-                self._endpoint.device.nwk,
-                cmd_name,
-                *args,
-                apply_changes=apply_changes,
-                encryption=False,
-                **kwargs,
-            )
-        _LOGGER.debug("Remote AT%s command: %s", cmd_name, args)
-        options = t.uint8_t(0)
-        if apply_changes:
-            options |= 0x02
-        return self._remote_at_command(options, cmd_name, *args)
-
-    async def _remote_at_command(self, options, name, *args):
-        _LOGGER.debug("Remote AT command: %s %s", name, args)
-        data = t.serialize(args, (AT_COMMANDS[name],))
-        try:
-            return await self._command(options, name.encode("ascii"), data, *args)
-        except TimeoutError:
-            _LOGGER.warning("No response to %s command", name)
-            raise
-
-    async def _command(self, options, command, data, *args):
-        _LOGGER.debug("Command %s %s", command, data)
-        response_cluster = self._endpoint.in_clusters[XBEE_AT_RESPONSE_CLUSTER]
-        frame_id = self._seq
-        self._seq = (self._seq % 255) + 1
-
-        schema = (
-            t.uint8_t,
-            t.uint8_t,
-            t.uint8_t,
-            t.uint8_t,
-            t.EUI64,
-            t.uint16_t_be,
-            Bytes,
-            Bytes,
-        )
-        data = t.serialize(
+    for pin, decl in enumerate(DIGITAL_PIN_STATES):
+        rows[
             (
-                0x32,
-                0x00,
-                options,
-                frame_id,
-                self._endpoint.device.application.state.node_info.ieee[::-1],
-                self._endpoint.device.application.state.node_info.nwk,
-                command,
-                data,
-            ),
-            schema,
+                LEGACY_PIN_ENDPOINT + pin,
+                OnOff.cluster_id,
+                OnOff.AttributeDefs.on_off.id,
+            )
+        ] = (decl, bool)
+
+    for index, decl in enumerate(ANALOG_SAMPLES):
+        scale = 1000 if index == SUPPLY_VOLTAGE_SAMPLE else 10.23
+        rows[
+            (
+                LEGACY_PIN_ENDPOINT + index,
+                AnalogInput.cluster_id,
+                AnalogInput.AttributeDefs.present_value.id,
+            )
+        ] = (decl, lambda value, scale=scale: round(value * scale))
+
+    for pin, decl in zip(PWM_PINS, PWM_DUTY_CYCLES, strict=True):
+        rows[
+            (
+                LEGACY_PIN_ENDPOINT + pin,
+                AnalogOutput.cluster_id,
+                AnalogOutput.AttributeDefs.present_value.id,
+            )
+        ] = (decl, round)
+
+    return rows
+
+
+LEGACY_ATTRIBUTE_ROWS = _legacy_attribute_rows()
+
+
+class XBeeDevice(CustomZigpyDevice):
+    """XBee module, controlled with remote AT commands."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize the device."""
+        super().__init__(*args, **kwargs)
+        self._at_frame_id = 0
+        self._pending_at_commands: dict[int, asyncio.Future] = {}
+
+    async def read_at[T](self, command: ATSettingDef[T]) -> T:
+        """Read a setting of the module."""
+        value, _ = command.type.deserialize(await self._remote_at(command, b""))
+        return value
+
+    async def write_at[T](self, command: ATSettingDef[T], value: T) -> None:
+        """Write a setting of the module."""
+        await self._remote_at(command, command.type(value).serialize())
+
+    async def run_at[P, R](
+        self, command: ATActionDef[P, R], parameter: P | None = None
+    ) -> R | None:
+        """Run an action on the module and return its response, if it has one."""
+        if parameter is None:
+            data = b""
+        else:
+            data = command.parameter(parameter).serialize()
+
+        value = await self._remote_at(command, data)
+
+        if command.response is None or not value:
+            return None
+
+        response, _ = command.response.deserialize(value)
+
+        if command is ATCommands.IS:
+            self._handle_io_sample(response)
+
+        return response
+
+    async def _remote_at(self, command: ATCommandDef, parameter: bytes) -> bytes:
+        """Run an AT command on the module and return the value of its response."""
+        if hasattr(self.application, "remote_at_command"):
+            return await self._remote_at_from_xbee_coordinator(command, parameter)
+
+        self._at_frame_id = self._at_frame_id % 255 + 1
+        frame_id = self._at_frame_id
+
+        request = RemoteATCommandRequest(
+            frame_type=REMOTE_AT_COMMAND_FRAME_TYPE,
+            reserved=0x00,
+            options=RemoteATCommandOptions.ApplyChanges,
+            frame_id=frame_id,
+            src_ieee=self.application.state.node_info.ieee,
+            src_nwk=self.application.state.node_info.nwk,
+            command=ATCommandName(command.name.encode("ascii")),
+            parameter=t.Bytes(parameter),
         )
 
-        future = asyncio.get_running_loop().create_future()
-        response_cluster.save_at_request(frame_id, future)
+        future: asyncio.Future[RemoteATCommandResponse] = (
+            asyncio.get_running_loop().create_future()
+        )
+        self._pending_at_commands[frame_id] = future
 
         try:
-            await self._endpoint.device.application.request(
-                self._endpoint.device,
+            await self.request(
                 XBEE_PROFILE_ID,
                 XBEE_AT_REQUEST_CLUSTER,
                 XBEE_AT_ENDPOINT,
                 XBEE_AT_ENDPOINT,
-                self._endpoint.device.get_sequence(),
-                data,
+                self.get_sequence(),
+                request.serialize(),
                 expect_reply=False,
             )
-            return await asyncio.wait_for(future, timeout=REMOTE_AT_COMMAND_TIMEOUT)
+
+            async with asyncio.timeout(REMOTE_AT_COMMAND_TIMEOUT):
+                response = await future
         finally:
-            if response_cluster._awaiting.get(frame_id) is future:
-                del response_cluster._awaiting[frame_id]
-            if not future.done():
-                future.cancel()
-            elif not future.cancelled():
-                # A response can arrive before the transport reports a send failure.
-                future.exception()
+            del self._pending_at_commands[frame_id]
 
-    async def command(
-        self,
-        command_id,
-        param=None,
-        *args,
-        manufacturer=None,
-        expect_reply=False,
-        tsn=None,
-    ):
-        """Handle AT request."""
-        command = (
-            self.server_commands[command_id]
-            .name.replace("PercentV", "%V")
-            .replace("VPlus", "V+")
-        )
+        if response.status != ATCommandStatus.OK:
+            raise RuntimeError(f"AT Command response: {response.status.name}")
 
-        if param is not None:
-            value = await self.remote_at_command(command, param)
-        else:
-            value = await self.remote_at_command(command)
-
-        tsn = self._endpoint.device.get_sequence()
-        hdr = foundation.ZCLHeader.cluster(tsn, command_id)
-        self._endpoint.device.endpoints[XBEE_DATA_ENDPOINT].out_clusters[
-            LevelControl.cluster_id
-        ].handle_cluster_request(hdr, {"response": value})
-
-        if command == "IS" and value:
-            tsn = self._endpoint.device.get_sequence()
-            hdr = foundation.ZCLHeader.cluster(tsn, SAMPLE_DATA_CMD)
-            self._endpoint.device.endpoints[XBEE_DATA_ENDPOINT].in_clusters[
-                XBEE_IO_CLUSTER
-            ].handle_cluster_request(
-                hdr,
-                self._endpoint.device.endpoints[XBEE_DATA_ENDPOINT]
-                .in_clusters[XBEE_IO_CLUSTER]
-                .server_commands[SAMPLE_DATA_CMD]
-                .schema(io_sample=value),
+        if response.command != request.command:
+            raise RuntimeError(
+                f"AT Command response is for {response.command!r}, not {command.name}"
             )
 
-        return foundation.GENERAL_COMMANDS[
-            foundation.GeneralCommand.Default_Response
-        ].schema(command_id=command_id, status=foundation.Status.SUCCESS)
+        return response.value
 
+    async def _remote_at_from_xbee_coordinator(
+        self, command: ATCommandDef, parameter: bytes
+    ) -> bytes:
+        """Run an AT command through an XBee coordinator.
 
-class XBeeRemoteATResponse(LocalDataCluster):
-    """Remote AT Command Response Cluster."""
-
-    cluster_id = XBEE_AT_RESPONSE_CLUSTER
-
-    def __init__(self, *args, **kwargs):
-        """Initialize pending requests for this device."""
-        super().__init__(*args, **kwargs)
-        self._awaiting: dict[int, asyncio.Future] = {}
-
-    def save_at_request(self, frame_id, future):
-        """Save pending request."""
-        self._awaiting[frame_id] = future
-
-    def handle_cluster_request(
-        self,
-        hdr: foundation.ZCLHeader,
-        args: list[Any],
-        *,
-        dst_addressing: t.AddrMode | None = None,
-    ):
-        """Handle AT response."""
-        if hdr.command_id == DATA_IN_CMD:
-            _LOGGER.debug(
-                "Remote AT command response: %s",
-                (args.frame_id, args.cmd, args.status, args.value),
-            )
-            fut = self._awaiting.get(args.frame_id)
-            if fut is None or fut.done():
-                _LOGGER.debug("Ignoring unexpected AT response: %s", args.frame_id)
-                return
-
-            try:
-                status = ATCommandResult(args.status)
-            except ValueError:
-                status = ATCommandResult.ERROR
-
-            if status:
-                fut.set_exception(RuntimeError(f"AT Command response: {status.name}"))
-                return
-
-            response_type = AT_COMMANDS[args.cmd.decode("ascii")]
-            if response_type is None or len(args.value) == 0:
-                fut.set_result(None)
-                return
-
-            response, remains = response_type.deserialize(args.value)
-            fut.set_result(response)
-
-        else:
-            super().handle_cluster_request(hdr, args)
-
-    class ServerCommandDefs(BaseCommandDefs):
-        """Server command definitions."""
-
-        remote_at_response = foundation.ZCLCommandDef(
-            id=AT_RESPONSE_CMD,
-            schema={
-                "frame_id": t.uint8_t,
-                "cmd": ATCommand,
-                "status": t.uint8_t,
-                "value": Bytes,
-            },
-            is_manufacturer_specific=True,
-        )
-
-
-class XBeeDigitalIOCluster(LocalDataCluster, BinaryInput):
-    """Digital IO Cluster for the XBee."""
-
-    cluster_id = XBEE_IO_CLUSTER
-
-    def handle_cluster_request(
-        self,
-        hdr: foundation.ZCLHeader,
-        args: list[Any],
-        *,
-        dst_addressing: t.AddrMode | None = None,
-    ):
-        """Handle the cluster request.
-
-        Update the digital pin states
+        zigpy-xbee converts the parameter and the response value with its own types,
+        which serialize the same as the ones of the AT command definitions.
         """
-        if hdr.command_id == SAMPLE_DATA_CMD:
-            values = args.io_sample
-            if "digital_samples" in values:
-                # Update digital inputs
-                active_pins = [
-                    i for i, x in enumerate(values["digital_samples"]) if x is not None
-                ]
-                for pin in active_pins:
-                    # pylint: disable=W0212
-                    self._endpoint.device[0xD0 + pin].on_off._update_attribute(
-                        ATTR_ON_OFF, values["digital_samples"][pin]
-                    )
-            if "analog_samples" in values:
-                # Update analog inputs
-                active_pins = [
-                    i for i, x in enumerate(values["analog_samples"]) if x is not None
-                ]
-                for pin in active_pins:
-                    # pylint: disable=W0212
-                    self._endpoint.device[0xD0 + pin].analog_input._update_attribute(
-                        ATTR_PRESENT_VALUE,
-                        values["analog_samples"][pin]
-                        / (10.23 if pin != 7 else 1000),  # supply voltage is in mV
-                    )
-        else:
-            super().handle_cluster_request(hdr, args)
+        xbee_type = zigpy_xbee.api.AT_COMMANDS[command.name]
+        args = (xbee_type.deserialize(parameter)[0],) if parameter else ()
 
-    class ServerCommandDefs(BaseCommandDefs):
-        """Server command definitions."""
-
-        io_sample = foundation.ZCLCommandDef(
-            id=SAMPLE_DATA_CMD,
-            schema={"io_sample": IOSample},
-            is_manufacturer_specific=True,
+        value = await self.application.remote_at_command(
+            self.nwk, command.name, *args, apply_changes=True, encryption=False
         )
 
+        if value is None:
+            return b""
 
-# pylint: disable=too-many-ancestors
-class XBeeEventRelayCluster(EventableCluster, LocalDataCluster, LevelControl):
-    """A cluster with cluster_id which is allowed to send events."""
+        return value.serialize()
 
-    class ServerCommandDefs(BaseCommandDefs):
-        """Server command definitions."""
-
-        receive_data = foundation.ZCLCommandDef(
-            id=SERIAL_DATA_CMD,
-            schema={"data": str},
-            is_manufacturer_specific=True,
-        )
-
-    # Dynamically create command definitions
-    for index, (command_id, command_type) in enumerate(AT_COMMANDS.items()):
-        setattr(
-            ServerCommandDefs,
-            (
-                command_id.replace("%", "Percent").replace("+", "Plus").lower()
-                + "_command_response"
-            ),
-            foundation.ZCLCommandDef(
-                id=index + 1,
-                schema={"response?": command_type} if command_type is not None else {},
-                is_manufacturer_specific=True,
-            ),
-        )
-
-
-class XBeeSerialDataCluster(LocalDataCluster):
-    """Serial Data Cluster for the XBee."""
-
-    cluster_id = XBEE_DATA_CLUSTER
-    ep_attribute = "xbee_serial_data"
-
-    async def command(
-        self,
-        command_id,
-        data,
-        *args,
-        manufacturer=None,
-        expect_reply=False,
-        tsn=None,
-    ):
-        """Handle outgoing data."""
-        status, _ = await self._endpoint.device.application.request(
-            self._endpoint.device,
+    async def send_serial_data(self, data: str) -> None:
+        """Send data to the serial port of the module."""
+        await self.request(
             XBEE_PROFILE_ID,
             XBEE_DATA_CLUSTER,
             XBEE_DATA_ENDPOINT,
             XBEE_DATA_ENDPOINT,
-            self._endpoint.device.get_sequence(),
-            BinaryString(data).serialize(),
+            self.get_sequence(),
+            data.encode("latin1"),
             expect_reply=False,
         )
 
-        return foundation.GENERAL_COMMANDS[
-            foundation.GeneralCommand.Default_Response
-        ].schema(command_id=0x00, status=status)
-
-    def handle_cluster_request(
-        self,
-        hdr: foundation.ZCLHeader,
-        args: list[Any],
-        *,
-        dst_addressing: t.AddrMode | None = None,
-    ):
-        """Handle incoming data."""
-        if hdr.command_id == DATA_IN_CMD:
-            self._endpoint.out_clusters[LevelControl.cluster_id].handle_cluster_request(
-                hdr, {"data": args.data}
-            )
-        else:
-            super().handle_cluster_request(hdr, args)
-
-    class ClientCommandDefs(BaseCommandDefs):
-        """Client command definitions."""
-
-        send_data = foundation.ZCLCommandDef(
-            id=SERIAL_DATA_CMD,
-            schema={"data": BinaryString},
-            is_manufacturer_specific=True,
-        )
-
-    class ServerCommandDefs(BaseCommandDefs):
-        """Server command definitions."""
-
-        receive_data = foundation.ZCLCommandDef(
-            id=SERIAL_DATA_CMD,
-            schema={"data": BinaryString},
-            is_manufacturer_specific=True,
-        )
-
-
-class XBeeCommon(CustomDevice):
-    """XBee common class."""
-
-    def remote_at(self, command, *args, **kwargs):
-        """Remote at command."""
-        return (
-            self.endpoints[XBEE_AT_ENDPOINT]
-            .out_clusters[XBEE_AT_REQUEST_CLUSTER]
-            .remote_at_command(command, *args, apply_changes=True, **kwargs)
-        )
-
     def custom_profile_packet_received(self, packet: t.ZigbeePacket) -> None:
-        """Deserialize."""
+        """Handle the AT responses, IO samples and serial data of the module."""
         if packet.profile_id != XBEE_PROFILE_ID:
+            super().custom_profile_packet_received(packet)
             return
 
-        # TODO: get rid of this roundabout fake ZCL cluster stuff
-        tsn = self._application.get_sequence()
-        command_id = 0x00
-        hdr = foundation.ZCLHeader.cluster(tsn, command_id)
-        data = hdr.serialize() + packet.data.serialize()
+        data = packet.data.serialize()
 
-        zcl_cluster = self.endpoints[packet.src_ep].in_clusters[packet.cluster_id]
-        _, args = zcl_cluster.deserialize(data)
+        if (packet.src_ep, packet.cluster_id) == (
+            XBEE_AT_ENDPOINT,
+            XBEE_AT_RESPONSE_CLUSTER,
+        ):
+            response, _ = RemoteATCommandResponse.deserialize(data)
+            self._handle_at_response(response)
+        elif (packet.src_ep, packet.cluster_id) == (
+            XBEE_DATA_ENDPOINT,
+            XBEE_IO_CLUSTER,
+        ):
+            sample, _ = IOSample.deserialize(data)
+            self._handle_io_sample(sample)
+        elif (packet.src_ep, packet.cluster_id) == (
+            XBEE_DATA_ENDPOINT,
+            XBEE_DATA_CLUSTER,
+        ):
+            self.emit(
+                ZHA_EVENT,
+                ZHAEvent(
+                    device_ieee=self.ieee,
+                    unique_id=str(self.ieee),
+                    data=legacy_event_data(
+                        self.ieee, "receive_data", {"data": data.decode("latin1")}
+                    ),
+                ),
+            )
+        else:
+            super().custom_profile_packet_received(packet)
 
-        zcl_cluster.handle_message(hdr, args)
+    def _handle_at_response(self, response: RemoteATCommandResponse) -> None:
+        """Pass an AT response to the request it answers."""
+        _LOGGER.debug("Remote AT command response: %s", response)
 
-    replacement = {
-        ENDPOINTS: {
-            XBEE_AT_ENDPOINT: {
-                INPUT_CLUSTERS: [XBeeRemoteATResponse],
-                OUTPUT_CLUSTERS: [XBeeRemoteATRequest],
-            },
-            XBEE_DATA_ENDPOINT: {
-                PROFILE_ID: zha.PROFILE_ID,
-                INPUT_CLUSTERS: [
-                    XBeeDigitalIOCluster,
-                    XBeeSerialDataCluster,
-                    XBeeBasic,
-                ],
-                OUTPUT_CLUSTERS: [XBeeSerialDataCluster, XBeeEventRelayCluster],
-            },
-        },
-        "manufacturer": "Digi",
-    }
+        future = self._pending_at_commands.get(response.frame_id)
+
+        if future is None or future.done():
+            _LOGGER.debug("Ignoring unexpected AT response: %s", response)
+            return
+
+        future.set_result(response)
+
+    def _handle_io_sample(self, sample: IOSample) -> None:
+        """Store the pin states and analog samples of an IO sample."""
+        for decl, state in zip(DIGITAL_PIN_STATES, sample.digital_samples, strict=True):
+            if state is not None:
+                self.store[decl] = state
+
+        for decl, value in zip(ANALOG_SAMPLES, sample.analog_samples, strict=True):
+            if value is not None:
+                self.store[decl] = value
+
+    def load_attribute_cache(
+        self, rows: list[AttributeCacheRow], *, migrate: bool = False
+    ) -> AttributeCacheLoadResult:
+        """Move the cached state of the legacy pin endpoints to the store."""
+        result = super().load_attribute_cache(rows, migrate=migrate)
+
+        if not migrate:
+            return result
+
+        for row in rows:
+            if row.endpoint_id not in range(
+                LEGACY_PIN_ENDPOINT, LEGACY_PIN_ENDPOINT + len(PIN_COMMANDS)
+            ):
+                continue
+
+            key = (row.endpoint_id, row.cluster_id, row.attr_id)
+
+            if (
+                key in LEGACY_ATTRIBUTE_ROWS
+                and row.status == foundation.Status.SUCCESS
+                and LEGACY_ATTRIBUTE_ROWS[key][0] not in self.store
+            ):
+                decl, convert = LEGACY_ATTRIBUTE_ROWS[key]
+
+                if row.data_type is None:
+                    value = row.value
+                else:
+                    type_value, _ = foundation.TypeValue.deserialize(
+                        bytes([row.data_type]) + row.value
+                    )
+                    value = type_value.value
+
+                self.store.set(
+                    decl,
+                    convert(value),
+                    last_updated=datetime.fromtimestamp(row.last_updated, UTC),
+                )
+
+            result.changes.append(AttributeCacheRowChange(old=row, new=None))
+
+        return result
+
+
+class _XBeeStoreEntity(PlatformEntity):
+    """Entity whose state is a value in the store of the XBee device."""
+
+    _stored_value: StoredValue
+
+    @property
+    def _xbee(self) -> XBeeDevice:
+        return self.device.device
+
+    def on_add(self) -> None:
+        """Update the state when the stored value changes."""
+        super().on_add()
+        self._on_remove_callbacks.append(
+            self._xbee.store.on_change(self._stored_value, self._handle_store_change)
+        )
+
+    def _handle_store_change(self, event: StoreValueUpdatedEvent) -> None:
+        self.maybe_emit_state_changed_event()
+
+
+class XBeeDigitalPin(_XBeeStoreEntity, BaseSwitch):
+    """Digital I/O pin, switched as a high or low output."""
+
+    def __init__(self, *args: Any, pin: int, **kwargs: Any) -> None:
+        """Initialize the switch."""
+        self._pin = pin
+        self._stored_value = DIGITAL_PIN_STATES[pin]
+        super().__init__(*args, **kwargs)
+
+    @property
+    def is_on(self) -> bool:
+        """Return if the pin is high."""
+        return self._xbee.store.get(self._stored_value, False)
+
+    async def async_turn_on(self) -> None:
+        """Set the pin high."""
+        await self._xbee.write_at(PIN_COMMANDS[self._pin], PinMode.DigitalOutputHigh)
+        self._xbee.store[self._stored_value] = True
+
+    async def async_turn_off(self) -> None:
+        """Set the pin low."""
+        await self._xbee.write_at(PIN_COMMANDS[self._pin], PinMode.DigitalOutputLow)
+        self._xbee.store[self._stored_value] = False
+
+
+class XBeeAnalogInput(_XBeeStoreEntity, BaseSensor):
+    """Analog input pin, in percent of the analog reference voltage."""
+
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+    _divisor = 10.23
+
+    def __init__(self, *args: Any, sample: int, **kwargs: Any) -> None:
+        """Initialize the sensor."""
+        self._stored_value = ANALOG_SAMPLES[sample]
+        super().__init__(*args, **kwargs)
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the last sampled value."""
+        if self._stored_value not in self._xbee.store:
+            return None
+
+        return self._xbee.store[self._stored_value] / self._divisor
+
+
+class XBeeSupplyVoltage(XBeeAnalogInput):
+    """Supply voltage of the module."""
+
+    _attr_device_class = SensorDeviceClass.VOLTAGE
+    _attr_native_unit_of_measurement = UnitOfElectricPotential.VOLT
+    _attr_suggested_display_precision = 2
+    _divisor = 1000
+
+
+class XBeePWM(_XBeeStoreEntity, BaseNumber):
+    """PWM output, as its duty cycle."""
+
+    _attr_native_min_value = 0
+    _attr_native_max_value = 0x03FF
+    _attr_native_step = 1
+
+    def __init__(self, *args: Any, output: int, **kwargs: Any) -> None:
+        """Initialize the number."""
+        self._output = output
+        self._stored_value = PWM_DUTY_CYCLES[output]
+        super().__init__(*args, **kwargs)
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the duty cycle."""
+        if self._stored_value not in self._xbee.store:
+            return None
+
+        return self._xbee.store[self._stored_value]
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Set the duty cycle, and the pin to PWM output."""
+        duty_cycle = round(value)
+        await self._xbee.write_at(PWM_COMMANDS[self._output], duty_cycle)
+        await self._xbee.write_at(PIN_COMMANDS[PWM_PINS[self._output]], PinMode.Analog)
+        self._xbee.store[self._stored_value] = duty_cycle
+
+    async def async_update(self) -> None:
+        """Read the duty cycle."""
+        self._xbee.store[self._stored_value] = await self._xbee.read_at(
+            PWM_COMMANDS[self._output]
+        )
+
+
+def _value_validator(value_type: type) -> Any:
+    """Return the validator of a value of an AT command."""
+    if value_type is t.Bool:
+        return vol.All(vol.Boolean(), vol.Coerce(t.Bool))
+
+    if issubclass(value_type, ATString):
+        return vol.All(str, vol.Coerce(value_type))
+
+    if issubclass(value_type, enum.Enum):
+        return vol.All(vol.Coerce(int), vol.Coerce(value_type))
+
+    return vol.All(
+        vol.Coerce(int),
+        vol.Range(min=value_type.min_value, max=value_type.max_value),
+    )
+
+
+def _emit_legacy_response_event(
+    device: QuirkV2Device, command: ATCommandDef, value: Any
+) -> None:
+    """Emit the `zha_event` the quirk emitted for AT command responses before."""
+    legacy_name = command.name.replace("%", "Percent").replace("+", "Plus").lower()
+
+    if isinstance(value, IOSample):
+        value = value.as_legacy_dict()
+
+    device.emit_zha_event(
+        legacy_event_data(
+            device.ieee, f"{legacy_name}_command_response", {"response": value}
+        )
+    )
+
+
+def _setting_command(command: ATSettingDef) -> Callable:
+    """Return the device command that reads a setting, or writes it with `param`."""
+
+    async def run(device: QuirkV2Device, param: Any = None) -> Any:
+        if param is None:
+            value = await device.device.read_at(command)
+        else:
+            await device.device.write_at(command, param)
+            value = None
+
+        _emit_legacy_response_event(device, command, value)
+        return value
+
+    return run
+
+
+def _action_command(command: ATActionDef) -> Callable:
+    """Return the device command that runs an action, with an optional `param`."""
+
+    async def run(device: QuirkV2Device, param: Any = None) -> Any:
+        value = await device.device.run_at(command, param)
+
+        _emit_legacy_response_event(device, command, value)
+        return value
+
+    return run
+
+
+def _at_device_command_schema(command: ATCommandDef) -> vol.Schema:
+    """Return the schema of the params of the device command of an AT command."""
+    if isinstance(command, ATSettingDef) and command.writable:
+        return vol.Schema({vol.Optional("param"): _value_validator(command.type)})
+
+    if isinstance(command, ATActionDef) and command.parameter is not None:
+        return vol.Schema({vol.Optional("param"): _value_validator(command.parameter)})
+
+    return vol.Schema({})
+
+
+async def _send_data(device: QuirkV2Device, data: str) -> None:
+    await device.device.send_serial_data(data)
+
+
+def is_xbee_device(device_type: int) -> Callable[[zigpy.device.Device], bool]:
+    """Return a filter matching XBee modules whose endpoints have `device_type`."""
+
+    def matches(device: zigpy.device.Device) -> bool:
+        endpoints = {XBEE_AT_ENDPOINT, XBEE_DATA_ENDPOINT}
+
+        return set(device.endpoints) - {0} == endpoints and all(
+            device.endpoints[endpoint_id].profile_id == XBEE_PROFILE_ID
+            and device.endpoints[endpoint_id].device_type == device_type
+            for endpoint_id in endpoints
+        )
+
+    return matches
+
+
+def xbee_quirk(
+    device_filter: Callable[[zigpy.device.Device], bool], *, model: str
+) -> QuirkBuilder:
+    """Return the quirk builder with the entities and commands of all XBee modules.
+
+    The unique IDs of the entities are the ones of the entities of the fake ZCL
+    endpoints and clusters that the quirk exposed the module with before.
+    """
+    builder = (
+        QuirkBuilder()
+        .filter(device_filter)
+        .friendly_name(manufacturer="Digi", model=model)
+        .zigpy_device_class(XBeeDevice)
+        .adds_entity(
+            RSSISensor,
+            unique_id_suffix=f"{XBEE_DATA_ENDPOINT}-{Basic.cluster_id}-rssi",
+        )
+        .adds_entity(
+            LQISensor,
+            unique_id_suffix=f"{XBEE_DATA_ENDPOINT}-{Basic.cluster_id}-lqi",
+        )
+    )
+
+    for pin in range(len(PIN_COMMANDS)):
+        builder.adds_entity(
+            XBeeDigitalPin,
+            pin=pin,
+            unique_id_suffix=f"{LEGACY_PIN_ENDPOINT + pin}-{OnOff.cluster_id}",
+            translation_key="digital_io_pin",
+            translation_placeholders={"number": str(pin)},
+            fallback_name=f"Digital I/O {pin}",
+        )
+
+    for pin in ANALOG_PINS:
+        builder.adds_entity(
+            XBeeAnalogInput,
+            sample=pin,
+            unique_id_suffix=f"{LEGACY_PIN_ENDPOINT + pin}-{AnalogInput.cluster_id}",
+            translation_key="analog_input_pin",
+            translation_placeholders={"number": str(pin)},
+            fallback_name=f"Analog input {pin}",
+        )
+
+    builder.adds_entity(
+        XBeeSupplyVoltage,
+        sample=SUPPLY_VOLTAGE_SAMPLE,
+        unique_id_suffix=(
+            f"{LEGACY_PIN_ENDPOINT + SUPPLY_VOLTAGE_SAMPLE}-{AnalogInput.cluster_id}"
+        ),
+        translation_key="supply_voltage",
+        fallback_name="Supply voltage",
+    )
+
+    for command in AT_COMMANDS:
+        builder.device_command(
+            command.name,
+            (
+                _setting_command(command)
+                if isinstance(command, ATSettingDef)
+                else _action_command(command)
+            ),
+            schema=_at_device_command_schema(command),
+            fallback=DeviceCommandFallback(
+                endpoint_id=XBEE_AT_ENDPOINT,
+                cluster_id=XBEE_AT_REQUEST_CLUSTER,
+                cluster_type=ClusterType.Client,
+                command_type=ClusterType.Server,
+                command_id=command.compat_zcl_command_id,
+            ),
+        )
+
+    builder.device_command(
+        "send_data",
+        _send_data,
+        schema=vol.Schema({vol.Required("data"): str}),
+        fallback=DeviceCommandFallback(
+            endpoint_id=XBEE_DATA_ENDPOINT,
+            cluster_id=XBEE_DATA_CLUSTER,
+            cluster_type=ClusterType.Server,
+            command_type=ClusterType.Server,
+            command_id=0x00,
+        ),
+    )
+
+    return builder
