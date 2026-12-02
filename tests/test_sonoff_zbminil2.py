@@ -1,12 +1,21 @@
 """Tests for the SONOFF ZBMINIL2 device."""
 
+from datetime import date
+from pathlib import Path
+
 import pytest
+from zha.quirks import DEVICE_REGISTRY, QuirkRegistryEntry
 from zigpy.zcl import ClusterType
 from zigpy.zcl.clusters.general import OnOff as OnOffCluster
 
 from tests.common import ClusterListener
 import zhaquirks
-from zhaquirks.sonoff.zbminil2 import SonoffCluster, SonoffExternalSwitchTriggerType
+from zhaquirks.sonoff.zbminil2 import (
+    QUIRK_METADATA,
+    ZBMINIL2_EXTERNAL_TRIGGER_MIN_FW_VERSION,
+    SonoffCluster,
+    SonoffExternalSwitchTriggerType,
+)
 
 zhaquirks.setup()
 
@@ -84,3 +93,83 @@ def test_zbminil2_external_trigger_mode_update(
         (EXTERNAL_TRIGGER_MODE_ATTR_ID, trigger_mode)
     ]
     assert cluster.get(EXTERNAL_TRIGGER_MODE_ATTR_ID) == trigger_mode
+
+
+def _zbminil2_entries() -> dict[int | None, QuirkRegistryEntry]:
+    """Return the ZBMINIL2 quirk entries keyed by firmware_version_min."""
+    return {
+        entry.device_match.firmware_version_min: entry
+        for entry in DEVICE_REGISTRY
+        if Path(entry.source.file).stem == "zbminil2"
+    }
+
+
+def test_zbminil2_quirk_metadata():
+    """The quirk metadata is complete."""
+    assert set(QUIRK_METADATA) == {
+        "name",
+        "model",
+        "version",
+        "update_date",
+        "author",
+        "manufacturer",
+        "description",
+    }
+    assert QUIRK_METADATA["model"] == "ZBMINIL2"
+    assert QUIRK_METADATA["manufacturer"] == "SONOFF"
+    assert QUIRK_METADATA["name"]
+    assert QUIRK_METADATA["version"]
+    assert QUIRK_METADATA["description"]
+    assert date.fromisoformat(QUIRK_METADATA["update_date"])
+
+
+def test_zbminil2_external_trigger_mode_firmware_tiers():
+    """The external trigger mode entity is only exposed from v1.1.0 on."""
+    entries = _zbminil2_entries()
+    assert set(entries) == {None, ZBMINIL2_EXTERNAL_TRIGGER_MIN_FW_VERSION}
+
+    old_entry = entries[None]
+    assert (
+        old_entry.device_match.firmware_version_max
+        == ZBMINIL2_EXTERNAL_TRIGGER_MIN_FW_VERSION
+    )
+    assert old_entry.device_match.firmware_version_allow_missing is True
+    assert old_entry.zha_device_factory.quirk_definition.entity_metadata == ()
+
+    new_entry = entries[ZBMINIL2_EXTERNAL_TRIGGER_MIN_FW_VERSION]
+    assert new_entry.device_match.firmware_version_max is None
+    assert new_entry.device_match.firmware_version_allow_missing is False
+
+    (entity,) = new_entry.zha_device_factory.quirk_definition.entity_metadata
+    assert (
+        entity.attribute_name == SonoffCluster.AttributeDefs.external_trigger_mode.name
+    )
+    assert entity.cluster_id == SonoffCluster.cluster_id
+    assert entity.translation_key == "external_trigger_mode"
+
+
+@pytest.mark.parametrize(
+    ("firmware_version", "exposed"),
+    [
+        (None, False),
+        (ZBMINIL2_EXTERNAL_TRIGGER_MIN_FW_VERSION - 1, False),
+        (ZBMINIL2_EXTERNAL_TRIGGER_MIN_FW_VERSION, True),
+        (ZBMINIL2_EXTERNAL_TRIGGER_MIN_FW_VERSION + 1, True),
+    ],
+    ids=["no-version", "older", "v1.1.0", "newer"],
+)
+def test_zbminil2_quirk_selection_by_firmware(
+    zigpy_device_from_v2_quirk, firmware_version, exposed
+):
+    """Devices pick the quirk branch matching their reported firmware version."""
+    device = zigpy_device_from_v2_quirk(
+        "SONOFF",
+        "ZBMINIL2",
+        cluster_ids=DEVICE_CLUSTERS,
+        firmware_version=firmware_version,
+    )
+
+    entry = DEVICE_REGISTRY.match_entry(device)
+    assert entry is not None
+    has_entities = bool(entry.zha_device_factory.quirk_definition.entity_metadata)
+    assert has_entities is exposed
