@@ -117,6 +117,34 @@ async def test_digital_output(zigpy_device_from_quirk):
         succ, fail = await onoff_cluster.read_attributes(("on_off",))
         assert succ["on_off"] == 0
 
+        # Toggle it on and off again
+        rsp = await onoff_cluster.toggle()
+
+        assert rsp.status == foundation.Status.SUCCESS
+        assert rsp.command_id == OnOff.ServerCommandDefs.toggle.id
+        m1.assert_awaited_once()
+        assert m1.await_args[0][1] == "D0"
+        assert m1.await_args[0][2] == 5
+        assert onoff_cluster.get("on_off") == 1
+        m1.reset_mock()
+
+        await onoff_cluster.toggle()
+
+        m1.assert_awaited_once()
+        assert m1.await_args[0][2] == 4
+        assert onoff_cluster.get("on_off") == 0
+        m1.reset_mock()
+
+        # Other commands aren't supported and send nothing
+        with mock.patch.object(onoff_cluster, "request") as request:
+            rsp = await onoff_cluster.on_with_timed_off(
+                on_off_control=0, on_time=10, off_wait_time=0
+            )
+
+        assert rsp.status == foundation.Status.UNSUP_CLUSTER_COMMAND
+        request.assert_not_called()
+        m1.assert_not_awaited()
+
 
 async def test_analog_output(zigpy_device_from_quirk):
     """Test XBeePWM cluster."""
