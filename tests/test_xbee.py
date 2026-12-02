@@ -27,14 +27,10 @@ from zhaquirks.xbee import (
     DIGI_MANUFACTURER_CODE,
     DIGITAL_PIN_STATES,
     PWM_DUTY_CYCLES,
-    XBEE_AT_ENDPOINT,
-    XBEE_AT_REQUEST_CLUSTER,
-    XBEE_AT_RESPONSE_CLUSTER,
-    XBEE_DATA_CLUSTER,
-    XBEE_DATA_ENDPOINT,
-    XBEE_IO_CLUSTER,
     XBEE_PROFILE_ID,
+    XBeeCluster,
     XBeeDevice,
+    XBeeEndpoint,
     is_xbee_device,
 )
 from zhaquirks.xbee.at_commands import ATCommands
@@ -53,7 +49,7 @@ def _xbee_module(app: ControllerApplication, device_type: int) -> Device:
     device = app.add_device(t.EUI64.convert("00:13:a2:00:41:98:23:f8"), t.NWK(0x1234))
     device.node_desc = zdo_t.NodeDescriptor(manufacturer_code=DIGI_MANUFACTURER_CODE)
 
-    for endpoint_id in (XBEE_AT_ENDPOINT, XBEE_DATA_ENDPOINT):
+    for endpoint_id in (XBeeEndpoint.AT, XBeeEndpoint.DATA):
         endpoint = device.add_endpoint(endpoint_id)
         endpoint.profile_id = XBEE_PROFILE_ID
         endpoint.device_type = device_type
@@ -76,7 +72,7 @@ def _xbee_module(app: ControllerApplication, device_type: int) -> Device:
         ),
         (
             lambda device: setattr(
-                device.endpoints[XBEE_AT_ENDPOINT],
+                device.endpoints[XBeeEndpoint.AT],
                 "device_type",
                 zha.DeviceType.LEVEL_CONTROL_SWITCH,
             ),
@@ -85,7 +81,7 @@ def _xbee_module(app: ControllerApplication, device_type: int) -> Device:
         ),
         (
             lambda device: setattr(
-                device.endpoints[XBEE_DATA_ENDPOINT], "profile_id", zha.PROFILE_ID
+                device.endpoints[XBeeEndpoint.DATA], "profile_id", zha.PROFILE_ID
             ),
             False,
             False,
@@ -166,7 +162,7 @@ def _receive(device: XBeeDevice, src_ep: int, cluster_id: int, data: bytes) -> N
 
 def _receive_at_response(device: XBeeDevice, data: bytes) -> None:
     """Deliver a raw AT response to the device."""
-    _receive(device, XBEE_AT_ENDPOINT, XBEE_AT_RESPONSE_CLUSTER, data)
+    _receive(device, XBeeEndpoint.AT, XBeeCluster.AT_RESPONSE, data)
 
 
 def _assert_io_sample_stored(device: XBeeDevice) -> None:
@@ -318,9 +314,9 @@ async def test_remote_at_non_native(
     kwargs = app_request.mock_calls[0].kwargs
     assert kwargs["device"] is xbee_device
     assert kwargs["profile"] == XBEE_PROFILE_ID
-    assert kwargs["cluster"] == XBEE_AT_REQUEST_CLUSTER
-    assert kwargs["src_ep"] == XBEE_AT_ENDPOINT
-    assert kwargs["dst_ep"] == XBEE_AT_ENDPOINT
+    assert kwargs["cluster"] == XBeeCluster.AT_REQUEST
+    assert kwargs["src_ep"] == XBeeEndpoint.AT
+    assert kwargs["dst_ep"] == XBeeEndpoint.AT
     assert kwargs["data"] == request_data
     assert kwargs["expect_reply"] is False
 
@@ -523,7 +519,7 @@ async def test_remote_at_send_failure(
 
 async def test_io_sample_report(xbee_device: XBeeDevice) -> None:
     """Test storing the values of an IO sample report."""
-    _receive(xbee_device, XBEE_DATA_ENDPOINT, XBEE_IO_CLUSTER, IO_SAMPLE)
+    _receive(xbee_device, XBeeEndpoint.DATA, XBeeCluster.IO_SAMPLE, IO_SAMPLE)
 
     _assert_io_sample_stored(xbee_device)
 
@@ -551,7 +547,7 @@ async def test_receive_serial_data(xbee_device: XBeeDevice) -> None:
     listener = mock.Mock()
     xbee_device.on_event(ZHA_EVENT, listener)
 
-    _receive(xbee_device, XBEE_DATA_ENDPOINT, XBEE_DATA_CLUSTER, b"Test UART data")
+    _receive(xbee_device, XBeeEndpoint.DATA, XBeeCluster.SERIAL_DATA, b"Test UART data")
 
     assert listener.mock_calls == [
         mock.call(
@@ -560,7 +556,7 @@ async def test_receive_serial_data(xbee_device: XBeeDevice) -> None:
                 unique_id=str(xbee_device.ieee),
                 data={
                     "unique_id": f"{xbee_device.ieee}:232:0x0008_CLIENT",
-                    "endpoint_id": XBEE_DATA_ENDPOINT,
+                    "endpoint_id": XBeeEndpoint.DATA,
                     "cluster_id": 0x0008,
                     "command": "receive_data",
                     "args": {"data": "Test UART data"},
@@ -580,9 +576,9 @@ async def test_send_serial_data(
     assert len(app_request.mock_calls) == 1
     kwargs = app_request.mock_calls[0].kwargs
     assert kwargs["profile"] == XBEE_PROFILE_ID
-    assert kwargs["cluster"] == XBEE_DATA_CLUSTER
-    assert kwargs["src_ep"] == XBEE_DATA_ENDPOINT
-    assert kwargs["dst_ep"] == XBEE_DATA_ENDPOINT
+    assert kwargs["cluster"] == XBeeCluster.SERIAL_DATA
+    assert kwargs["src_ep"] == XBeeEndpoint.DATA
+    assert kwargs["dst_ep"] == XBeeEndpoint.DATA
     assert kwargs["data"] == b"Test UART data"
     assert kwargs["expect_reply"] is False
 
@@ -627,7 +623,7 @@ async def test_attribute_cache_migration(xbee_device: XBeeDevice) -> None:
         _cache_row(xbee_device, 0xD7, AnalogInput.cluster_id, present_value, 3.3),
         _cache_row(xbee_device, 0xDA, AnalogOutput.cluster_id, present_value, 123.0),
         _cache_row(xbee_device, 0xDA, AnalogOutput.cluster_id, 0x0041, 1023.0),
-        _cache_row(xbee_device, XBEE_DATA_ENDPOINT, Basic.cluster_id, 0x0000, 2),
+        _cache_row(xbee_device, XBeeEndpoint.DATA, Basic.cluster_id, 0x0000, 2),
     ]
 
     # A newer value in the store is kept
@@ -650,7 +646,7 @@ async def test_attribute_cache_migration(xbee_device: XBeeDevice) -> None:
     assert result.changes == [
         AttributeCacheRowChange(old=row, new=None)
         for row in rows
-        if row.endpoint_id != XBEE_DATA_ENDPOINT
+        if row.endpoint_id != XBeeEndpoint.DATA
     ]
 
 
@@ -701,7 +697,7 @@ async def test_digital_pin_switch() -> None:
         ]
 
         # IO samples update the state
-        _receive(device.device, XBEE_DATA_ENDPOINT, XBEE_IO_CLUSTER, IO_SAMPLE)
+        _receive(device.device, XBeeEndpoint.DATA, XBeeCluster.IO_SAMPLE, IO_SAMPLE)
         assert (
             device.get_platform_entity(Platform.SWITCH, f"{IEEE}-208-6").is_on is True
         )
@@ -720,7 +716,7 @@ async def test_analog_input_sensors() -> None:
         assert analog_input.native_value is None
         assert supply_voltage.native_value is None
 
-        _receive(device.device, XBEE_DATA_ENDPOINT, XBEE_IO_CLUSTER, IO_SAMPLE)
+        _receive(device.device, XBeeEndpoint.DATA, XBeeCluster.IO_SAMPLE, IO_SAMPLE)
 
         assert analog_input.native_value == pytest.approx(33.3333, abs=1e-4)
         assert supply_voltage.native_value == 3.305
@@ -793,7 +789,7 @@ async def test_at_device_commands(
         assert [c.args[0].data for c in listener.mock_calls] == [
             {
                 "unique_id": f"{IEEE}:232:0x0008_CLIENT",
-                "endpoint_id": XBEE_DATA_ENDPOINT,
+                "endpoint_id": XBeeEndpoint.DATA,
                 "cluster_id": 0x0008,
                 "command": legacy_command,
                 "args": {"response": value},
@@ -864,10 +860,10 @@ async def test_at_device_command_fallbacks() -> None:
         assert fallbacks["TP"].command_id == 67
         assert fallbacks["IS"].command_id == 92
         assert fallbacks["AS"].command_id == 93
-        assert fallbacks["TP"].endpoint_id == XBEE_AT_ENDPOINT
-        assert fallbacks["TP"].cluster_id == XBEE_AT_REQUEST_CLUSTER
-        assert fallbacks["send_data"].endpoint_id == XBEE_DATA_ENDPOINT
-        assert fallbacks["send_data"].cluster_id == XBEE_DATA_CLUSTER
+        assert fallbacks["TP"].endpoint_id == XBeeEndpoint.AT
+        assert fallbacks["TP"].cluster_id == XBeeCluster.AT_REQUEST
+        assert fallbacks["send_data"].endpoint_id == XBeeEndpoint.DATA
+        assert fallbacks["send_data"].cluster_id == XBeeCluster.SERIAL_DATA
 
 
 async def test_send_data_device_command() -> None:

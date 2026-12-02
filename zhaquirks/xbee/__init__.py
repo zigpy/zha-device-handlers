@@ -69,12 +69,23 @@ _LOGGER = logging.getLogger(__name__)
 
 DIGI_MANUFACTURER_CODE = 0x101E
 XBEE_PROFILE_ID = 0xC105
-XBEE_AT_ENDPOINT = 0xE6
-XBEE_DATA_ENDPOINT = 0xE8
-XBEE_DATA_CLUSTER = 0x11
-XBEE_AT_REQUEST_CLUSTER = 0x21
-XBEE_IO_CLUSTER = 0x92
-XBEE_AT_RESPONSE_CLUSTER = 0xA1
+
+
+class XBeeEndpoint(enum.IntEnum):
+    """Endpoints of XBee modules, on the XBee profile."""
+
+    AT = 0xE6
+    DATA = 0xE8
+
+
+class XBeeCluster(enum.IntEnum):
+    """Clusters of XBee modules, on the XBee profile."""
+
+    SERIAL_DATA = 0x11
+    AT_REQUEST = 0x21
+    IO_SAMPLE = 0x92
+    AT_RESPONSE = 0xA1
+
 
 REMOTE_AT_COMMAND_TIMEOUT = 30
 REMOTE_AT_COMMAND_FRAME_TYPE = 0x32
@@ -126,8 +137,8 @@ PWM_DUTY_CYCLES = tuple(
 def legacy_event_data(ieee: t.EUI64, command: str, args: dict[str, Any]) -> dict:
     """Return the `zha_event` data of the cluster that relayed XBee events before."""
     return {
-        "unique_id": f"{ieee}:{XBEE_DATA_ENDPOINT}:0x{LevelControl.cluster_id:04x}_CLIENT",
-        "endpoint_id": XBEE_DATA_ENDPOINT,
+        "unique_id": f"{ieee}:{XBeeEndpoint.DATA}:0x{LevelControl.cluster_id:04x}_CLIENT",
+        "endpoint_id": XBeeEndpoint.DATA,
         "cluster_id": LevelControl.cluster_id,
         "command": command,
         "args": args,
@@ -241,9 +252,9 @@ class XBeeDevice(CustomZigpyDevice):
         try:
             await self.request(
                 profile=XBEE_PROFILE_ID,
-                cluster=XBEE_AT_REQUEST_CLUSTER,
-                src_ep=XBEE_AT_ENDPOINT,
-                dst_ep=XBEE_AT_ENDPOINT,
+                cluster=XBeeCluster.AT_REQUEST,
+                src_ep=XBeeEndpoint.AT,
+                dst_ep=XBeeEndpoint.AT,
                 sequence=self.get_sequence(),
                 data=request.serialize(),
                 expect_reply=False,
@@ -289,9 +300,9 @@ class XBeeDevice(CustomZigpyDevice):
         """Send data to the serial port of the module."""
         await self.request(
             profile=XBEE_PROFILE_ID,
-            cluster=XBEE_DATA_CLUSTER,
-            src_ep=XBEE_DATA_ENDPOINT,
-            dst_ep=XBEE_DATA_ENDPOINT,
+            cluster=XBeeCluster.SERIAL_DATA,
+            src_ep=XBeeEndpoint.DATA,
+            dst_ep=XBeeEndpoint.DATA,
             sequence=self.get_sequence(),
             data=data.encode("latin1"),
             expect_reply=False,
@@ -305,34 +316,26 @@ class XBeeDevice(CustomZigpyDevice):
 
         data = packet.data.serialize()
 
-        if (packet.src_ep, packet.cluster_id) == (
-            XBEE_AT_ENDPOINT,
-            XBEE_AT_RESPONSE_CLUSTER,
-        ):
-            response, _ = RemoteATCommandResponse.deserialize(data)
-            self._handle_at_response(response)
-        elif (packet.src_ep, packet.cluster_id) == (
-            XBEE_DATA_ENDPOINT,
-            XBEE_IO_CLUSTER,
-        ):
-            sample, _ = IOSample.deserialize(data)
-            self._handle_io_sample(sample)
-        elif (packet.src_ep, packet.cluster_id) == (
-            XBEE_DATA_ENDPOINT,
-            XBEE_DATA_CLUSTER,
-        ):
-            self.emit(
-                ZHA_EVENT,
-                ZHAEvent(
-                    device_ieee=self.ieee,
-                    unique_id=str(self.ieee),
-                    data=legacy_event_data(
-                        self.ieee, "receive_data", {"data": data.decode("latin1")}
+        match (packet.src_ep, packet.cluster_id):
+            case (XBeeEndpoint.AT, XBeeCluster.AT_RESPONSE):
+                response, _ = RemoteATCommandResponse.deserialize(data)
+                self._handle_at_response(response)
+            case (XBeeEndpoint.DATA, XBeeCluster.IO_SAMPLE):
+                sample, _ = IOSample.deserialize(data)
+                self._handle_io_sample(sample)
+            case (XBeeEndpoint.DATA, XBeeCluster.SERIAL_DATA):
+                self.emit(
+                    ZHA_EVENT,
+                    ZHAEvent(
+                        device_ieee=self.ieee,
+                        unique_id=str(self.ieee),
+                        data=legacy_event_data(
+                            self.ieee, "receive_data", {"data": data.decode("latin1")}
+                        ),
                     ),
-                ),
-            )
-        else:
-            super().custom_profile_packet_received(packet)
+                )
+            case _:
+                super().custom_profile_packet_received(packet)
 
     def _handle_at_response(self, response: RemoteATCommandResponse) -> None:
         """Pass an AT response to the request it answers."""
@@ -590,7 +593,7 @@ def is_xbee_device(device_type: int) -> Callable[[zigpy.device.Device], bool]:
     """Return a filter matching XBee modules whose endpoints have `device_type`."""
 
     def matches(device: zigpy.device.Device) -> bool:
-        endpoints = {XBEE_AT_ENDPOINT, XBEE_DATA_ENDPOINT}
+        endpoints = {XBeeEndpoint.AT, XBeeEndpoint.DATA}
 
         return (
             device.node_desc.manufacturer_code == DIGI_MANUFACTURER_CODE
@@ -620,11 +623,11 @@ def xbee_quirk(
         .zigpy_device_class(XBeeDevice)
         .adds_entity(
             RSSISensor,
-            unique_id_suffix=f"{XBEE_DATA_ENDPOINT}-{Basic.cluster_id}-rssi",
+            unique_id_suffix=f"{XBeeEndpoint.DATA}-{Basic.cluster_id}-rssi",
         )
         .adds_entity(
             LQISensor,
-            unique_id_suffix=f"{XBEE_DATA_ENDPOINT}-{Basic.cluster_id}-lqi",
+            unique_id_suffix=f"{XBeeEndpoint.DATA}-{Basic.cluster_id}-lqi",
         )
     )
 
@@ -668,8 +671,8 @@ def xbee_quirk(
             ),
             schema=_at_device_command_schema(command),
             fallback=DeviceCommandFallback(
-                endpoint_id=XBEE_AT_ENDPOINT,
-                cluster_id=XBEE_AT_REQUEST_CLUSTER,
+                endpoint_id=XBeeEndpoint.AT,
+                cluster_id=XBeeCluster.AT_REQUEST,
                 cluster_type=ClusterType.Client,
                 command_type=ClusterType.Server,
                 command_id=command.compat_zcl_command_id,
@@ -681,8 +684,8 @@ def xbee_quirk(
         _send_data,
         schema=vol.Schema({vol.Required("data"): str}),
         fallback=DeviceCommandFallback(
-            endpoint_id=XBEE_DATA_ENDPOINT,
-            cluster_id=XBEE_DATA_CLUSTER,
+            endpoint_id=XBeeEndpoint.DATA,
+            cluster_id=XBeeCluster.SERIAL_DATA,
             cluster_type=ClusterType.Server,
             command_type=ClusterType.Server,
             command_id=0x00,
