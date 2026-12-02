@@ -146,46 +146,31 @@ class ShellyCustomProfileDevice(CustomZigpyDevice):
         return hdr, rsp_key
 
 
-def with_rpc_and_wifi_setup(builder: QuirkBuilder) -> QuirkBuilder:
-    """Add the RPC and WiFi setup clusters to a Shelly quirk.
-
-    ZHA applies a single quirk per model, so a model that needs more than these
-    clusters (e.g. Presence) has its own quirk and must use this too, otherwise
-    it loses them.
-    """
-    return (
-        builder.device_class(ShellyCustomProfileDevice)
-        .replaces(ShellyRpcCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
-        .replaces(ShellyWiFiSetupCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
-    )
-
-
-# Models that expose the RPC and WiFi setup clusters and need nothing else.
-SHELLY_RPC_WIFI_SETUP_MODELS = (
-    "1",
-    "1L",
-    "1PM",
-    "2L",
-    "2PM",
-    "Dimmer",
-    "Dimmer 0-1/10",
-    "Dimmer US",
-    "EM",
-    "EM Mini",
-    "Fil Pilote",
-    "I4",
-    "I4 Mini",
-    "Mini1",
-    "Mini1PM",
-    "Plug C",
-    "Plug C PM",
-    "Plug US",
-    "Power Strip",
-    "Power Strip US",
+# Models with a quirk of their own (Presence) add the same device class and
+# clusters there, as ZHA applies a single quirk per model.
+(
+    QuirkBuilder("Shelly", "1PM")
+    .applies_to("Shelly", "1")
+    .applies_to("Shelly", "1L")
+    .applies_to("Shelly", "2L")
+    .applies_to("Shelly", "2PM")
+    .applies_to("Shelly", "Dimmer")
+    .applies_to("Shelly", "Dimmer 0-1/10")
+    .applies_to("Shelly", "Dimmer US")
+    .applies_to("Shelly", "EM")
+    .applies_to("Shelly", "EM Mini")
+    .applies_to("Shelly", "Fil Pilote")
+    .applies_to("Shelly", "I4")
+    .applies_to("Shelly", "I4 Mini")
+    .applies_to("Shelly", "Mini1")
+    .applies_to("Shelly", "Mini1PM")
+    .applies_to("Shelly", "Plug C")
+    .applies_to("Shelly", "Plug C PM")
+    .applies_to("Shelly", "Plug US")
+    .applies_to("Shelly", "Power Strip")
+    .applies_to("Shelly", "Power Strip US")
+    .zigpy_device_class(ShellyCustomProfileDevice)
+    .replaces(ShellyRpcCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
+    .replaces(ShellyWiFiSetupCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
+    .add_to_registry()
 )
-
-_builder = QuirkBuilder("Shelly", SHELLY_RPC_WIFI_SETUP_MODELS[0])
-for _model in SHELLY_RPC_WIFI_SETUP_MODELS[1:]:
-    _builder = _builder.applies_to("Shelly", _model)
-
-with_rpc_and_wifi_setup(_builder).add_to_registry()

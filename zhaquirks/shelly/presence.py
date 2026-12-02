@@ -4,10 +4,18 @@ from __future__ import annotations
 
 from zhaquirks.builder import EntityPlatform, EntityType, QuirkBuilder, ReportingConfig
 from zhaquirks.shelly import LightLevel, ShellyLightLevelCluster
-from zhaquirks.shelly.wifi import with_rpc_and_wifi_setup
+from zhaquirks.shelly.wifi import (
+    SHELLY_WIFI_SETUP_ENDPOINT_ID,
+    ShellyCustomProfileDevice,
+    ShellyRpcCluster,
+    ShellyWiFiSetupCluster,
+)
 
 (
-    with_rpc_and_wifi_setup(QuirkBuilder("Shelly", "Presence"))
+    QuirkBuilder("Shelly", "Presence")
+    .zigpy_device_class(ShellyCustomProfileDevice)
+    .replaces(ShellyRpcCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
+    .replaces(ShellyWiFiSetupCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
     .replaces(ShellyLightLevelCluster, endpoint_id=1)
     .enum(
         attribute_name=ShellyLightLevelCluster.AttributeDefs.light_level.name,
