@@ -1,4 +1,4 @@
-"""Shelly WiFi setup cluster support."""
+"""Shelly RPC and WiFi setup cluster support."""
 
 from __future__ import annotations
 
@@ -18,7 +18,29 @@ from zhaquirks.shelly import SHELLY_MANUFACTURER_CODE
 SHELLY_WIFI_SETUP_ENDPOINT_ID = 239
 SHELLY_WIFI_SETUP_PROFILE_ID = 0xC001
 SHELLY_WIFI_SETUP_CLUSTER_ID = 0xFC02
-SHELLY_RELAY_MODELS = ("1PM", "1", "2PM", "Mini1PM", "Mini1", "EM Mini")
+SHELLY_RPC_CLUSTER_ID = 0xFC01
+SHELLY_GEN4_MODELS = (
+    "1PM",
+    "1",
+    "1L",
+    "2L",
+    "2PM",
+    "Dimmer",
+    "Dimmer 0-1/10",
+    "Dimmer US",
+    "EM",
+    "EM Mini",
+    "Fil Pilote",
+    "I4",
+    "I4 Mini",
+    "Mini1",
+    "Mini1PM",
+    "Plug C",
+    "Plug C PM",
+    "Plug US",
+    "Power Strip",
+    "Power Strip US",
+)
 SHELLY_ROUTING_ISSUE_MODELS = ("1PM", "2PM", "Mini1PM")
 SHELLY_ROUTING_ISSUE_URL = "https://github.com/Koenkk/zigbee2mqtt/issues/32704"
 SHELLY_ROUTING_ISSUE_MESSAGE = (
@@ -47,14 +69,34 @@ def _has_shelly_routing_issue(device: ZigbeeDevice) -> bool:
     return (2, 0, 0) <= version < (2, 2, 0)
 
 
-def _shelly_wifi_quirk_builder(models: tuple[str, ...]) -> QuirkBuilder:
-    """Create a WiFi setup quirk builder for Shelly relay models."""
-    builder = QuirkBuilder("Shelly", models[0])
-    for model in models[1:]:
-        builder.applies_to("Shelly", model)
-    return builder.device_class(ShellyCustomProfileDevice).replaces(
-        ShellyWiFiSetupCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID
-    )
+class ShellyRpcCluster(CustomCluster):
+    """Shelly RPC cluster, carries Shelly RPC requests and responses in chunks."""
+
+    cluster_id = SHELLY_RPC_CLUSTER_ID
+    name = "Shelly RPC"
+    ep_attribute = "shelly_rpc"
+
+    class AttributeDefs(BaseAttributeDefs):
+        """Shelly RPC attribute definitions."""
+
+        data = ZCLAttributeDef(
+            id=0x0000,
+            type=t.CharacterString,
+            access="rw",
+            manufacturer_code=SHELLY_MANUFACTURER_CODE,
+        )
+        tx_ctl = ZCLAttributeDef(
+            id=0x0001,
+            type=t.uint32_t,
+            access="w",
+            manufacturer_code=SHELLY_MANUFACTURER_CODE,
+        )
+        rx_ctl = ZCLAttributeDef(
+            id=0x0002,
+            type=t.uint32_t,
+            access="r",
+            manufacturer_code=SHELLY_MANUFACTURER_CODE,
+        )
 
 
 class ShellyWiFiSetupCluster(CustomCluster):
@@ -155,10 +197,24 @@ class ShellyCustomProfileDevice(CustomZigpyDevice):
         return hdr, rsp_key
 
 
-_shelly_wifi_quirk_builder(SHELLY_RELAY_MODELS).add_to_registry()
+def _shelly_setup_quirk_builder(models: tuple[str, ...]) -> QuirkBuilder:
+    """Create a quirk builder with Shelly RPC and WiFi setup support."""
+    builder = QuirkBuilder("Shelly", models[0])
+    for model in models[1:]:
+        builder.applies_to("Shelly", model)
+    return (
+        builder.zigpy_device_class(ShellyCustomProfileDevice)
+        .replaces(ShellyRpcCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
+        .replaces(ShellyWiFiSetupCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
+    )
+
+
+# Models with a quirk of their own (Presence) add the same device class and
+# clusters there, as ZHA applies a single quirk per model.
+_shelly_setup_quirk_builder(SHELLY_GEN4_MODELS).add_to_registry()
 
 (
-    _shelly_wifi_quirk_builder(SHELLY_ROUTING_ISSUE_MODELS)
+    _shelly_setup_quirk_builder(SHELLY_ROUTING_ISSUE_MODELS)
     .filter(_has_shelly_routing_issue)
     .device_alert(level="warning", message=SHELLY_ROUTING_ISSUE_MESSAGE)
     .add_to_registry()
