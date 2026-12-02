@@ -65,7 +65,7 @@ from zhaquirks.builder import QuirkBuilder
 
 **Device Matching:**
 - `.applies_to(manufacturer, model)` - Add manufacturer/model pair to match
-- `.filter(filter_function)` - Custom filter function `(device) -> bool`
+- `.filter(filter_function)` - Custom filter function `(device) -> bool`. A quirk for devices without a manufacturer and model, e.g. without a Basic cluster, can use `QuirkBuilder()` with only filters.
 - `.firmware_version_filter(min_version, max_version, allow_missing)` - Filter by firmware version
 
 Firmware version filtering is useful when different firmware versions need different quirks:
@@ -378,6 +378,27 @@ v1 quirks (`CustomDevice` subclasses) expose the same entities in a `button_even
 - `.zha_device_class(cls)` - Use a `QuirkV2Device` subclass as the ZHA device
 - `.skip_configuration()` - Skip attribute reporting configuration
 - `.add_to_registry()` - **Required** - Registers the quirk
+
+**Device Commands:**
+A last resort for functionality that cannot be exposed as a standard entity. Use an entity whenever one fits. `schema` is a `probatio` schema that validates the params, and the handler runs as `await handler(device, **schema(params))` with the ZHA device. `legacy_zcl_command` names the ZCL command the quirk exposed the device command as before, e.g. on a cluster that it faked, for `zha.issue_zigbee_cluster_command`:
+```python
+import probatio as vol
+
+from zhaquirks.builder import LegacyZCLCommand
+
+.device_command(
+    name="send_data",
+    handler=send_data,
+    schema=vol.Schema({vol.Required("data"): str}),
+    legacy_zcl_command=LegacyZCLCommand(
+        endpoint_id=232,
+        cluster_id=0x0011,
+        cluster_type=ClusterType.Server,
+        command_type=ClusterType.Server,
+        command_id=0x00,
+    ),
+)
+```
 
 ```python
 # Example: Show user-friendly name instead of model code

@@ -78,7 +78,7 @@ async def test_quirks_v2_model_manufacturer(device_mock):
 
     with pytest.raises(
         ValueError,
-        match="At least one manufacturer and model must be specified for a v2 quirk.",
+        match="A v2 quirk must specify a manufacturer and/or model, or a filter.",
     ):
         (
             QuirkBuilder(registry=registry)
@@ -147,6 +147,31 @@ async def test_quirks_v2_missing_model_manufacturer(
 
     registry.remove(entry)
     assert registry.match_entry(quirked) is None
+
+
+async def test_quirks_v2_filter_only(MockAppController):
+    """Test that a v2 quirk can match devices by filters alone."""
+    registry = DeviceRegistry()
+
+    def has_endpoint_2(device: Device) -> bool:
+        """Match devices with endpoint 2."""
+        return 2 in device.endpoints
+
+    entry = (
+        QuirkBuilder(registry=registry)
+        .filter(has_endpoint_2)
+        .adds(OnOff.cluster_id)
+        .add_to_registry(registry)
+    )
+    assert entry.source.label == f"({has_endpoint_2.__qualname__})"
+
+    device = Device(MockAppController, sentinel.ieee, 0x2233)
+    device.add_endpoint(1)
+
+    assert registry.match_entry(device) is None
+
+    device.add_endpoint(2)
+    assert registry.match_entry(device) is entry
 
 
 async def test_quirks_v2_quirk_builder_cloning(device_mock):

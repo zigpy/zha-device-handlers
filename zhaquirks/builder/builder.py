@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import Enum
@@ -13,6 +13,7 @@ from types import FrameType
 from typing import Any, Self, overload
 
 from frozendict import frozendict
+import probatio as vol
 from zha.application import (  # noqa: F401
     EntityPlatform,
     EntityType,
@@ -49,7 +50,12 @@ from zigpy.zcl import Cluster, ClusterType
 from zigpy.zcl.foundation import ZCLAttributeDef
 from zigpy.zdo.types import NodeDescriptor
 
-from zhaquirks.builder.device import QuirkV2Device, QuirkV2Factory
+from zhaquirks.builder.device import (
+    DeviceCommand,
+    LegacyZCLCommand,
+    QuirkV2Device,
+    QuirkV2Factory,
+)
 from zhaquirks.builder.discovery import QUIRKS_ENTITY_META_TO_ENTITY_CLASS
 from zhaquirks.builder.metadata import (
     AddedEntityMetadata,
@@ -485,6 +491,7 @@ class QuirkBuilder:
             tuple[str, str], dict[str, str]
         ] = {}
         self.child_devices: list[ChildDeviceMetadata] | None = None
+        self.device_commands: list[DeviceCommand] = []
 
         current_frame: FrameType = inspect.currentframe()
         caller: FrameType = current_frame.f_back
@@ -534,6 +541,18 @@ class QuirkBuilder:
 
     def _validate(self) -> None:
         """Validate the quirk as a whole."""
+        command_names = [command.name for command in self.device_commands]
+        if len(command_names) != len(set(command_names)):
+            raise ValueError(f"Duplicate device command names: {command_names}")
+
+        legacy_zcl_commands = [
+            command.legacy_zcl_command
+            for command in self.device_commands
+            if command.legacy_zcl_command is not None
+        ]
+        if len(legacy_zcl_commands) != len(set(legacy_zcl_commands)):
+            raise ValueError(f"Duplicate legacy ZCL commands: {legacy_zcl_commands}")
+
         child_device_ids = [
             child_device.id for child_device in self.child_devices or ()
         ]
@@ -1339,6 +1358,30 @@ class QuirkBuilder:
         self.device_automation_triggers_metadata.update(device_automation_triggers)
         return self
 
+    def device_command(
+        self,
+        *,
+        name: str,
+        handler: Callable[..., Awaitable[Any]],
+        schema: vol.Schema,
+        legacy_zcl_command: LegacyZCLCommand | None = None,
+    ) -> Self:
+        """Add a device command, run as `await handler(device, **schema(params))`.
+
+        A last resort for functionality that cannot be exposed as a standard entity.
+        `device` is the ZHA device. `legacy_zcl_command` is the ZCL command the quirk
+        exposed the device command as before.
+        """
+        self.device_commands.append(
+            DeviceCommand(
+                name=name,
+                handler=handler,
+                schema=schema,
+                legacy_zcl_command=legacy_zcl_command,
+            )
+        )
+        return self
+
     def child_device(
         self,
         child_device_id: str,
@@ -1610,10 +1653,13 @@ class QuirkBuilder:
     def add_to_registry(
         self, registry: DeviceRegistry | None = None
     ) -> QuirkRegistryEntry:
-        """Compile the quirk into a `QuirkRegistryEntry` and register it."""
-        if not self.manufacturer_model_metadata:
+        """Compile the quirk into a `QuirkRegistryEntry` and register it.
+
+        A quirk without a manufacturer or model matches the devices its filters pass.
+        """
+        if not self.manufacturer_model_metadata and not self.filters:
             raise ValueError(
-                "At least one manufacturer and model must be specified for a v2 quirk."
+                "A v2 quirk must specify a manufacturer and/or model, or a filter."
             )
 
         self._validate()
@@ -1636,10 +1682,12 @@ class QuirkBuilder:
             self.entity_metadata, self.device_automation_triggers_metadata
         )
 
-        manufacturer, model = self.manufacturer_model_metadata[0]
-
         # Legacy `quirk_class` identity, now carried as provenance data.
-        quirk_label = f"({manufacturer} / {model})"
+        if self.manufacturer_model_metadata:
+            manufacturer, model = self.manufacturer_model_metadata[0]
+            quirk_label = f"({manufacturer} / {model})"
+        else:
+            quirk_label = f"({', '.join(f.__qualname__ for f in self.filters)})"
 
         quirk_definition = QuirkDefinition(
             friendly_name=self.friendly_name_metadata,
@@ -1655,6 +1703,7 @@ class QuirkBuilder:
             child_devices=(
                 tuple(self.child_devices) if self.child_devices is not None else None
             ),
+            device_commands=tuple(self.device_commands),
         )
 
         # Shared QuirkV2Device (or custom subclass) bound to this definition; no subclass minted.
