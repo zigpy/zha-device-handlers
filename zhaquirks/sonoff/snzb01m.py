@@ -91,7 +91,8 @@ snzb01m_quirk = (
 # threshold or on release is not confirmed on hardware, so it is left out of the
 # button event entities for now.
 for ep, button in BUTTONS.items():
-    snzb01m_quirk.button_event(
+    snzb01m_quirk.numbered_button_event(
+        number=ep,
         events=[
             ButtonEvent(
                 event_type=ButtonEventType.SINGLE_PRESS,
@@ -111,10 +112,6 @@ for ep, button in BUTTONS.items():
         cluster_id=SonoffButtonCluster.cluster_id,
         cluster_type=ClusterType.Server,
         endpoint_id=ep,
-        unique_id_suffix=f"button_{ep}",
-        translation_key="button_numbered",
-        fallback_name=f"Button {ep}",
-        translation_placeholders={"number": str(ep)},
     )
 
 snzb01m_quirk.add_to_registry()

@@ -72,85 +72,61 @@ def _hold_events(
     )
     # Endpoint 1 is physically the rightmost channel (buttons 7 / 8), endpoint 4 the
     # leftmost (buttons 1 / 2). The odd buttons are the on side of their channel.
-    .button_event(
+    .numbered_button_event(
+        number=1,
         events=_hold_events(endpoint_id=4, move_mode=LevelControl.MoveMode.Up),
         cluster_id=OnOff.cluster_id,
         cluster_type=ClusterType.Client,
         endpoint_id=4,
-        unique_id_suffix="button_1",
-        translation_key="button_numbered",
-        translation_placeholders={"number": "1"},
-        fallback_name="Button 1",
     )
-    .button_event(
+    .numbered_button_event(
+        number=2,
         events=_hold_events(endpoint_id=4, move_mode=LevelControl.MoveMode.Down),
         cluster_id=OnOff.cluster_id,
         cluster_type=ClusterType.Client,
         endpoint_id=4,
-        unique_id_suffix="button_2",
-        translation_key="button_numbered",
-        translation_placeholders={"number": "2"},
-        fallback_name="Button 2",
     )
-    .button_event(
+    .numbered_button_event(
+        number=3,
         events=_hold_events(endpoint_id=3, move_mode=LevelControl.MoveMode.Up),
         cluster_id=OnOff.cluster_id,
         cluster_type=ClusterType.Client,
         endpoint_id=3,
-        unique_id_suffix="button_3",
-        translation_key="button_numbered",
-        translation_placeholders={"number": "3"},
-        fallback_name="Button 3",
     )
-    .button_event(
+    .numbered_button_event(
+        number=4,
         events=_hold_events(endpoint_id=3, move_mode=LevelControl.MoveMode.Down),
         cluster_id=OnOff.cluster_id,
         cluster_type=ClusterType.Client,
         endpoint_id=3,
-        unique_id_suffix="button_4",
-        translation_key="button_numbered",
-        translation_placeholders={"number": "4"},
-        fallback_name="Button 4",
     )
-    .button_event(
+    .numbered_button_event(
+        number=5,
         events=_hold_events(endpoint_id=2, move_mode=LevelControl.MoveMode.Up),
         cluster_id=OnOff.cluster_id,
         cluster_type=ClusterType.Client,
         endpoint_id=2,
-        unique_id_suffix="button_5",
-        translation_key="button_numbered",
-        translation_placeholders={"number": "5"},
-        fallback_name="Button 5",
     )
-    .button_event(
+    .numbered_button_event(
+        number=6,
         events=_hold_events(endpoint_id=2, move_mode=LevelControl.MoveMode.Down),
         cluster_id=OnOff.cluster_id,
         cluster_type=ClusterType.Client,
         endpoint_id=2,
-        unique_id_suffix="button_6",
-        translation_key="button_numbered",
-        translation_placeholders={"number": "6"},
-        fallback_name="Button 6",
     )
-    .button_event(
+    .numbered_button_event(
+        number=7,
         events=_hold_events(endpoint_id=1, move_mode=LevelControl.MoveMode.Up),
         cluster_id=OnOff.cluster_id,
         cluster_type=ClusterType.Client,
         endpoint_id=1,
-        unique_id_suffix="button_7",
-        translation_key="button_numbered",
-        translation_placeholders={"number": "7"},
-        fallback_name="Button 7",
     )
-    .button_event(
+    .numbered_button_event(
+        number=8,
         events=_hold_events(endpoint_id=1, move_mode=LevelControl.MoveMode.Down),
         cluster_id=OnOff.cluster_id,
         cluster_type=ClusterType.Client,
         endpoint_id=1,
-        unique_id_suffix="button_8",
-        translation_key="button_numbered",
-        translation_placeholders={"number": "8"},
-        fallback_name="Button 8",
     )
     .add_to_registry()
 )

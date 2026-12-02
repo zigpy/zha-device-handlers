@@ -109,7 +109,8 @@ slate_switch_quirk = (
 # told apart from a long one on release. The long press is left out, as it is not
 # confirmed whether it is sent at the hold threshold or on release.
 for number, button in enumerate(BUTTONS, start=1):
-    slate_switch_quirk.button_event(
+    slate_switch_quirk.numbered_button_event(
+        number=number,
         events=[
             ButtonEvent(
                 event_type=ButtonEventType.PRESS_END,
@@ -118,10 +119,6 @@ for number, button in enumerate(BUTTONS, start=1):
         ],
         cluster_id=IasZone.cluster_id,
         cluster_type=ClusterType.Server,
-        unique_id_suffix=button,
-        translation_key="button_numbered",
-        translation_placeholders={"number": str(number)},
-        fallback_name=f"Button {number}",
     )
 
 slate_switch_quirk.add_to_registry()

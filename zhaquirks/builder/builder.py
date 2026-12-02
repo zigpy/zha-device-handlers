@@ -1296,6 +1296,42 @@ class QuirkBuilder:
         )
         return self
 
+    def numbered_button_event(
+        self,
+        *,
+        number: int,
+        events: Sequence[ButtonEvent],
+        cluster_id: int,
+        cluster_type: ClusterType,
+        endpoint_id: int = 1,
+        initially_disabled: bool = False,
+        primary: bool | None = None,
+        child_device_id: str | None | UndefinedType = UNDEFINED,
+    ) -> Self:
+        """Add a button event entity for a numbered button and return self.
+
+        This is `button_event()` with the naming arguments derived from the button
+        number: unique ID suffix `button_<number>`, translation key
+        `button_numbered` with the number as placeholder, and `Button <number>` as
+        fallback name.
+        """
+        if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+            raise ValueError(f"A button number is a positive integer: {number!r}")
+
+        return self.button_event(
+            events=events,
+            cluster_id=cluster_id,
+            cluster_type=cluster_type,
+            endpoint_id=endpoint_id,
+            initially_disabled=initially_disabled,
+            primary=primary,
+            child_device_id=child_device_id,
+            unique_id_suffix=f"button_{number}",
+            translation_key="button_numbered",
+            translation_placeholders={"number": str(number)},
+            fallback_name=f"Button {number}",
+        )
+
     def device_automation_triggers(
         self, device_automation_triggers: dict[tuple[str, str], dict[str, str]]
     ) -> Self:
