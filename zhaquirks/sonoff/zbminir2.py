@@ -22,6 +22,23 @@ from zhaquirks.builder import QuirkBuilder
 from zhaquirks.clusters import CustomCluster
 from zhaquirks.const import CLUSTER_ID, COMMAND, ENDPOINT_ID, ZHA_SEND_EVENT
 
+# ============================================================
+# Quirk Metadata
+# ============================================================
+QUIRK_METADATA = {
+    "name": "SONOFF ZBMINI-R2",
+    "model": "ZBMINIR2, MINI-ZBD",
+    "version": "1.0",
+    "update_date": "2026-12-02",
+    "author": "SONOFF",
+    "manufacturer": "SONOFF",
+    "description": (
+        "SONOFF ZBMINI-R2 / MINI-ZBD switch quirk. Inching and the double/long "
+        "press and follow on/off triggers are only exposed on firmware v1.1.0 "
+        "and newer."
+    ),
+}
+
 _LOGGER = logging.getLogger(__name__)
 
 # Attribute Define
@@ -290,7 +307,71 @@ class SonoffCluster(CustomCluster):
         return super().handle_message(hdr, args)
 
 
-(
+# firmware version that introduced inching and the multi-action key events: v1.1.0.
+# SONOFF encodes the version as `<major><minor><patch>`, so v1.1.0 is 0x00001100.
+ZBMINIR2_INCHING_MIN_FW_VERSION = 0x00001100
+
+
+def _add_inching_features(builder: QuirkBuilder) -> QuirkBuilder:
+    """Add the inching entities (firmware v1.1.0+)."""
+    return (
+        builder.switch(
+            SonoffCluster.AttributeDefs.inching_enable.name,
+            SonoffCluster.cluster_id,
+            translation_key="inching_enable",
+            fallback_name="Inching enable",
+        )
+        .enum(
+            SonoffCluster.AttributeDefs.inching_mode.name,
+            InchingModeBit,
+            SonoffCluster.cluster_id,
+            translation_key="inching_mode",
+            fallback_name="Inching mode",
+        )
+        .number(
+            SonoffCluster.AttributeDefs.inching_timeout.name,
+            SonoffCluster.cluster_id,
+            min_value=0.5,
+            max_value=3599.5,
+            step=0.5,
+            mode="box",
+            multiplier=0.5,
+            translation_key="inching_timeout",
+            fallback_name="Inching timeout (s)",
+        )
+    )
+
+
+def _add_key_action_triggers(builder: QuirkBuilder) -> QuirkBuilder:
+    """Add the double/long press and follow on/off triggers (firmware v1.1.0+)."""
+    return builder.device_automation_triggers(
+        {
+            ("External Switch action", "Double Click"): {
+                CLUSTER_ID: SonoffCluster.cluster_id,
+                ENDPOINT_ID: 1,
+                COMMAND: "Double_click",
+            },
+            ("External Switch action", "Long Press"): {
+                CLUSTER_ID: SonoffCluster.cluster_id,
+                ENDPOINT_ID: 1,
+                COMMAND: "Long_press",
+            },
+            ("External Switch action", "Follow On"): {
+                CLUSTER_ID: SonoffCluster.cluster_id,
+                ENDPOINT_ID: 1,
+                COMMAND: "Follow_on",
+            },
+            ("External Switch action", "Follow Off"): {
+                CLUSTER_ID: SonoffCluster.cluster_id,
+                ENDPOINT_ID: 1,
+                COMMAND: "Follow_off",
+            },
+        }
+    )
+
+
+# base for every firmware version, only cloned from and never registered itself
+zbminir2_quirk = (
     QuirkBuilder("SONOFF", "ZBMINIR2")
     .applies_to("SONOFF", "MINI-ZBD")
     .replaces(SonoffCluster)
@@ -323,30 +404,6 @@ class SonoffCluster(CustomCluster):
         fallback_name="Network LED",
     )
     .switch(
-        SonoffCluster.AttributeDefs.inching_enable.name,
-        SonoffCluster.cluster_id,
-        translation_key="inching_enable",
-        fallback_name="Inching enable",
-    )
-    .enum(
-        SonoffCluster.AttributeDefs.inching_mode.name,
-        InchingModeBit,
-        SonoffCluster.cluster_id,
-        translation_key="inching_mode",
-        fallback_name="Inching mode",
-    )
-    .number(
-        SonoffCluster.AttributeDefs.inching_timeout.name,
-        SonoffCluster.cluster_id,
-        min_value=0.5,
-        max_value=3599.5,
-        step=0.5,
-        mode="box",
-        multiplier=0.5,
-        translation_key="inching_timeout",
-        fallback_name="Inching timeout (s)",
-    )
-    .switch(
         SonoffCluster.AttributeDefs.power_on_behavior_delay_enable.name,
         SonoffCluster.cluster_id,
         translation_key="power_on_behavior_delay",
@@ -370,27 +427,36 @@ class SonoffCluster(CustomCluster):
                 ENDPOINT_ID: 1,
                 COMMAND: "Single_click",
             },
-            ("External Switch action", "Double Click"): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 1,
-                COMMAND: "Double_click",
-            },
-            ("External Switch action", "Long Press"): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 1,
-                COMMAND: "Long_press",
-            },
-            ("External Switch action", "Follow On"): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 1,
-                COMMAND: "Follow_on",
-            },
-            ("External Switch action", "Follow Off"): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 1,
-                COMMAND: "Follow_off",
-            },
         }
     )
-    .add_to_registry()
 )
+
+# firmware tiers: (min_version, max_version, allow_missing, features added).
+# Only the oldest tier is the fallback for devices without a reported version.
+ZBMINIR2_FIRMWARE_TIERS = (
+    (None, ZBMINIR2_INCHING_MIN_FW_VERSION, True, ()),
+    (
+        ZBMINIR2_INCHING_MIN_FW_VERSION,
+        None,
+        False,
+        (_add_inching_features, _add_key_action_triggers),
+    ),
+)
+
+
+def _register_zbminir2_quirks() -> None:
+    """Register the ZBMINIR2 quirk for each firmware tier."""
+    for min_version, max_version, allow_missing, features in ZBMINIR2_FIRMWARE_TIERS:
+        builder = zbminir2_quirk.clone(
+            omit_man_model_data=False
+        ).firmware_version_filter(
+            min_version=min_version,
+            max_version=max_version,
+            allow_missing=allow_missing,
+        )
+        for add_feature in features:
+            builder = add_feature(builder)
+        builder.add_to_registry()
+
+
+_register_zbminir2_quirks()

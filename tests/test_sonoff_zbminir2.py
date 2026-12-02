@@ -1,8 +1,11 @@
 """Tests for Sonoff ZBMINIR2 / MINI-ZBD quirks."""
 
+from datetime import date
+from pathlib import Path
 from unittest import mock
 
 import pytest
+from zha.quirks import DEVICE_REGISTRY, QuirkRegistryEntry
 from zigpy.zcl import foundation
 from zigpy.zcl.foundation import Direction, FrameControl, FrameType, ZCLHeader
 
@@ -11,7 +14,9 @@ from zhaquirks.sonoff.zbminir2 import (
     INCHING_ENABLE_ATTR,
     INCHING_MODE_ATTR,
     INCHING_TIMEOUT_ATTR,
+    QUIRK_METADATA,
     SONOFF_MANUFACTURER_CODE,
+    ZBMINIR2_INCHING_MIN_FW_VERSION,
     InchingModeBit,
     OnOff,
     RelaySperaKeyAction,
@@ -27,18 +32,22 @@ class ClusterType:
     Client = 1
 
 
+# the quirk replaces the Sonoff cluster on endpoint 1 only
+DEVICE_CLUSTERS = {
+    1: {
+        SonoffCluster.cluster_id: ClusterType.Server,
+        0x0006: ClusterType.Server,
+    },
+}
+
+
 @pytest.fixture
 def zbminir2_device(zigpy_device_from_v2_quirk):
     """Create a ZBMINIR2 device with the full quirk."""
     device = zigpy_device_from_v2_quirk(
         manufacturer="SONOFF",
         model="ZBMINIR2",
-        cluster_ids={
-            1: {
-                SonoffCluster.cluster_id: ClusterType.Server,
-                0x0006: ClusterType.Server,
-            }
-        },
+        cluster_ids=DEVICE_CLUSTERS,
     )
     return device
 
@@ -244,9 +253,15 @@ async def test_initial_attribute_defaults(zbminir2_device):
     assert cluster.get(INCHING_TIMEOUT_ATTR, 2) == 2
 
 
-async def test_device_automation_triggers(zbminir2_device):
-    """Verify that device_automation_triggers are correctly defined."""
-    triggers = zbminir2_device.device_automation_triggers
+async def test_device_automation_triggers(zigpy_device_from_v2_quirk):
+    """Verify that device_automation_triggers are correctly defined (v1.1.0+)."""
+    device = zigpy_device_from_v2_quirk(
+        "SONOFF",
+        "ZBMINIR2",
+        cluster_ids=DEVICE_CLUSTERS,
+        firmware_version=ZBMINIR2_INCHING_MIN_FW_VERSION,
+    )
+    triggers = device.device_automation_triggers
     assert triggers is not None
     assert ("External Switch action", "Single Click") in triggers
     assert ("External Switch action", "Double Click") in triggers
@@ -428,3 +443,106 @@ async def test_handle_message_inching_report_short_payload(zbminir2_device):
 
     # No attribute updates should occur; exception is caught and logged
     assert len(listener.attribute_updates) == 0
+
+
+def _zbminir2_entries() -> dict[int | None, QuirkRegistryEntry]:
+    """Return the ZBMINIR2 quirk entries keyed by firmware_version_min."""
+    return {
+        entry.device_match.firmware_version_min: entry
+        for entry in DEVICE_REGISTRY
+        if Path(entry.source.file).stem == "zbminir2"
+    }
+
+
+def test_zbminir2_quirk_metadata():
+    """The quirk metadata is complete."""
+    assert set(QUIRK_METADATA) == {
+        "name",
+        "model",
+        "version",
+        "update_date",
+        "author",
+        "manufacturer",
+        "description",
+    }
+    assert QUIRK_METADATA["manufacturer"] == "SONOFF"
+    assert "ZBMINIR2" in QUIRK_METADATA["model"]
+    assert "MINI-ZBD" in QUIRK_METADATA["model"]
+    assert QUIRK_METADATA["name"]
+    assert QUIRK_METADATA["version"]
+    assert QUIRK_METADATA["description"]
+    assert date.fromisoformat(QUIRK_METADATA["update_date"])
+
+
+def test_zbminir2_firmware_tiers():
+    """Inching entities and multi-action triggers are only exposed from v1.1.0 on."""
+    entries = _zbminir2_entries()
+    assert set(entries) == {None, ZBMINIR2_INCHING_MIN_FW_VERSION}
+
+    old_entry = entries[None]
+    old_definition = old_entry.zha_device_factory.quirk_definition
+    assert (
+        old_entry.device_match.firmware_version_max == ZBMINIR2_INCHING_MIN_FW_VERSION
+    )
+    assert old_entry.device_match.firmware_version_allow_missing is True
+
+    old_translation_keys = {
+        entity.translation_key for entity in old_definition.entity_metadata
+    }
+    assert "inching_enable" not in old_translation_keys
+    assert "inching_mode" not in old_translation_keys
+    assert "inching_timeout" not in old_translation_keys
+    assert set(old_definition.device_automation_triggers) == {
+        ("External Switch action", "Single Click")
+    }
+
+    new_entry = entries[ZBMINIR2_INCHING_MIN_FW_VERSION]
+    new_definition = new_entry.zha_device_factory.quirk_definition
+    assert new_entry.device_match.firmware_version_max is None
+    assert new_entry.device_match.firmware_version_allow_missing is False
+
+    new_translation_keys = {
+        entity.translation_key for entity in new_definition.entity_metadata
+    }
+    assert {"inching_enable", "inching_mode", "inching_timeout"} <= (
+        new_translation_keys
+    )
+    assert set(new_definition.device_automation_triggers) == {
+        ("External Switch action", "Single Click"),
+        ("External Switch action", "Double Click"),
+        ("External Switch action", "Long Press"),
+        ("External Switch action", "Follow On"),
+        ("External Switch action", "Follow Off"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("firmware_version", "features_exposed"),
+    [
+        (None, False),
+        (ZBMINIR2_INCHING_MIN_FW_VERSION - 1, False),
+        (ZBMINIR2_INCHING_MIN_FW_VERSION, True),
+        (ZBMINIR2_INCHING_MIN_FW_VERSION + 1, True),
+    ],
+    ids=["no-version", "older", "v1.1.0", "newer"],
+)
+def test_zbminir2_quirk_selection_by_firmware(
+    zigpy_device_from_v2_quirk, firmware_version, features_exposed
+):
+    """Devices pick the quirk branch matching their reported firmware version."""
+    device = zigpy_device_from_v2_quirk(
+        "SONOFF",
+        "ZBMINIR2",
+        cluster_ids=DEVICE_CLUSTERS,
+        firmware_version=firmware_version,
+    )
+
+    entry = DEVICE_REGISTRY.match_entry(device)
+    assert entry is not None
+    definition = entry.zha_device_factory.quirk_definition
+    translation_keys = {entity.translation_key for entity in definition.entity_metadata}
+    assert ("inching_enable" in translation_keys) is features_exposed
+    assert (
+        ("External Switch action", "Double Click")
+        in definition.device_automation_triggers
+    ) is features_exposed
