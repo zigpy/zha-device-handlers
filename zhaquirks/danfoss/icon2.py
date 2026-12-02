@@ -342,6 +342,8 @@ for zone in ZONE_ENDPOINTS:
             device_class=SensorDeviceClass.BATTERY,
             state_class=SensorStateClass.MEASUREMENT,
             unit=PERCENTAGE,
+            # Not reported either, so read it on startup
+            attribute_initialized_from_cache=False,
             fallback_name="Battery",
         )
     )
