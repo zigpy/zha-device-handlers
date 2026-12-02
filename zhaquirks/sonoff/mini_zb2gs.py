@@ -11,6 +11,24 @@ from zhaquirks.builder import QuirkBuilder
 from zhaquirks.clusters import CustomCluster
 from zhaquirks.const import CLUSTER_ID, COMMAND, ENDPOINT_ID, ZHA_SEND_EVENT
 
+# ============================================================
+# Quirk Metadata
+# ============================================================
+QUIRK_METADATA = {
+    "name": "SONOFF MINI-ZB2GS",
+    "model": "MINI-ZB2GS, MINI-ZB2GS-L",
+    "version": "1.0",
+    "update_date": "2026-12-02",
+    "author": "SONOFF",
+    "manufacturer": "SONOFF",
+    "description": (
+        "SONOFF MINI-ZB2GS / MINI-ZB2GS-L switch quirk. The single click "
+        "trigger is available on every firmware version; the double/long press "
+        "and follow on/off triggers are only exposed on firmware v1.1.1 and "
+        "newer for MINI-ZB2GS, and v1.0.6 and newer for MINI-ZB2GS-L."
+    ),
+}
+
 # Attribute Define
 RELAY_DETACH_ATTR_ID = 0x0028
 
@@ -107,6 +125,27 @@ class SonoffCluster(CustomCluster):
                 self.listener_event(ZHA_SEND_EVENT, value, {})
 
 
+def _add_key_action_triggers(builder: QuirkBuilder) -> QuirkBuilder:
+    """Add the double/long press and follow on/off triggers of both endpoints."""
+    return builder.device_automation_triggers(
+        {
+            (f"External Switch {endpoint_id} action", action): {
+                CLUSTER_ID: SonoffCluster.cluster_id,
+                ENDPOINT_ID: endpoint_id,
+                COMMAND: command,
+            }
+            for endpoint_id in (1, 2)
+            for action, command in (
+                ("Double Click", "Double_click"),
+                ("Long Press", "Long_press"),
+                ("Follow On", "Follow_on"),
+                ("Follow Off", "Follow_off"),
+            )
+        }
+    )
+
+
+# base for the two-gang model, only cloned from and never registered itself
 zb2gs_l_quirk = (
     QuirkBuilder("SONOFF", "MINI-ZB2GS-L")
     .replaces(SonoffCluster, endpoint_id=1)
@@ -136,63 +175,20 @@ zb2gs_l_quirk = (
         translation_key="external_trigger_mode",
         fallback_name="External trigger mode",
     )
+    # single click is available on every firmware version
     .device_automation_triggers(
         {
-            ("External Switch 1 action", "Single Click"): {
+            (f"External Switch {endpoint_id} action", "Single Click"): {
                 CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 1,
+                ENDPOINT_ID: endpoint_id,
                 COMMAND: "Single_click",
-            },
-            ("External Switch 1 action", "Double Click"): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 1,
-                COMMAND: "Double_click",
-            },
-            ("External Switch 1 action", "Long Press"): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 1,
-                COMMAND: "Long_press",
-            },
-            ("External Switch 1 action", "Follow On"): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 1,
-                COMMAND: "Follow_on",
-            },
-            ("External Switch 1 action", "Follow Off"): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 1,
-                COMMAND: "Follow_off",
-            },
-            ("External Switch 2 action", "Single Click"): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 2,
-                COMMAND: "Single_click",
-            },
-            ("External Switch 2 action", "Double Click"): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 2,
-                COMMAND: "Double_click",
-            },
-            ("External Switch 2 action", "Long Press"): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 2,
-                COMMAND: "Long_press",
-            },
-            ("External Switch 2 action", "Follow On"): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 2,
-                COMMAND: "Follow_on",
-            },
-            ("External Switch 2 action", "Follow Off"): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
-                ENDPOINT_ID: 2,
-                COMMAND: "Follow_off",
-            },
+            }
+            for endpoint_id in (1, 2)
         }
     )
 )
-zb2gs_l_quirk.add_to_registry()
 
+# base for the single-gang model, only cloned from and never registered itself
 zb2gs_quirk = (
     zb2gs_l_quirk.clone()
     .applies_to("SONOFF", "MINI-ZB2GS")
@@ -213,4 +209,42 @@ zb2gs_quirk = (
         fallback_name="Network LED",
     )
 )
-zb2gs_quirk.add_to_registry()
+
+# first firmware version exposing the multi-action triggers, per model.
+# SONOFF encodes the version as `<major><minor><patch>`.
+ZB2GS_TRIGGER_MIN_FW_VERSION = 0x00001101  # MINI-ZB2GS: v1.1.1
+ZB2GS_L_TRIGGER_MIN_FW_VERSION = 0x00001006  # MINI-ZB2GS-L: v1.0.6
+
+# (base quirk, first firmware version exposing the multi-action triggers).
+# Only the oldest tier is the fallback for devices without a reported version.
+ZB2GS_FIRMWARE_TIERS = (
+    (zb2gs_l_quirk, ZB2GS_L_TRIGGER_MIN_FW_VERSION),
+    (zb2gs_quirk, ZB2GS_TRIGGER_MIN_FW_VERSION),
+)
+
+
+def _register_zb2gs_quirks() -> None:
+    """Register both models for each firmware tier."""
+    for base_quirk, trigger_min_version in ZB2GS_FIRMWARE_TIERS:
+        (
+            # older firmware, and devices not reporting a version, only expose
+            # the single click trigger
+            base_quirk.clone(omit_man_model_data=False)
+            .firmware_version_filter(
+                max_version=trigger_min_version, allow_missing=True
+            )
+            .add_to_registry()
+        )
+
+        (
+            # firmware from the model's threshold on exposes the multi-action
+            # (double/long press and follow on/off) triggers as well
+            _add_key_action_triggers(base_quirk.clone(omit_man_model_data=False))
+            .firmware_version_filter(
+                min_version=trigger_min_version, allow_missing=False
+            )
+            .add_to_registry()
+        )
+
+
+_register_zb2gs_quirks()

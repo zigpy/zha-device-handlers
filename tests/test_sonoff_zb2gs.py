@@ -1,8 +1,11 @@
 """Tests for the SONOFF MINI-ZB2GS and MINI-ZB2GS-L devices."""
 
+from datetime import date
+from pathlib import Path
 from unittest import mock
 
 import pytest
+from zha.quirks import DEVICE_REGISTRY, QuirkRegistryEntry
 from zigpy.zcl import ClusterType, foundation
 from zigpy.zcl.clusters.general import OnOff as OnOffCluster
 
@@ -10,7 +13,10 @@ from tests.common import ClusterListener
 import zhaquirks
 from zhaquirks.const import CLUSTER_ID, COMMAND, ENDPOINT_ID
 from zhaquirks.sonoff.mini_zb2gs import (
+    QUIRK_METADATA,
     RELAY_DETACH_ATTR_ID,
+    ZB2GS_L_TRIGGER_MIN_FW_VERSION,
+    ZB2GS_TRIGGER_MIN_FW_VERSION,
     OnOff,
     RelaySperaKeyAction,
     SonoffCluster,
@@ -18,7 +24,12 @@ from zhaquirks.sonoff.mini_zb2gs import (
 
 zhaquirks.setup()
 
-MODELS = ["MINI-ZB2GS-L", "MINI-ZB2GS"]
+# first firmware version exposing the switch action triggers, per model
+MODEL_TRIGGER_MIN_FW_VERSION = {
+    "MINI-ZB2GS-L": ZB2GS_L_TRIGGER_MIN_FW_VERSION,
+    "MINI-ZB2GS": ZB2GS_TRIGGER_MIN_FW_VERSION,
+}
+MODELS = list(MODEL_TRIGGER_MIN_FW_VERSION)
 
 # the quirks replace the sonoff cluster on both endpoints and every OnOff instance
 DEVICE_CLUSTERS = {
@@ -54,6 +65,15 @@ def expected_triggers():
     }
 
 
+def expected_single_click_triggers():
+    """Return the single click triggers exposed on every firmware version."""
+    return {
+        trigger: trigger_data
+        for trigger, trigger_data in expected_triggers().items()
+        if trigger[1] == "Single Click"
+    }
+
+
 @pytest.mark.parametrize("model", MODELS)
 def test_zb2gs_cluster_replacement(zigpy_device_from_v2_quirk, model):
     """The custom clusters are installed on both endpoints of both models."""
@@ -67,10 +87,33 @@ def test_zb2gs_cluster_replacement(zigpy_device_from_v2_quirk, model):
 
 @pytest.mark.parametrize("model", MODELS)
 def test_zb2gs_device_automation_triggers(zigpy_device_from_v2_quirk, model):
-    """Follow on/off actions are exposed as device automation triggers."""
-    device = zigpy_device_from_v2_quirk("SONOFF", model, cluster_ids=DEVICE_CLUSTERS)
+    """All switch action triggers are exposed from the model's firmware threshold."""
+    device = zigpy_device_from_v2_quirk(
+        "SONOFF",
+        model,
+        cluster_ids=DEVICE_CLUSTERS,
+        firmware_version=MODEL_TRIGGER_MIN_FW_VERSION[model],
+    )
 
     assert device.device_automation_triggers == expected_triggers()
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_zb2gs_triggers_hidden_below_firmware_threshold(
+    zigpy_device_from_v2_quirk, model
+):
+    """Only single click triggers are exposed below the model's firmware threshold."""
+    device = zigpy_device_from_v2_quirk(
+        "SONOFF",
+        model,
+        cluster_ids=DEVICE_CLUSTERS,
+        firmware_version=MODEL_TRIGGER_MIN_FW_VERSION[model] - 1,
+    )
+
+    assert (
+        getattr(device, "device_automation_triggers", {})
+        == expected_single_click_triggers()
+    )
 
 
 @pytest.mark.parametrize(
@@ -186,3 +229,79 @@ async def test_zb2gs_non_toggle_command_does_not_emit_event(
     on_off_cluster.handle_cluster_request(hdr, [])
 
     assert event_listener.zha_send_event.call_count == 0
+
+
+def _zb2gs_entries() -> dict[tuple[str, int | None], QuirkRegistryEntry]:
+    """Map (model, firmware_version_min) to the registered quirk entry."""
+    return {
+        (model_info.model, entry.device_match.firmware_version_min): entry
+        for entry in DEVICE_REGISTRY
+        if Path(entry.source.file).stem == "mini_zb2gs"
+        for model_info in entry.device_match.applies_to
+    }
+
+
+def test_zb2gs_quirk_metadata():
+    """The quirk metadata is complete."""
+    assert set(QUIRK_METADATA) == {
+        "name",
+        "model",
+        "version",
+        "update_date",
+        "author",
+        "manufacturer",
+        "description",
+    }
+    assert QUIRK_METADATA["manufacturer"] == "SONOFF"
+    assert "MINI-ZB2GS" in QUIRK_METADATA["model"]
+    assert "MINI-ZB2GS-L" in QUIRK_METADATA["model"]
+    assert QUIRK_METADATA["name"]
+    assert QUIRK_METADATA["version"]
+    assert QUIRK_METADATA["description"]
+    assert date.fromisoformat(QUIRK_METADATA["update_date"])
+
+
+def test_zb2gs_firmware_tiers():
+    """Each model has one quirk on each side of its firmware threshold."""
+    entries = _zb2gs_entries()
+    assert len(entries) == len(MODELS) * 2
+
+    for model, min_version in MODEL_TRIGGER_MIN_FW_VERSION.items():
+        old_entry = entries[(model, None)]
+        old_definition = old_entry.zha_device_factory.quirk_definition
+        assert old_entry.device_match.firmware_version_max == min_version
+        assert old_entry.device_match.firmware_version_allow_missing is True
+        assert set(old_definition.device_automation_triggers) == set(
+            expected_single_click_triggers()
+        )
+
+        new_entry = entries[(model, min_version)]
+        new_definition = new_entry.zha_device_factory.quirk_definition
+        assert new_entry.device_match.firmware_version_max is None
+        assert new_entry.device_match.firmware_version_allow_missing is False
+        assert len(new_definition.device_automation_triggers) == len(
+            expected_triggers()
+        )
+
+
+@pytest.mark.parametrize("model", MODELS)
+@pytest.mark.parametrize(
+    ("version_offset", "exposed"),
+    [(None, False), (-1, False), (0, True), (1, True)],
+    ids=["no-version", "older", "threshold", "newer"],
+)
+def test_zb2gs_quirk_selection_by_firmware(
+    zigpy_device_from_v2_quirk, model, version_offset, exposed
+):
+    """Devices pick the quirk branch matching their reported firmware version."""
+    min_version = MODEL_TRIGGER_MIN_FW_VERSION[model]
+    firmware_version = None if version_offset is None else min_version + version_offset
+    device = zigpy_device_from_v2_quirk(
+        "SONOFF",
+        model,
+        cluster_ids=DEVICE_CLUSTERS,
+        firmware_version=firmware_version,
+    )
+
+    triggers = getattr(device, "device_automation_triggers", {})
+    assert (("External Switch 1 action", "Double Click") in triggers) is exposed
