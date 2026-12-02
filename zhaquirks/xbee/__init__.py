@@ -81,10 +81,10 @@ class XBeeEndpoint(enum.IntEnum):
 class XBeeCluster(enum.IntEnum):
     """Clusters of XBee modules, on the XBee profile."""
 
-    SERIAL_DATA = 0x11
-    AT_REQUEST = 0x21
-    IO_SAMPLE = 0x92
-    AT_RESPONSE = 0xA1
+    SERIAL_DATA = 0x0011
+    AT_REQUEST = 0x0021
+    IO_SAMPLE = 0x0092
+    AT_RESPONSE = 0x00A1
 
 
 REMOTE_AT_COMMAND_TIMEOUT = 30
