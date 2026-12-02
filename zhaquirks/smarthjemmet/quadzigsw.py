@@ -90,7 +90,8 @@ quad_zig_sw_quirk = (
 # also sends it after a short press. Whether the hold repeats is not known either,
 # so a repeated hold is not fired again.
 for i in range(1, 5):
-    quad_zig_sw_quirk.button_event(
+    quad_zig_sw_quirk.numbered_button_event(
+        number=i,
         events=[
             ButtonEvent(
                 event_type=ButtonEventType.SINGLE_PRESS,
@@ -120,10 +121,6 @@ for i in range(1, 5):
         cluster_id=MultistateInput.cluster_id,
         cluster_type=ClusterType.Server,
         endpoint_id=i + 1,
-        unique_id_suffix=f"button_{i}",
-        translation_key="button_numbered",
-        translation_placeholders={"number": str(i)},
-        fallback_name=f"Button {i}",
     )
 
 quad_zig_sw_quirk.add_to_registry()
