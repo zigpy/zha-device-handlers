@@ -72,56 +72,56 @@ def _hold_events(
     )
     # Endpoint 1 is physically the rightmost channel (buttons 7 / 8), endpoint 4 the
     # leftmost (buttons 1 / 2). The odd buttons are the on side of their channel.
-    .numbered_button_event(
+    .button_event_numbered(
         number=1,
         events=_hold_events(endpoint_id=4, move_mode=LevelControl.MoveMode.Up),
         cluster_id=OnOff.cluster_id,
         cluster_type=ClusterType.Client,
         endpoint_id=4,
     )
-    .numbered_button_event(
+    .button_event_numbered(
         number=2,
         events=_hold_events(endpoint_id=4, move_mode=LevelControl.MoveMode.Down),
         cluster_id=OnOff.cluster_id,
         cluster_type=ClusterType.Client,
         endpoint_id=4,
     )
-    .numbered_button_event(
+    .button_event_numbered(
         number=3,
         events=_hold_events(endpoint_id=3, move_mode=LevelControl.MoveMode.Up),
         cluster_id=OnOff.cluster_id,
         cluster_type=ClusterType.Client,
         endpoint_id=3,
     )
-    .numbered_button_event(
+    .button_event_numbered(
         number=4,
         events=_hold_events(endpoint_id=3, move_mode=LevelControl.MoveMode.Down),
         cluster_id=OnOff.cluster_id,
         cluster_type=ClusterType.Client,
         endpoint_id=3,
     )
-    .numbered_button_event(
+    .button_event_numbered(
         number=5,
         events=_hold_events(endpoint_id=2, move_mode=LevelControl.MoveMode.Up),
         cluster_id=OnOff.cluster_id,
         cluster_type=ClusterType.Client,
         endpoint_id=2,
     )
-    .numbered_button_event(
+    .button_event_numbered(
         number=6,
         events=_hold_events(endpoint_id=2, move_mode=LevelControl.MoveMode.Down),
         cluster_id=OnOff.cluster_id,
         cluster_type=ClusterType.Client,
         endpoint_id=2,
     )
-    .numbered_button_event(
+    .button_event_numbered(
         number=7,
         events=_hold_events(endpoint_id=1, move_mode=LevelControl.MoveMode.Up),
         cluster_id=OnOff.cluster_id,
         cluster_type=ClusterType.Client,
         endpoint_id=1,
     )
-    .numbered_button_event(
+    .button_event_numbered(
         number=8,
         events=_hold_events(endpoint_id=1, move_mode=LevelControl.MoveMode.Down),
         cluster_id=OnOff.cluster_id,

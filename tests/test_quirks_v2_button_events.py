@@ -489,7 +489,7 @@ def test_button_event_metadata_required() -> None:
         ButtonEventMetadata(**{**kwargs, "unique_id_suffix": ""})
 
 
-def test_numbered_button_event() -> None:
+def test_button_event_numbered() -> None:
     """Test that a numbered button event entity is a button event with derived names."""
     kwargs = {
         "events": [
@@ -503,7 +503,7 @@ def test_numbered_button_event() -> None:
         "child_device_id": None,
     }
 
-    numbered = QuirkBuilder("manufacturer", "remote").numbered_button_event(
+    numbered = QuirkBuilder("manufacturer", "remote").button_event_numbered(
         number=12, **kwargs
     )
     long_form = QuirkBuilder("manufacturer", "remote").button_event(
@@ -517,7 +517,7 @@ def test_numbered_button_event() -> None:
 
     for number in (0, -1, True, "1", 1.0):
         with pytest.raises(ValueError, match="positive integer"):
-            QuirkBuilder("manufacturer", "remote").numbered_button_event(
+            QuirkBuilder("manufacturer", "remote").button_event_numbered(
                 number=number, **kwargs
             )
 

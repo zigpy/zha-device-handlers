@@ -1296,7 +1296,7 @@ class QuirkBuilder:
         )
         return self
 
-    def numbered_button_event(
+    def button_event_numbered(
         self,
         *,
         number: int,

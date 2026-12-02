@@ -91,7 +91,7 @@ snzb01m_quirk = (
 # threshold or on release is not confirmed on hardware, so it is left out of the
 # button event entities for now.
 for ep, button in BUTTONS.items():
-    snzb01m_quirk.numbered_button_event(
+    snzb01m_quirk.button_event_numbered(
         number=ep,
         events=[
             ButtonEvent(

@@ -162,7 +162,7 @@ class UbisysS1RInputConfigCluster(UbisysInputConfigCluster):
     # "Toggle switch" and "On/off switch" input modes are for latching switches
     # instead (and also send toggle/off on release), so their commands are not
     # modeled as button events.
-    .numbered_button_event(
+    .button_event_numbered(
         number=1,
         events=[
             ButtonEvent(
@@ -174,7 +174,7 @@ class UbisysS1RInputConfigCluster(UbisysInputConfigCluster):
         cluster_type=ClusterType.Client,
         endpoint_id=2,
     )
-    .numbered_button_event(
+    .button_event_numbered(
         number=2,
         events=[
             ButtonEvent(

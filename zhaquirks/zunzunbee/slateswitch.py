@@ -109,7 +109,7 @@ slate_switch_quirk = (
 # told apart from a long one on release. The long press is left out, as it is not
 # confirmed whether it is sent at the hold threshold or on release.
 for number, button in enumerate(BUTTONS, start=1):
-    slate_switch_quirk.numbered_button_event(
+    slate_switch_quirk.button_event_numbered(
         number=number,
         events=[
             ButtonEvent(

@@ -90,7 +90,7 @@ quad_zig_sw_quirk = (
 # also sends it after a short press. Whether the hold repeats is not known either,
 # so a repeated hold is not fired again.
 for i in range(1, 5):
-    quad_zig_sw_quirk.numbered_button_event(
+    quad_zig_sw_quirk.button_event_numbered(
         number=i,
         events=[
             ButtonEvent(

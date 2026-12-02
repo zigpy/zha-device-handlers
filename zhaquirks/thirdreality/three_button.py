@@ -70,7 +70,7 @@ three_button_quirk = (
 # reports the hold at the threshold. Its release is only taken as the end of
 # a hold seen, in case it also follows other presses.
 for ep, button in BUTTONS.items():
-    three_button_quirk.numbered_button_event(
+    three_button_quirk.button_event_numbered(
         number=ep,
         events=[
             ButtonEvent(
