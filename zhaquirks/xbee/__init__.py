@@ -35,7 +35,6 @@ from zigpy.zcl.helpers import (
     AttributeCacheRow,
     AttributeCacheRowChange,
 )
-import zigpy_xbee.api
 
 from zhaquirks.builder import (
     PERCENTAGE,
@@ -48,6 +47,7 @@ from zhaquirks.builder.device import DeviceCommandFallback, QuirkV2Device
 from zhaquirks.device import CustomZigpyDevice
 from zhaquirks.xbee.at_commands import (
     AT_COMMANDS,
+    ZIGPY_XBEE_PARAMETER_TYPES,
     ATActionDef,
     ATCommandDef,
     ATCommands,
@@ -268,10 +268,11 @@ class XBeeDevice(CustomZigpyDevice):
     ) -> bytes:
         """Run an AT command through an XBee coordinator.
 
-        zigpy-xbee converts the parameter and the response value with its own types,
-        which serialize the same as the ones of the AT command definitions.
+        zigpy-xbee converts the parameter with its own type, so the parameter is passed
+        as a value of that type. Its response value serializes the same as the one of
+        the AT command definition.
         """
-        xbee_type = zigpy_xbee.api.AT_COMMANDS[command.name]
+        xbee_type = ZIGPY_XBEE_PARAMETER_TYPES[command.name]
         args = (xbee_type.deserialize(parameter)[0],) if parameter else ()
 
         value = await self.application.remote_at_command(
