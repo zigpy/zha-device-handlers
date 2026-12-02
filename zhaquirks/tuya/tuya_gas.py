@@ -150,8 +150,8 @@ class TuyaIasGasLEL(IasZone, TuyaLocalCluster):
         dp_id=8,
         attribute_name="self_checking",
         entity_type=EntityType.DIAGNOSTIC,
-        translation_key="self_checking",
-        fallback_name="Self checking",
+        translation_key="self_test_state",
+        fallback_name="Self-test",
     )
     .tuya_enum(
         dp_id=9,
