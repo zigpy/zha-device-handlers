@@ -106,6 +106,15 @@ async def test_mtd085_radar_datapoints(radar):
         assert sensors["debug_countdown"] == 15
         illuminance = next(e for e in entities if isinstance(e, Illuminance))
         assert illuminance.native_value == 38
+
+        # A nonzero report below 1 lx maps to the ZCL too-low value.
+        header, args = cluster.deserialize(
+            bytes.fromhex("19 02 06 00 02 6b 02 00 04 00 00 00 09")
+        )
+        cluster.handle_message(header, args)
+        await wait_for_zigpy_tasks()
+        assert illuminance.native_value == 0
+
         assert numbers["detection_range"].native_value == pytest.approx(7)
         request.assert_not_awaited()
 
