@@ -445,3 +445,5 @@ async def test_ts110e_level_commands(zigpy_device_from_quirk, quirk):
             request.call_args.kwargs["command_id"]
             == LevelControl.ServerCommandDefs.step.id
         )
+        # step_mode, step_size, transition_time (uint16)
+        assert request.call_args.kwargs["data"][-4:] == b"\x00\x0a\x05\x00"
