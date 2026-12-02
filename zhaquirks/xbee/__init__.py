@@ -240,12 +240,12 @@ class XBeeDevice(CustomZigpyDevice):
 
         try:
             await self.request(
-                XBEE_PROFILE_ID,
-                XBEE_AT_REQUEST_CLUSTER,
-                XBEE_AT_ENDPOINT,
-                XBEE_AT_ENDPOINT,
-                self.get_sequence(),
-                request.serialize(),
+                profile=XBEE_PROFILE_ID,
+                cluster=XBEE_AT_REQUEST_CLUSTER,
+                src_ep=XBEE_AT_ENDPOINT,
+                dst_ep=XBEE_AT_ENDPOINT,
+                sequence=self.get_sequence(),
+                data=request.serialize(),
                 expect_reply=False,
             )
 
@@ -288,12 +288,12 @@ class XBeeDevice(CustomZigpyDevice):
     async def send_serial_data(self, data: str) -> None:
         """Send data to the serial port of the module."""
         await self.request(
-            XBEE_PROFILE_ID,
-            XBEE_DATA_CLUSTER,
-            XBEE_DATA_ENDPOINT,
-            XBEE_DATA_ENDPOINT,
-            self.get_sequence(),
-            data.encode("latin1"),
+            profile=XBEE_PROFILE_ID,
+            cluster=XBEE_DATA_CLUSTER,
+            src_ep=XBEE_DATA_ENDPOINT,
+            dst_ep=XBEE_DATA_ENDPOINT,
+            sequence=self.get_sequence(),
+            data=data.encode("latin1"),
             expect_reply=False,
         )
 
