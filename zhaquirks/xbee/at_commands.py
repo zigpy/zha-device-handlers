@@ -47,7 +47,7 @@ class ATCommands:
         name="MP", compat_zcl_command_id=4, type=t.uint16_t_be, writable=False
     )
     NC = ATSettingDef(
-        name="NC", compat_zcl_command_id=5, type=t.uint32_t_be, writable=False
+        name="NC", compat_zcl_command_id=5, type=t.uint8_t, writable=False
     )
     SH = ATSettingDef(
         name="SH", compat_zcl_command_id=6, type=t.uint32_t_be, writable=False
@@ -178,7 +178,8 @@ class ATCommands:
     CB = ATActionDef(name="CB", compat_zcl_command_id=90, parameter=t.uint8_t)
     DN = ATActionDef(name="DN", compat_zcl_command_id=91, parameter=ATString)
     IS = ATActionDef(name="IS", compat_zcl_command_id=92, response=IOSample)
-    # The module sends a response per beacon it finds, only the first is used
+    # A module sends the results to its own serial port, a remote request gets no
+    # response
     AS = ATActionDef(name="AS", compat_zcl_command_id=93)
 
 

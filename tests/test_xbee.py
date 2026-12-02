@@ -181,6 +181,13 @@ REQUEST_HEADER = b"2\x00\x02\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xfe"
             b"\x01DD\x00",
             None,
         ),
+        # Read a uint8_t value
+        (
+            lambda device: device.read_at(ATCommands.NC),
+            REQUEST_HEADER + b"NC",
+            b"\x01NC\x00\x14",
+            t.uint8_t(20),
+        ),
         # Read a uint16_t value
         (
             lambda device: device.read_at(ATCommands.PERCENT_V),
