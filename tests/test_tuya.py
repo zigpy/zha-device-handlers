@@ -74,6 +74,7 @@ import zhaquirks.tuya.ts0601_electric_heating
 import zhaquirks.tuya.ts0601_haozee
 import zhaquirks.tuya.ts0601_trv
 import zhaquirks.tuya.tuya_motion
+import zhaquirks.tuya.tuya_smoke
 import zhaquirks.tuya.tuya_valve
 
 zhaquirks.setup()
@@ -2291,3 +2292,224 @@ async def test_ts000f_attribute_report(
     attr_id = onoff_cluster.attributes_by_name[attribute].id
     assert listener.attribute_updates == [(attr_id, expected_value)]
     assert isinstance(listener.attribute_updates[0][1], type(expected_value))
+
+
+@pytest.fixture
+def moes_smoke_co_cluster(zigpy_device_from_v2_quirk):
+    """Resolve the Tuya cluster of the MOES smoke and CO detector."""
+    device = zigpy_device_from_v2_quirk(
+        "_TZE284_lik4ifxp",
+        "TS0601",
+        cluster_ids={
+            1: {
+                0x0004: ClusterType.Server,
+                0x0005: ClusterType.Server,
+                0xED00: ClusterType.Server,
+                0xEF00: ClusterType.Server,
+                0x000A: ClusterType.Client,
+                0x0019: ClusterType.Client,
+            }
+        },
+    )
+    cluster = device.endpoints[1].in_clusters[0xEF00]
+    assert isinstance(cluster, zhaquirks.tuya.tuya_smoke.MoesSmokeCOCluster)
+    return cluster
+
+
+def _moes_smoke_co_report(cluster, command_id, dp, dp_type, payload):
+    """Deliver a Tuya datapoint through the ZCL deserializer and handler."""
+    frame = bytes((0x19, 1, command_id, 0, 1, dp, dp_type, 0, len(payload)))
+    cluster.handle_message(*cluster.deserialize(frame + payload))
+
+
+def _moes_smoke_co_wake(cluster):
+    """Deliver the MCU version response observed on the physical detector."""
+    cluster.handle_message(*cluster.deserialize(bytes.fromhex("19 31 11 00 07 b6")))
+
+
+@pytest.mark.parametrize(
+    "manufacturer,model,expected",
+    [
+        ("_TZE284_lik4ifxp", "TS0601", True),
+        ("_TZE284_aoah6bv8", "TS0601", False),
+        ("_TZE284_lik4ifxp", "TS0602", False),
+    ],
+)
+def test_moes_smoke_co_fingerprint(
+    zigpy_device_from_v2_quirk, manufacturer, model, expected
+):
+    """Restrict the new detector quirk to its exact fingerprint."""
+    device = zigpy_device_from_v2_quirk(
+        manufacturer, model, cluster_ids={1: {0xEF00: ClusterType.Server}}
+    )
+    cluster = device.endpoints[1].in_clusters[0xEF00]
+    assert isinstance(cluster, zhaquirks.tuya.tuya_smoke.MoesSmokeCOCluster) is expected
+
+
+@pytest.mark.parametrize("command_id", [0x01, 0x02, 0x06])
+async def test_moes_smoke_co_alarm_and_battery(moes_smoke_co_cluster, command_id):
+    """Verify independent alarm, recovery and battery states from Tuya reports."""
+    cluster = moes_smoke_co_cluster
+    convert = zhaquirks.tuya.tuya_smoke._moes_alarm_state
+    for name, unknown in (
+        ("smoke_state", 3),
+        ("co_state", 255),
+        ("battery_state", 255),
+    ):
+        assert cluster.get(name) == unknown
+        assert cluster.get(cluster.attributes_by_name[name].id) == unknown
+        assert convert(cluster.get(name)) is None
+
+    with mock.patch.object(cluster, "_reserve_query", return_value=False):
+        # Each alarm is independent, and muting does not clear either one.
+        _moes_smoke_co_report(cluster, command_id, 1, 4, b"\x00")
+        assert convert(cluster.get("smoke_state")) is True
+        assert convert(cluster.get("co_state")) is None
+        _moes_smoke_co_report(cluster, command_id, 18, 4, b"\x00")
+        _moes_smoke_co_report(cluster, command_id, 16, 1, b"\x01")
+        assert convert(cluster.get("smoke_state")) is True
+        assert convert(cluster.get("co_state")) is True
+        _moes_smoke_co_report(cluster, command_id, 1, 4, b"\x01")
+        assert convert(cluster.get("smoke_state")) is False
+        assert convert(cluster.get("co_state")) is True
+        _moes_smoke_co_report(cluster, command_id, 18, 4, b"\x01")
+        assert convert(cluster.get("co_state")) is False
+
+        for state in (2, 3, 254):
+            _moes_smoke_co_report(cluster, command_id, 1, 4, bytes((state,)))
+            assert convert(cluster.get("smoke_state")) is None
+
+        for state, low in ((1, False), (0, True), (1, False), (255, None)):
+            _moes_smoke_co_report(cluster, command_id, 14, 4, bytes((state,)))
+            assert cluster.get("battery_state") == state
+            assert convert(cluster.get("battery_state")) is low
+            assert (14 in cluster._confirmed) is (state in (0, 1))
+
+
+async def test_moes_smoke_co_measurements_and_diagnostics(moes_smoke_co_cluster):
+    """Verify concentration, self-test, fault bitmap and silence mappings."""
+    cluster = moes_smoke_co_cluster
+    with mock.patch.object(cluster, "_reserve_query", return_value=False):
+        _moes_smoke_co_report(cluster, 2, 2, 2, (1234).to_bytes(4, "big"))
+        _moes_smoke_co_report(cluster, 2, 19, 2, (100).to_bytes(4, "big"))
+        assert cluster.get("smoke_sensor_value") == 1234
+        assert cluster.get("co_value") == 100
+        # Concentrations must not fabricate alarm states.
+        assert cluster.get("smoke_state") == 3
+        assert cluster.get("co_state") == 255
+        for state in range(4):
+            _moes_smoke_co_report(cluster, 2, 9, 4, bytes((state,)))
+            assert cluster.get("checking_result") == state
+        for flags in (0, 1, 2, 4, 8, 16, 31):
+            _moes_smoke_co_report(cluster, 2, 11, 5, bytes((flags,)))
+            assert cluster.get("fault_bitmap") == flags
+        for state in (0, 1):
+            _moes_smoke_co_report(cluster, 2, 16, 1, bytes((state,)))
+            assert bool(cluster.get("muffling")) is bool(state)
+
+    # Exercise the real attribute-to-DP encoder without transmitting on a radio.
+    for state in (False, True):
+        commands = cluster.from_cluster_data(
+            zhaquirks.tuya.mcu.TuyaClusterData(
+                endpoint_id=1,
+                cluster_name=cluster.ep_attribute,
+                cluster_attr="muffling",
+                attr_value=t.Bool(state),
+                expect_reply=False,
+                manufacturer=None,
+            )
+        )
+        assert len(commands) == 1
+        assert len(commands[0].datapoints) == 1
+        point = commands[0].datapoints[0]
+        assert point.dp == 16
+        assert point.data.dp_type == zhaquirks.tuya.TuyaDPType.BOOL
+        assert bool(point.data.payload) is state
+
+
+def test_moes_smoke_co_entity_metadata(moes_smoke_co_cluster):
+    """Verify entity identity, concentration scaling and read-only alarms."""
+    cluster = moes_smoke_co_cluster
+    entry = DEVICE_REGISTRY.match_entry(cluster.endpoint.device)
+    metadata = entry.zha_device_factory.quirk_definition.entity_metadata
+    assert len(metadata) == 11
+    identities = [
+        (item.endpoint_id, item.unique_id_suffix or item.attribute_name)
+        for item in metadata
+    ]
+    assert len(set(identities)) == len(metadata)
+    for name, divisor, unit in (
+        ("smoke_sensor_value", 100, "dB/m"),
+        ("co_value", 1, "ppm"),
+    ):
+        (item,) = (item for item in metadata if item.attribute_name == name)
+        assert item.divisor == divisor
+        assert item.unit == unit
+    for name in ("smoke_state", "co_state", "battery_state"):
+        (item,) = (
+            item for item in metadata if item.unique_id_suffix == f"{name}_alarm"
+        )
+        assert item.attribute_converter(0) is True
+        assert item.attribute_converter(1) is False
+        assert item.attribute_converter(255) is None
+        assert not (
+            cluster.attributes_by_name[name].access
+            & foundation.ZCLAttributeAccess.Write
+        )
+
+
+async def test_moes_smoke_co_query_limits(moes_smoke_co_cluster, monkeypatch):
+    """Query only on device activity, with a 30-second and rolling window limit."""
+    cluster = moes_smoke_co_cluster
+    clock = mock.Mock(return_value=100.0)
+    request = mock.AsyncMock(return_value=None)
+    monkeypatch.setattr(zhaquirks.tuya.tuya_smoke, "monotonic", clock)
+    monkeypatch.setattr(cluster.endpoint, "request", request)
+
+    for seconds, count in ((0, 1), (29, 1), (30, 2), (299, 2), (300, 3)):
+        clock.return_value = 100.0 + seconds
+        _moes_smoke_co_wake(cluster)
+        await wait_for_zigpy_tasks()
+        assert request.await_count == count
+        assert not cluster._query_pending
+
+    # Each reserved query is a read-only, empty Tuya query-data command.
+    for call in request.await_args_list:
+        header, payload = foundation.ZCLHeader.deserialize(call.kwargs["data"])
+        assert call.kwargs["cluster"] == 0xEF00
+        assert header.command_id == 0x03
+        assert header.direction == foundation.Direction.Client_to_Server
+        assert not payload
+        assert call.kwargs["expect_reply"] is False
+
+    clock.return_value = 401.0
+    for dp in (1, 14, 18):
+        _moes_smoke_co_report(cluster, 2, dp, 4, b"\x01")
+    await wait_for_zigpy_tasks()
+    assert not cluster._needs_refresh()
+    assert not cluster._battery_needs_refresh()
+    clock.return_value = 800.0
+    _moes_smoke_co_wake(cluster)
+    await wait_for_zigpy_tasks()
+    assert request.await_count == 3
+
+
+async def test_moes_smoke_co_query_failure(moes_smoke_co_cluster, monkeypatch):
+    """A timeout releases the pending flag without inventing device status."""
+    cluster = moes_smoke_co_cluster
+    clock = mock.Mock(return_value=100.0)
+    command = mock.AsyncMock(side_effect=TimeoutError("Status query timed out"))
+    monkeypatch.setattr(zhaquirks.tuya.tuya_smoke, "monotonic", clock)
+    monkeypatch.setattr(cluster, "command", command)
+    _moes_smoke_co_wake(cluster)
+    await wait_for_zigpy_tasks()
+    command.assert_awaited_once_with(0x03, expect_reply=False)
+    assert not cluster._query_pending
+    assert cluster.get("battery_state") == 255
+    assert cluster.get("smoke_state") == 3
+    assert cluster.get("co_state") == 255
+    clock.return_value += 30
+    _moes_smoke_co_wake(cluster)
+    await wait_for_zigpy_tasks()
+    assert command.await_count == 2
+    assert not cluster._query_pending
