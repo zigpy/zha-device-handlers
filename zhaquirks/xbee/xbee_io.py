@@ -6,4 +6,5 @@ from zhaquirks.xbee import is_xbee_device, xbee_quirk
 
 is_xbee2 = is_xbee_device(zha.DeviceType.ON_OFF_SWITCH)
 
-xbee_quirk(is_xbee2, model="XBee2").add_to_registry()
+builder = xbee_quirk(is_xbee2, model="XBee2")
+builder.add_to_registry()

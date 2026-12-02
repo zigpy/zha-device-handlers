@@ -13,15 +13,18 @@ from zha.application.const import ZHA_EVENT
 from zha.quirks import DEVICE_REGISTRY
 from zha.zigbee.device import ZHAEvent
 from zigpy.application import ControllerApplication
+from zigpy.device import Device
 from zigpy.profiles import zha
 import zigpy.types as t
 from zigpy.zcl import foundation
 from zigpy.zcl.clusters.general import AnalogInput, AnalogOutput, Basic, OnOff
 from zigpy.zcl.helpers import AttributeCacheRow, AttributeCacheRowChange
+import zigpy.zdo.types as zdo_t
 
 from tests.zha_helpers import join_device_from_diagnostics, zha_gateway
 from zhaquirks.xbee import (
     ANALOG_SAMPLES,
+    DIGI_MANUFACTURER_CODE,
     DIGITAL_PIN_STATES,
     PWM_DUTY_CYCLES,
     XBEE_AT_ENDPOINT,
@@ -32,6 +35,7 @@ from zhaquirks.xbee import (
     XBEE_IO_CLUSTER,
     XBEE_PROFILE_ID,
     XBeeDevice,
+    is_xbee_device,
 )
 from zhaquirks.xbee.at_commands import ATCommands
 from zhaquirks.xbee.types import ATString, IOSample, NetworkReset, PinMode
@@ -44,6 +48,65 @@ IEEE = "ab:cd:ef:12:e9:3f:91:6d"
 IO_SAMPLE = b"\x01\x55\x55\x85\x11\x11\x01\x55\x02\xaa\x0c\xe9"
 
 
+def _xbee_module(app: ControllerApplication, device_type: int) -> Device:
+    """Create an XBee module, as it is after joining."""
+    device = app.add_device(t.EUI64.convert("00:13:a2:00:41:98:23:f8"), t.NWK(0x1234))
+    device.node_desc = zdo_t.NodeDescriptor(manufacturer_code=DIGI_MANUFACTURER_CODE)
+
+    for endpoint_id in (XBEE_AT_ENDPOINT, XBEE_DATA_ENDPOINT):
+        endpoint = device.add_endpoint(endpoint_id)
+        endpoint.profile_id = XBEE_PROFILE_ID
+        endpoint.device_type = device_type
+
+    return device
+
+
+@pytest.mark.parametrize(
+    "change, matches_xbee2, matches_xbee3",
+    [
+        (lambda device: None, True, False),
+        (
+            lambda device: setattr(
+                device,
+                "node_desc",
+                zdo_t.NodeDescriptor(manufacturer_code=0x1234),
+            ),
+            False,
+            False,
+        ),
+        (
+            lambda device: setattr(
+                device.endpoints[XBEE_AT_ENDPOINT],
+                "device_type",
+                zha.DeviceType.LEVEL_CONTROL_SWITCH,
+            ),
+            False,
+            False,
+        ),
+        (
+            lambda device: setattr(
+                device.endpoints[XBEE_DATA_ENDPOINT], "profile_id", zha.PROFILE_ID
+            ),
+            False,
+            False,
+        ),
+        (lambda device: device.add_endpoint(1), False, False),
+    ],
+)
+def test_is_xbee_device(
+    MockAppController: ControllerApplication,
+    change: Callable[[Device], Any],
+    matches_xbee2: bool,
+    matches_xbee3: bool,
+) -> None:
+    """Test matching XBee modules by manufacturer code and endpoints."""
+    device = _xbee_module(MockAppController, zha.DeviceType.ON_OFF_SWITCH)
+    change(device)
+
+    assert is_xbee_device(zha.DeviceType.ON_OFF_SWITCH)(device) is matches_xbee2
+    assert is_xbee_device(zha.DeviceType.LEVEL_CONTROL_SWITCH)(device) is matches_xbee3
+
+
 @pytest.fixture(
     params=[
         pytest.param(zha.DeviceType.ON_OFF_SWITCH, id="xbee2"),
@@ -54,14 +117,7 @@ def xbee_device(
     request: pytest.FixtureRequest, MockAppController: ControllerApplication
 ) -> XBeeDevice:
     """Create an XBee module, quirked as it is after joining."""
-    device = MockAppController.add_device(
-        t.EUI64.convert("00:13:a2:00:41:98:23:f8"), t.NWK(0x1234)
-    )
-
-    for endpoint_id in (XBEE_AT_ENDPOINT, XBEE_DATA_ENDPOINT):
-        endpoint = device.add_endpoint(endpoint_id)
-        endpoint.profile_id = XBEE_PROFILE_ID
-        endpoint.device_type = request.param
+    device = _xbee_module(MockAppController, request.param)
 
     quirked = DEVICE_REGISTRY.resolve(device)
     assert isinstance(quirked, XBeeDevice)

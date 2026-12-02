@@ -67,6 +67,7 @@ from zhaquirks.xbee.types import (
 
 _LOGGER = logging.getLogger(__name__)
 
+DIGI_MANUFACTURER_CODE = 0x101E
 XBEE_PROFILE_ID = 0xC105
 XBEE_AT_ENDPOINT = 0xE6
 XBEE_DATA_ENDPOINT = 0xE8
@@ -591,10 +592,14 @@ def is_xbee_device(device_type: int) -> Callable[[zigpy.device.Device], bool]:
     def matches(device: zigpy.device.Device) -> bool:
         endpoints = {XBEE_AT_ENDPOINT, XBEE_DATA_ENDPOINT}
 
-        return set(device.endpoints) - {0} == endpoints and all(
-            device.endpoints[endpoint_id].profile_id == XBEE_PROFILE_ID
-            and device.endpoints[endpoint_id].device_type == device_type
-            for endpoint_id in endpoints
+        return (
+            device.node_desc.manufacturer_code == DIGI_MANUFACTURER_CODE
+            and set(device.endpoints) - {0} == endpoints
+            and all(
+                device.endpoints[endpoint_id].profile_id == XBEE_PROFILE_ID
+                and device.endpoints[endpoint_id].device_type == device_type
+                for endpoint_id in endpoints
+            )
         )
 
     return matches
