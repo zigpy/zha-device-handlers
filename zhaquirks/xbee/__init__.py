@@ -215,6 +215,11 @@ class XBeeBasic(LocalDataCluster, Basic):
 class XBeeOnOff(LocalDataCluster, OnOff):
     """XBee on/off cluster."""
 
+    def __init__(self, *args, **kwargs):
+        """Initialize the pin command lock."""
+        super().__init__(*args, **kwargs)
+        self._pin_lock = asyncio.Lock()
+
     async def command(
         self,
         command_id,
@@ -226,21 +231,14 @@ class XBeeOnOff(LocalDataCluster, OnOff):
     ):
         """Xbee change pin state command, requires zigpy_xbee."""
         pin_name = ENDPOINT_TO_AT.get(self._endpoint.endpoint_id)
-        if command_id == OnOff.ServerCommandDefs.toggle.id:
-            # An unknown state turns the pin on
-            on = not self.get(OnOff.AttributeDefs.on_off.name)
-        elif command_id in (
+        if pin_name is None or command_id not in (
             OnOff.ServerCommandDefs.off.id,
             OnOff.ServerCommandDefs.on.id,
+            OnOff.ServerCommandDefs.toggle.id,
         ):
-            on = command_id == OnOff.ServerCommandDefs.on.id
-        else:
-            on = None
-
-        if on is None or pin_name is None:
-            # The pin endpoints only exist in the quirk, the device has no ZCL
-            # endpoint to send other commands, or commands for an endpoint
-            # without a pin, to
+            # The pin endpoints only exist in the quirk, so the device has no
+            # ZCL endpoint that could receive any other command, and there is
+            # nothing to send for an endpoint without a pin
             return foundation.GENERAL_COMMANDS[
                 foundation.GeneralCommand.Default_Response
             ].schema(
@@ -248,10 +246,20 @@ class XBeeOnOff(LocalDataCluster, OnOff):
                 status=foundation.Status.UNSUP_CLUSTER_COMMAND,
             )
 
-        await self._endpoint.device.remote_at(
-            pin_name, DIO_PIN_HIGH if on else DIO_PIN_LOW
-        )
-        self._update_attribute(ATTR_ON_OFF, int(on))
+        # The state is only updated once the AT command is answered, so a toggle
+        # waits for the commands sent before it
+        async with self._pin_lock:
+            if command_id == OnOff.ServerCommandDefs.toggle.id:
+                # An unknown state turns the pin on
+                on = not self.get(OnOff.AttributeDefs.on_off.name)
+            else:
+                on = command_id == OnOff.ServerCommandDefs.on.id
+
+            await self._endpoint.device.remote_at(
+                pin_name, DIO_PIN_HIGH if on else DIO_PIN_LOW
+            )
+            self._update_attribute(ATTR_ON_OFF, int(on))
+
         return foundation.GENERAL_COMMANDS[
             foundation.GeneralCommand.Default_Response
         ].schema(command_id=command_id, status=foundation.Status.SUCCESS)

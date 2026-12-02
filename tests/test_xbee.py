@@ -156,6 +156,39 @@ async def test_digital_output(zigpy_device_from_quirk):
         request.assert_not_called()
         m1.assert_not_awaited()
 
+    # Commands sent before the previous AT command is answered wait for it
+    other_cluster = xbee3_device.endpoints[0xD2].in_clusters[OnOff.cluster_id]
+    pending = []
+
+    async def remote_at_command(*args, **kwargs):
+        future = asyncio.get_running_loop().create_future()
+        pending.append(future)
+        await future
+
+    with mock.patch.object(
+        xbee3_device.application,
+        "remote_at_command",
+        create=True,
+        new_callable=mock.AsyncMock,
+        side_effect=remote_at_command,
+    ) as m1:
+        tasks = [
+            asyncio.create_task(other_cluster.on()),
+            asyncio.create_task(other_cluster.toggle()),
+            asyncio.create_task(other_cluster.toggle()),
+        ]
+
+        for _ in tasks:
+            for _ in range(10):
+                await asyncio.sleep(0)
+            assert len(pending) == 1
+            pending.pop().set_result(None)
+
+        await asyncio.gather(*tasks)
+
+    assert [call[0][2] for call in m1.call_args_list] == [5, 4, 5]
+    assert other_cluster.get("on_off") == 1
+
 
 async def test_analog_output(zigpy_device_from_quirk):
     """Test XBeePWM cluster."""
