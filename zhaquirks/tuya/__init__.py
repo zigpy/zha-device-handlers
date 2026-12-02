@@ -1439,7 +1439,8 @@ class TuyaWindowCoverControl(LocalDataCluster, WindowCovering):
                 if self.endpoint.device.tuya_cover_inverted_by_default
                 else invert_attr
             )
-            position = args[0] if invert else 100 - args[0]
+            percent = args[0] if args else kwargs["percentage_lift_value"]
+            position = percent if invert else 100 - percent
             tuya_payload.data = [
                 4,
                 0,
