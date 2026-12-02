@@ -968,6 +968,25 @@ async def test_valve_send_attribute(zigpy_device_from_quirk, quirk):
         )
         assert status == foundation.Status.SUCCESS
 
+        # the same with keyword arguments, as ZHA sends a command with parameters
+        tuya_cluster.handle_message(hdr, args)
+        _, status = await thermostat_cluster.setpoint_raise_lower(mode=0x00, amount=20)
+        m1.assert_called_with(
+            cluster=0xEF00,
+            sequence=6,
+            data=b"\x01\x06\x00\x00\x06\x02\x02\x00\x04\x00\x00\x00F",
+            command_id=0,
+            timeout=5,
+            expect_reply=False,
+            use_ieee=False,
+            ask_for_ack=None,
+            priority=None,
+            retries=None,
+            retry_delay=None,
+            aps_encryption=False,
+        )
+        assert status == foundation.Status.SUCCESS
+
         _, status = await thermostat_cluster.command(0x0002)
         assert status == foundation.Status.UNSUP_CLUSTER_COMMAND
 
