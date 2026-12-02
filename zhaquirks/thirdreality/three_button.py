@@ -70,7 +70,8 @@ three_button_quirk = (
 # reports the hold at the threshold. Its release is only taken as the end of
 # a hold seen, in case it also follows other presses.
 for ep, button in BUTTONS.items():
-    three_button_quirk.button_event(
+    three_button_quirk.button_event_numbered(
+        number=ep,
         events=[
             ButtonEvent(
                 event_type=ButtonEventType.SINGLE_PRESS,
@@ -96,10 +97,6 @@ for ep, button in BUTTONS.items():
         cluster_id=MultistateInputCluster.cluster_id,
         cluster_type=ClusterType.Server,
         endpoint_id=ep,
-        unique_id_suffix=f"button_{ep}",
-        translation_key="button_numbered",
-        fallback_name=f"Button {ep}",
-        translation_placeholders={"number": str(ep)},
     )
 
 three_button_quirk.add_to_registry()
