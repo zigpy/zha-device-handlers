@@ -828,7 +828,9 @@ class TuyaThermostatCluster(LocalDataCluster, Thermostat):
                 command_id=command_id, status=foundation.Status.UNSUP_CLUSTER_COMMAND
             )
 
-        mode, offset = args
+        # setpoint_raise_lower, the arguments given positionally or as keywords
+        params = dict(zip(("mode", "amount"), args)) | kwargs
+        mode, offset = params["mode"], params["amount"]
         if mode not in (self.SetpointMode.Heat, self.SetpointMode.Both):
             return foundation.GENERAL_COMMANDS[
                 foundation.GeneralCommand.Default_Response
