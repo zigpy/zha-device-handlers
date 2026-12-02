@@ -65,7 +65,7 @@ from zhaquirks.builder import QuirkBuilder
 
 **Device Matching:**
 - `.applies_to(manufacturer, model)` - Add manufacturer/model pair to match
-- `.filter(filter_function)` - Custom filter function `(device) -> bool`
+- `.filter(filter_function)` - Custom filter function `(device) -> bool`. A quirk for devices without a manufacturer and model, e.g. without a Basic cluster, can use `QuirkBuilder()` with only filters.
 - `.firmware_version_filter(min_version, max_version, allow_missing)` - Filter by firmware version
 
 Firmware version filtering is useful when different firmware versions need different quirks:

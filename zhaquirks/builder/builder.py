@@ -1648,10 +1648,13 @@ class QuirkBuilder:
     def add_to_registry(
         self, registry: DeviceRegistry | None = None
     ) -> QuirkRegistryEntry:
-        """Compile the quirk into a `QuirkRegistryEntry` and register it."""
-        if not self.manufacturer_model_metadata:
+        """Compile the quirk into a `QuirkRegistryEntry` and register it.
+
+        A quirk without a manufacturer or model matches the devices its filters pass.
+        """
+        if not self.manufacturer_model_metadata and not self.filters:
             raise ValueError(
-                "At least one manufacturer and model must be specified for a v2 quirk."
+                "A v2 quirk must specify a manufacturer and/or model, or a filter."
             )
 
         self._validate()
@@ -1674,10 +1677,12 @@ class QuirkBuilder:
             self.entity_metadata, self.device_automation_triggers_metadata
         )
 
-        manufacturer, model = self.manufacturer_model_metadata[0]
-
         # Legacy `quirk_class` identity, now carried as provenance data.
-        quirk_label = f"({manufacturer} / {model})"
+        if self.manufacturer_model_metadata:
+            manufacturer, model = self.manufacturer_model_metadata[0]
+            quirk_label = f"({manufacturer} / {model})"
+        else:
+            quirk_label = f"({', '.join(f.__qualname__ for f in self.filters)})"
 
         quirk_definition = QuirkDefinition(
             friendly_name=self.friendly_name_metadata,
