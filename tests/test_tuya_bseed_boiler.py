@@ -5,7 +5,7 @@ from unittest import mock
 
 import pytest
 import zigpy.zcl
-from zigpy.zcl import ClusterType
+from zigpy.zcl import ClusterType, foundation
 
 from tests.common import wait_for_zigpy_tasks
 import zhaquirks.tuya.ts0601_bseed_boiler as bseed
@@ -97,3 +97,12 @@ async def test_time_request_is_answered(device):
     assert request.called
     assert request.call_args.args[1] == 0x24
     assert request.call_args.args[0] is False  # not manufacturer specific
+
+
+async def test_mcu_version_response_is_ignored(device):
+    """The unit's MCU version reply is accepted without any handling."""
+    cluster = device.endpoints[1].tuya_manufacturer
+    assert (
+        cluster.handle_mcu_version_response(mock.sentinel.payload)
+        == foundation.Status.SUCCESS
+    )

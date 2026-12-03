@@ -156,12 +156,9 @@ class BseedTuyaMCUCluster(TuyaMCUCluster):
         it does not report the target temperature that goes with the new mode (it
         does when the mode is changed on the unit). Asking it to re-report fixes that.
         """
-        names = {}
-        for attr, value in attributes.items():
-            try:
-                names[self.find_attribute(attr).name] = value
-            except (KeyError, AttributeError):
-                names[attr] = value
+        names = {
+            self.find_attribute(attr).name: value for attr, value in attributes.items()
+        }
 
         # The stock Tuya write path only carries integers, so raw datapoints (the
         # weekly schedule) are sent here.
