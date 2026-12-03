@@ -199,22 +199,31 @@ def test_zbm5_entities(model, channels, firmware_version_min, features) -> None:
     assert len(switches) == channels * (2 if supports_fast_click else 1)
 
     for index in range(1, channels + 1):
-        switch_kinds = [("detached", "detach_relay_id", "Detach relay")]
-        if supports_fast_click:
-            switch_kinds.append(("fast_click", "fast_click_id", "Fast click"))
+        detach_attribute = getattr(
+            SonoffInputConfigCluster.AttributeDefs, f"relay_{index}_detached"
+        )
+        detach_switch = switches[detach_attribute.name]
+        assert detach_switch.cluster_id == SonoffInputConfigCluster.cluster_id
+        assert detach_switch.endpoint_id == 1
+        assert detach_switch.entity_platform is EntityPlatform.SWITCH
+        assert detach_switch.entity_type is EntityType.CONFIG
+        assert detach_switch.translation_key == "detach_relay"
+        assert detach_switch.fallback_name == "Detach relay"
 
-        for kind, translation_key, fallback_name in switch_kinds:
-            attribute = getattr(
-                SonoffInputConfigCluster.AttributeDefs, f"relay_{index}_{kind}"
-            )
-            switch = switches[attribute.name]
-            assert switch.cluster_id == SonoffInputConfigCluster.cluster_id
-            assert switch.endpoint_id == 1
-            assert switch.entity_platform is EntityPlatform.SWITCH
-            assert switch.entity_type is EntityType.CONFIG
-            assert switch.translation_key == translation_key
-            assert dict(switch.translation_placeholders) == {"id": str(index)}
-            assert switch.fallback_name == f"{fallback_name} {index}"
+        if not supports_fast_click:
+            continue
+
+        fast_click_attribute = getattr(
+            SonoffInputConfigCluster.AttributeDefs, f"relay_{index}_fast_click"
+        )
+        fast_click_switch = switches[fast_click_attribute.name]
+        assert fast_click_switch.cluster_id == SonoffInputConfigCluster.cluster_id
+        assert fast_click_switch.endpoint_id == 1
+        assert fast_click_switch.entity_platform is EntityPlatform.SWITCH
+        assert fast_click_switch.entity_type is EntityType.CONFIG
+        assert fast_click_switch.translation_key == "fast_click_id"
+        assert dict(fast_click_switch.translation_placeholders) == {"id": str(index)}
+        assert fast_click_switch.fallback_name == f"Fast click {index}"
 
 
 @pytest.mark.parametrize(

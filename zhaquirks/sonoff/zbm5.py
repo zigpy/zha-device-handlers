@@ -405,13 +405,13 @@ _zbm5_1c = _gang(
     button_unique_id_suffix="button",
     child_device_id=None,
 )
-_zbm5_1c.clone().firmware_version_filter(
+_zbm5_1c.clone(omit_man_model_data=False).firmware_version_filter(
     max_version=ZBM5_KEY_ACTION_MIN_FW_VERSION, allow_missing=True
 ).add_to_registry()
 
 _zbm5_1c_v2 = _add_fast_click_features(_zbm5_1c, 1, BUTTON_1, None)
-_zbm5_1c_v2.clone().firmware_version_filter(
-    min_version=ZBM5_KEY_ACTION_MIN_FW_VERSION
+_zbm5_1c_v2.clone(omit_man_model_data=False).firmware_version_filter(
+    min_version=ZBM5_KEY_ACTION_MIN_FW_VERSION, allow_missing=False
 ).add_to_registry()
 
 
@@ -437,14 +437,14 @@ _zbm5_2c = _gang(
     button_unique_id_suffix="button_2",
     child_device_id="2",
 )
-_zbm5_2c.clone().firmware_version_filter(
+_zbm5_2c.clone(omit_man_model_data=False).firmware_version_filter(
     max_version=ZBM5_KEY_ACTION_MIN_FW_VERSION, allow_missing=True
 ).add_to_registry()
 
 _zbm5_2c_v2 = _add_fast_click_features(_zbm5_2c, 1, BUTTON_1, "1")
 _zbm5_2c_v2 = _add_fast_click_features(_zbm5_2c_v2, 2, BUTTON_2, "2")
-_zbm5_2c_v2.clone().firmware_version_filter(
-    min_version=ZBM5_KEY_ACTION_MIN_FW_VERSION
+_zbm5_2c_v2.clone(omit_man_model_data=False).firmware_version_filter(
+    min_version=ZBM5_KEY_ACTION_MIN_FW_VERSION, allow_missing=False
 ).add_to_registry()
 
 
@@ -479,13 +479,13 @@ _zbm5_3c = _gang(
     button_unique_id_suffix="button_3",
     child_device_id="3",
 )
-_zbm5_3c.clone().firmware_version_filter(
+_zbm5_3c.clone(omit_man_model_data=False).firmware_version_filter(
     max_version=ZBM5_KEY_ACTION_MIN_FW_VERSION, allow_missing=True
 ).add_to_registry()
 
 _zbm5_3c_v2 = _add_fast_click_features(_zbm5_3c, 1, BUTTON_1, "1")
 _zbm5_3c_v2 = _add_fast_click_features(_zbm5_3c_v2, 2, BUTTON_2, "2")
 _zbm5_3c_v2 = _add_fast_click_features(_zbm5_3c_v2, 3, BUTTON_3, "3")
-_zbm5_3c_v2.clone().firmware_version_filter(
-    min_version=ZBM5_KEY_ACTION_MIN_FW_VERSION
+_zbm5_3c_v2.clone(omit_man_model_data=False).firmware_version_filter(
+    min_version=ZBM5_KEY_ACTION_MIN_FW_VERSION, allow_missing=False
 ).add_to_registry()

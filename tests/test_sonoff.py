@@ -1,4 +1,4 @@
-"""Tests for Sonoff SNZB-01M button."""
+"""Tests for Sonoff devices."""
 
 from unittest import mock
 
@@ -7,10 +7,12 @@ from zigpy.zcl import ClusterType, foundation
 from zigpy.zcl.clusters.general import OnOff
 from zigpy.zcl.clusters.security import IasZone
 
+from tests.common import ClusterListener
 import zhaquirks
 from zhaquirks.const import COMMAND_DOUBLE, COMMAND_HOLD, COMMAND_SINGLE, COMMAND_TRIPLE
 from zhaquirks.sonoff.snzb01m import SonoffButtonCluster
 from zhaquirks.sonoff.snzb06p import IlluminationStatus, SonoffFC11Cluster
+from zhaquirks.sonoff.zbm5 import SonoffCluster, SonoffInputConfigCluster
 
 zhaquirks.setup()
 
