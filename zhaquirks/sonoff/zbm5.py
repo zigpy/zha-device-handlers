@@ -15,7 +15,15 @@ from zigpy.zcl.clusters.general import OnOff
 from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, Status, ZCLAttributeDef
 
 from zhaquirks import LocalDataCluster
-from zhaquirks.builder import EntityPlatform, EntityType, QuirkBuilder
+from zhaquirks.builder import (
+    BinarySensorDeviceClass,
+    ButtonEvent,
+    ButtonEventType,
+    EntityFilter,
+    EntityPlatform,
+    EntityType,
+    QuirkBuilder,
+)
 from zhaquirks.clusters import CustomCluster
 from zhaquirks.const import (
     BUTTON_1,
@@ -258,155 +266,229 @@ class SonoffInputConfigCluster(LocalDataCluster):
 ZBM5_KEY_ACTION_MIN_FW_VERSION = 0x00001009
 
 
-def _add_key_action_features(builder: QuirkBuilder, channels: int) -> QuirkBuilder:
-    """Add the fast click switches and double/long press triggers of all channels."""
-    for channel in range(1, channels + 1):
-        button = (BUTTON_1, BUTTON_2, BUTTON_3)[channel - 1]
-        builder = builder.switch(
+def _zbm5(builder: QuirkBuilder) -> QuirkBuilder:
+    """Add the clusters and the device-wide entities of a ZBM5.
+
+    The work mode is a setting of the whole device, so it stays on the main device
+    of a multi-gang model too.
+    """
+    return (
+        builder.replaces(SonoffCluster)
+        .adds(SonoffInputConfigCluster)
+        .enum(
+            SonoffCluster.AttributeDefs.work_mode.name,
+            SonoffWorkMode,
+            SonoffCluster.cluster_id,
+            entity_type=EntityType.DIAGNOSTIC,
+            entity_platform=EntityPlatform.SENSOR,
+            child_device_id=None,
+            translation_key="work_mode",
+            fallback_name="Work mode",
+        )
+    )
+
+
+def _gang(
+    builder: QuirkBuilder,
+    gang: int,
+    *,
+    detached_attribute: ZCLAttributeDef,
+    button: str,
+    button_unique_id_suffix: str,
+    child_device_id: str | None,
+) -> QuirkBuilder:
+    """Add a gang's button and its detach relay switch to the given device.
+
+    The button sends a toggle from the gang's endpoint. The detach relay switches of
+    all gangs are attributes on endpoint 1, so each is assigned to the device of its
+    relay with `child_device_id`. The button reports each press as a single toggle,
+    with no hold or multi press, and whether it is sent when the button goes down or
+    when it is released is not confirmed on hardware, so it is a `single_press`,
+    which holds either way.
+    """
+    return (
+        builder.replaces(SonoffCluster, endpoint_id=gang)
+        .adds(OnOff, endpoint_id=gang, cluster_type=ClusterType.Client)
+        .removes_entity(
+            EntityFilter(
+                endpoint_id=gang,
+                cluster_id=OnOff.cluster_id,
+                device_class=BinarySensorDeviceClass.OPENING,
+            )
+        )
+        .switch(
+            detached_attribute.name,
+            SonoffInputConfigCluster.cluster_id,
+            child_device_id=child_device_id,
+            translation_key="detach_relay",
+            fallback_name="Detach relay",
+        )
+        .device_automation_triggers(
+            {(SHORT_PRESS, button): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: gang}}
+        )
+        .button_event(
+            events=[
+                ButtonEvent(
+                    event_type=ButtonEventType.SINGLE_PRESS,
+                    trigger=(SHORT_PRESS, button),
+                )
+            ],
+            cluster_id=OnOff.cluster_id,
+            cluster_type=ClusterType.Client,
+            endpoint_id=gang,
+            unique_id_suffix=button_unique_id_suffix,
+            translation_key="button",
+            fallback_name="Button",
+        )
+    )
+
+
+def _channel(builder: QuirkBuilder, gang: int) -> QuirkBuilder:
+    """Make a gang a child device, with the id and name ZHA's automatic split uses.
+
+    The multi-gang models are on ZHA's allowlist; a quirk that defines child devices
+    replaces that split, so each gang is defined here the way ZHA defines it.
+    """
+    return builder.child_device(
+        str(gang),
+        endpoint_id=gang,
+        translation_key="channel",
+        translation_placeholders={"index": str(gang)},
+        fallback_name=f"Channel {gang}",
+    )
+
+
+def _add_fast_click_features(
+    builder: QuirkBuilder,
+    gang: int,
+    button: str,
+    child_device_id: str | None,
+) -> QuirkBuilder:
+    """Add the fast click switch and double/long press triggers for a gang."""
+    return (
+        builder.switch(
             getattr(
-                SonoffInputConfigCluster.AttributeDefs, f"relay_{channel}_fast_click"
+                SonoffInputConfigCluster.AttributeDefs, f"relay_{gang}_fast_click"
             ).name,
             SonoffInputConfigCluster.cluster_id,
+            child_device_id=child_device_id,
             translation_key="fast_click_id",
-            fallback_name=f"Fast click {channel}",
-            translation_placeholders={"id": str(channel)},
-        ).device_automation_triggers(
+            fallback_name=f"Fast click {gang}",
+            translation_placeholders={"id": str(gang)},
+        )
+        .device_automation_triggers(
             {
                 (DOUBLE_PRESS, button): {
                     CLUSTER_ID: SonoffCluster.cluster_id,
-                    ENDPOINT_ID: channel,
+                    ENDPOINT_ID: gang,
                     COMMAND: SonoffKeyAction.Double_click.name,
                 },
                 (LONG_PRESS, button): {
                     CLUSTER_ID: SonoffCluster.cluster_id,
-                    ENDPOINT_ID: channel,
+                    ENDPOINT_ID: gang,
                     COMMAND: SonoffKeyAction.Long_press.name,
                 },
             }
         )
-
-    return builder
-
-
-# Base quirk for 1-channel device, with the parts every firmware version supports
-zbm_1c_quirk = (
-    QuirkBuilder("SONOFF", "ZBM5-1C-80/86")
-    .applies_to("SONOFF", "ZBM5-1C-120")
-    .replaces(SonoffCluster)
-    .adds(SonoffInputConfigCluster)
-    .adds(OnOff, cluster_type=ClusterType.Client)
-    # .prevent_default_entity_creation(
-    #     endpoint_id=1,
-    #     cluster_id=OnOff.cluster_id,
-    #     function=lambda entity: entity.device_class == "opening",
-    # )
-    .enum(
-        SonoffCluster.AttributeDefs.work_mode.name,
-        SonoffWorkMode,
-        SonoffCluster.cluster_id,
-        entity_type=EntityType.DIAGNOSTIC,
-        entity_platform=EntityPlatform.SENSOR,
-        translation_key="work_mode",
-        fallback_name="Work mode",
     )
-    .switch(
-        SonoffInputConfigCluster.AttributeDefs.relay_1_detached.name,
-        SonoffInputConfigCluster.cluster_id,
-        translation_key="detach_relay_id",
-        fallback_name="Detach relay 1",
-        translation_placeholders={"id": "1"},
-    )
-    .device_automation_triggers(
-        {
-            (SHORT_PRESS, BUTTON_1): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: 1},
-        }
-    )
+
+
+_DETACHED = SonoffInputConfigCluster.AttributeDefs
+
+
+# 1 gang: no child devices, everything is on the device itself
+_zbm5_1c = _zbm5(
+    QuirkBuilder("SONOFF", "ZBM5-1C-80/86").applies_to("SONOFF", "ZBM5-1C-120")
 )
-
-
-# Base quirk for 2-channel device
-zbm_2c_quirk = (
-    zbm_1c_quirk.clone()
-    .applies_to("SONOFF", "ZBM5-2C-80/86")
-    .applies_to("SONOFF", "ZBM5-2C-120")
-    .replaces(SonoffCluster, endpoint_id=2)
-    .adds(OnOff, endpoint_id=2, cluster_type=ClusterType.Client)
-    # .prevent_default_entity_creation(
-    #     endpoint_id=2,
-    #     cluster_id=OnOff.cluster_id,
-    #     function=lambda entity: entity.device_class == "opening",
-    # )
-    .switch(
-        SonoffInputConfigCluster.AttributeDefs.relay_2_detached.name,
-        SonoffInputConfigCluster.cluster_id,
-        translation_key="detach_relay_id",
-        fallback_name="Detach relay 2",
-        translation_placeholders={"id": "2"},
-    )
-    .device_automation_triggers(
-        {
-            (SHORT_PRESS, BUTTON_2): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: 2},
-        }
-    )
+_zbm5_1c = _gang(
+    _zbm5_1c,
+    1,
+    detached_attribute=_DETACHED.relay_1_detached,
+    button=BUTTON_1,
+    button_unique_id_suffix="button",
+    child_device_id=None,
 )
+_zbm5_1c.clone().firmware_version_filter(
+    max_version=ZBM5_KEY_ACTION_MIN_FW_VERSION, allow_missing=True
+).add_to_registry()
+
+_zbm5_1c_v2 = _add_fast_click_features(_zbm5_1c, 1, BUTTON_1, None)
+_zbm5_1c_v2.clone().firmware_version_filter(
+    min_version=ZBM5_KEY_ACTION_MIN_FW_VERSION
+).add_to_registry()
 
 
-# Base quirk for 3-channel device
-zbm_3c_quirk = (
-    zbm_2c_quirk.clone()
-    .applies_to("SONOFF", "ZBM5-3C-80/86")
-    .applies_to("SONOFF", "ZBM5-3C-120")
-    .replaces(SonoffCluster, endpoint_id=3)
-    .adds(OnOff, endpoint_id=3, cluster_type=ClusterType.Client)
-    # .prevent_default_entity_creation(
-    #     endpoint_id=3,
-    #     cluster_id=OnOff.cluster_id,
-    #     function=lambda entity: entity.device_class == "opening",
-    # )
-    .switch(
-        SonoffInputConfigCluster.AttributeDefs.relay_3_detached.name,
-        SonoffInputConfigCluster.cluster_id,
-        translation_key="detach_relay_id",
-        fallback_name="Detach relay 3",
-        translation_placeholders={"id": "3"},
-    )
-    .device_automation_triggers(
-        {
-            (SHORT_PRESS, BUTTON_3): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: 3},
-        }
-    )
+# 2 gangs: "Channel 1" and "Channel 2", each with its relay, button and detach switch
+_zbm5_2c = _zbm5(
+    QuirkBuilder("SONOFF", "ZBM5-2C-80/86").applies_to("SONOFF", "ZBM5-2C-120")
 )
-
-# Firmware tiers of the ZBM5 family: (min_version, max_version, allow_missing,
-# features added on top of the base quirk). v1.0.9 is the first tier reporting
-# the fast click mask and key actions.
-ZBM5_FIRMWARE_TIERS = (
-    (None, ZBM5_KEY_ACTION_MIN_FW_VERSION, True, ()),
-    (ZBM5_KEY_ACTION_MIN_FW_VERSION, None, False, (_add_key_action_features,)),
+_zbm5_2c = _channel(_zbm5_2c, 1)
+_zbm5_2c = _channel(_zbm5_2c, 2)
+_zbm5_2c = _gang(
+    _zbm5_2c,
+    1,
+    detached_attribute=_DETACHED.relay_1_detached,
+    button=BUTTON_1,
+    button_unique_id_suffix="button_1",
+    child_device_id="1",
 )
-
-# (channels, base quirk) pairs sharing the same firmware tiers
-ZBM5_BASE_QUIRKS = (
-    (1, zbm_1c_quirk),
-    (2, zbm_2c_quirk),
-    (3, zbm_3c_quirk),
+_zbm5_2c = _gang(
+    _zbm5_2c,
+    2,
+    detached_attribute=_DETACHED.relay_2_detached,
+    button=BUTTON_2,
+    button_unique_id_suffix="button_2",
+    child_device_id="2",
 )
+_zbm5_2c.clone().firmware_version_filter(
+    max_version=ZBM5_KEY_ACTION_MIN_FW_VERSION, allow_missing=True
+).add_to_registry()
+
+_zbm5_2c_v2 = _add_fast_click_features(_zbm5_2c, 1, BUTTON_1, "1")
+_zbm5_2c_v2 = _add_fast_click_features(_zbm5_2c_v2, 2, BUTTON_2, "2")
+_zbm5_2c_v2.clone().firmware_version_filter(
+    min_version=ZBM5_KEY_ACTION_MIN_FW_VERSION
+).add_to_registry()
 
 
-def _register_zbm5_quirks() -> None:
-    """Register every ZBM5 channel count for each firmware tier."""
-    for channels, base_quirk in ZBM5_BASE_QUIRKS:
-        for min_version, max_version, allow_missing, features in ZBM5_FIRMWARE_TIERS:
-            builder = base_quirk.clone(
-                omit_man_model_data=False
-            ).firmware_version_filter(
-                min_version=min_version,
-                max_version=max_version,
-                allow_missing=allow_missing,
-            )
-            for add_feature in features:
-                builder = add_feature(builder, channels)
-            builder.add_to_registry()
+# 3 gangs: "Channel 1" to "Channel 3", each with its relay, button and detach switch
+_zbm5_3c = _zbm5(
+    QuirkBuilder("SONOFF", "ZBM5-3C-80/86").applies_to("SONOFF", "ZBM5-3C-120")
+)
+_zbm5_3c = _channel(_zbm5_3c, 1)
+_zbm5_3c = _channel(_zbm5_3c, 2)
+_zbm5_3c = _channel(_zbm5_3c, 3)
+_zbm5_3c = _gang(
+    _zbm5_3c,
+    1,
+    detached_attribute=_DETACHED.relay_1_detached,
+    button=BUTTON_1,
+    button_unique_id_suffix="button_1",
+    child_device_id="1",
+)
+_zbm5_3c = _gang(
+    _zbm5_3c,
+    2,
+    detached_attribute=_DETACHED.relay_2_detached,
+    button=BUTTON_2,
+    button_unique_id_suffix="button_2",
+    child_device_id="2",
+)
+_zbm5_3c = _gang(
+    _zbm5_3c,
+    3,
+    detached_attribute=_DETACHED.relay_3_detached,
+    button=BUTTON_3,
+    button_unique_id_suffix="button_3",
+    child_device_id="3",
+)
+_zbm5_3c.clone().firmware_version_filter(
+    max_version=ZBM5_KEY_ACTION_MIN_FW_VERSION, allow_missing=True
+).add_to_registry()
 
-
-_register_zbm5_quirks()
+_zbm5_3c_v2 = _add_fast_click_features(_zbm5_3c, 1, BUTTON_1, "1")
+_zbm5_3c_v2 = _add_fast_click_features(_zbm5_3c_v2, 2, BUTTON_2, "2")
+_zbm5_3c_v2 = _add_fast_click_features(_zbm5_3c_v2, 3, BUTTON_3, "3")
+_zbm5_3c_v2.clone().firmware_version_filter(
+    min_version=ZBM5_KEY_ACTION_MIN_FW_VERSION
+).add_to_registry()
