@@ -386,3 +386,40 @@ def test_water_meter_voltage(value, expected):
     """Test the supply voltage decoding."""
 
     assert zhaquirks.tuya.tuya_valve.water_meter_voltage(value) == expected
+
+
+async def test_water_meter_valve_quirk(zigpy_device_from_v2_quirk):
+    """Test the TS0601 ultrasonic water meter with a valve."""
+
+    device = zigpy_device_from_v2_quirk("_TZE284_vuwtqx0t", "TS0601")
+    tuya_cluster = device.endpoints[1].tuya_manufacturer
+
+    def datapoint(dp_id: int, dp_type: int, payload: bytes) -> bytes:
+        return bytes([dp_id, dp_type]) + len(payload).to_bytes(2, "big") + payload
+
+    def report(*datapoints: bytes) -> bytes:
+        return b"\x09\x01\x02\x00" + bytes([len(datapoints)]) + b"".join(datapoints)
+
+    monthly = (5924).to_bytes(4, "big").rjust(8, b"\x00")
+    hdr, data = tuya_cluster.deserialize(
+        report(
+            datapoint(1, 0x02, (57246).to_bytes(4, "big")),
+            datapoint(2, 0x00, monthly),
+            datapoint(5, 0x05, b"\x18\x00"),
+            datapoint(13, 0x01, b"\x01"),
+            datapoint(14, 0x01, b"\x00"),
+            datapoint(16, 0x02, (25133816).to_bytes(4, "big")),
+            datapoint(22, 0x02, (600).to_bytes(4, "big")),
+            datapoint(26, 0x02, (368).to_bytes(4, "big")),
+        )
+    )
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+
+    assert tuya_cluster.get("water_consumed") == 57.246
+    assert tuya_cluster.get("month_consumption") == 5.924
+    assert tuya_cluster.get("faults") == "empty_pipe_alarm,transducer_alarm"
+    assert device.endpoints[1].on_off.get("on_off") == 1
+    assert tuya_cluster.get("auto_clean") == 0
+    assert tuya_cluster.get("meter_id") == "00000025133816"
+    assert device.endpoints[1].temperature.get("measured_value") == 600
+    assert tuya_cluster.get("voltage") == 3.68

@@ -994,3 +994,115 @@ def water_meter_id(value: int | bytes | bytearray) -> str:
     .skip_configuration()
     .add_to_registry()
 )
+
+
+# Tuya TS0601 ultrasonic water meter with a valve
+(
+    TuyaQuirkBuilder("_TZE284_vuwtqx0t", "TS0601")
+    .applies_to("_TZE200_vuwtqx0t", "TS0601")
+    # DP 1: total water consumption, the MCU counts litres
+    .tuya_sensor(
+        dp_id=1,
+        attribute_name="water_consumed",
+        type=t.uint32_t,
+        converter=water_meter_consumption,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        device_class=SensorDeviceClass.WATER,
+        unit=UnitOfVolume.CUBIC_METERS,
+        translation_key="water_consumed",
+        fallback_name="Water consumed",
+    )
+    # DP 2 / DP 3: month and day counters, litres in bytes 4..7
+    .tuya_sensor(
+        dp_id=2,
+        attribute_name="month_consumption",
+        type=t.uint32_t,
+        converter=water_meter_buffer_consumption,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        device_class=SensorDeviceClass.WATER,
+        unit=UnitOfVolume.CUBIC_METERS,
+        translation_key="month_consumption",
+        fallback_name="Month consumption",
+    )
+    .tuya_sensor(
+        dp_id=3,
+        attribute_name="daily_consumption",
+        type=t.uint32_t,
+        converter=water_meter_buffer_consumption,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        device_class=SensorDeviceClass.WATER,
+        unit=UnitOfVolume.CUBIC_METERS,
+        translation_key="daily_consumption",
+        fallback_name="Daily consumption",
+    )
+    .tuya_enum(
+        dp_id=4,
+        attribute_name="report_period",
+        enum_class=TuyaWaterMeterReportPeriod,
+        translation_key="report_period",
+        fallback_name="Report period",
+    )
+    .tuya_sensor(
+        dp_id=5,
+        attribute_name="faults",
+        type=t.CharacterString,
+        converter=water_meter_faults,
+        entity_type=EntityType.DIAGNOSTIC,
+        translation_key="faults",
+        fallback_name="Faults",
+    )
+    # DP 13: the valve itself
+    .tuya_onoff(dp_id=13)
+    .tuya_switch(
+        dp_id=14,
+        attribute_name="auto_clean",
+        entity_type=EntityType.CONFIG,
+        translation_key="auto_clean",
+        fallback_name="Auto clean",
+    )
+    .tuya_sensor(
+        dp_id=16,
+        attribute_name="meter_id",
+        type=t.CharacterString,
+        converter=water_meter_id,
+        entity_type=EntityType.DIAGNOSTIC,
+        translation_key="meter_id",
+        fallback_name="Meter id",
+    )
+    .tuya_sensor(
+        dp_id=18,
+        attribute_name="reverse_water_consumed",
+        type=t.uint32_t,
+        converter=water_meter_head_consumption,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        device_class=SensorDeviceClass.WATER,
+        unit=UnitOfVolume.CUBIC_METERS,
+        translation_key="reverse_water_consumed",
+        fallback_name="Reverse water consumed",
+    )
+    .tuya_sensor(
+        dp_id=21,
+        attribute_name="flow_rate",
+        type=t.uint32_t,
+        converter=water_meter_head_consumption,
+        state_class=SensorStateClass.MEASUREMENT,
+        unit=UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR,
+        translation_key="flow_rate",
+        fallback_name="Flow rate",
+    )
+    .tuya_temperature(dp_id=22, scale=1)
+    .tuya_sensor(
+        dp_id=26,
+        attribute_name="voltage",
+        type=t.uint16_t,
+        converter=water_meter_voltage,
+        device_class=SensorDeviceClass.VOLTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        unit=UnitOfElectricPotential.VOLT,
+        entity_type=EntityType.DIAGNOSTIC,
+        translation_key="voltage",
+        fallback_name="Voltage",
+    )
+    .skip_configuration()
+    .add_to_registry()
+)
