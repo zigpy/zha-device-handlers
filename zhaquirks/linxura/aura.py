@@ -30,8 +30,8 @@ builder = (
     )
 )
 
-# Each button tells single from double presses. The hold is left out until its
-# timing on real hardware is confirmed.
+# Each button tells single from double presses and reports the hold threshold
+# while the button is still held.
 for button in range(1, 13):
     builder.button_event_numbered(
         number=button,
@@ -44,6 +44,10 @@ for button in range(1, 13):
                 event_type=ButtonEventType.MULTI_PRESS,
                 trigger=(DOUBLE_PRESS, f"button_{button}"),
                 press_count=2,
+            ),
+            ButtonEvent(
+                event_type=ButtonEventType.LONG_PRESS_START,
+                trigger=(LONG_PRESS, f"button_{button}"),
             ),
         ],
         cluster_id=IasZone.cluster_id,

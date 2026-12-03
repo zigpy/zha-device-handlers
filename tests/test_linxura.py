@@ -252,7 +252,7 @@ async def test_linxura_invalid_codes(linxura_device):
 
 
 async def test_linxura_button_event_entities(linxura_device):
-    """Expose one standard single/double event entity per physical button."""
+    """Expose one standard press event entity per physical button."""
     device, button_count = linxura_device
     device.endpoints[1].profile_id = zha.PROFILE_ID
     device.endpoints[1].device_type = zha.DeviceType.IAS_ZONE
@@ -261,6 +261,7 @@ async def test_linxura_button_event_entities(linxura_device):
         f"button_{button}": [
             ButtonEventType.SINGLE_PRESS,
             ButtonEventType.MULTI_PRESS,
+            ButtonEventType.LONG_PRESS_START,
         ]
         for button in range(1, button_count + 1)
     }
@@ -270,6 +271,7 @@ async def test_linxura_button_event_entities(linxura_device):
         value = (button - 1) * 6
         cluster.update_attribute(IasZone.AttributeDefs.zone_status.id, value + 1)
         cluster.update_attribute(IasZone.AttributeDefs.zone_status.id, value + 3)
+        cluster.update_attribute(IasZone.AttributeDefs.zone_status.id, value + 5)
 
     assert recorder.pop() == [
         event
@@ -281,6 +283,7 @@ async def test_linxura_button_event_entities(linxura_device):
                 ButtonEventType.MULTI_PRESS,
                 {"press_count": 2},
             ),
+            (f"button_{button}", ButtonEventType.LONG_PRESS_START),
         )
     ]
 

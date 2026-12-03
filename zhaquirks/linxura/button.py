@@ -114,8 +114,8 @@ class LinxuraButton(CustomDevice):
         for button in (BUTTON_1, BUTTON_2, BUTTON_3, BUTTON_4)
     }
 
-    # Each button tells single from double presses. The hold is left out, as when it
-    # is sent is not confirmed.
+    # Each button tells single from double presses and reports the hold threshold
+    # while the button is still held.
     button_event_entities = tuple(
         ButtonEventMetadata(
             events=[
@@ -127,6 +127,10 @@ class LinxuraButton(CustomDevice):
                     event_type=ButtonEventType.MULTI_PRESS,
                     trigger=(DOUBLE_PRESS, button),
                     press_count=2,
+                ),
+                ButtonEvent(
+                    event_type=ButtonEventType.LONG_PRESS_START,
+                    trigger=(LONG_PRESS, button),
                 ),
             ],
             cluster_id=IasZone.cluster_id,
