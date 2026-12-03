@@ -54,7 +54,9 @@ def test_last_action_user_converter() -> None:
     )
 
 
-@pytest.mark.parametrize("model", ["EasyCodeTouch", "easyCodeTouch_v1"])
+@pytest.mark.parametrize(
+    "model", ["EasyFingerTouch", "EasyCodeTouch", "easyCodeTouch_v1"]
+)
 def test_easyfingertouch_battery_doubled(zigpy_device_from_v2_quirk, model) -> None:
     """Test EasyFingerTouch locks report 0-100 battery and get doubled to 0-200."""
     device = zigpy_device_from_v2_quirk(
