@@ -1,11 +1,11 @@
 """ZHA Quirk (v2) for Stello STLO-23 water heater control.
 
 Adds manufacturer attributes:
-- 0x0001: uint8_t = 50, maybe high temp Celsius (rwp)
-- 0x0003: uint16_t = 1200 ??? (rwp)
+- 0x0001: uint8_t = 50, security high temp threshold Celsius (rwp)
+- 0x0003: uint16_t = 1200 high temp duration in seconds (rwp)
 - 0x0005: uint8_t Current temperature, Celsius (rp)
-- 0x0006: uint8_t = 1 ??? (rwp)
-- 0x0007: uint8_t = 49, maybe low temp Celsius (rwp)
+- 0x0006: uint8_t = 1 deprecated (rwp)
+- 0x0007: uint8_t = 49, security low temp threshold Celsius (rwp)
 """
 
 import zigpy.types as t
@@ -37,30 +37,22 @@ class STLO23TemperatureCluster(CustomCluster):
     class AttributeDefs(BaseAttributeDefs):
         """Vendor-specific attributes.
 
-        - 0x0001: uint8_t = 50, maybe high temp Celsius (rwp)
-        - 0x0003: uint16_t = 1200 ??? (rwp)
+        - 0x0001: uint8_t = 50, security high temp threshold Celsius (rwp)
+        - 0x0003: uint16_t = 1200 high temp duration in seconds (rwp)
         - 0x0005: uint8_t Current temperature, Celsius (rp)
-        - 0x0006: uint8_t = 1 ??? (rwp)
-        - 0x0007: uint8_t = 49, maybe low temp Celsius (rwp)
-
-        If I was to guess, I would say that 0x0001 and 0x0007 are
-        the high and low temperature triggers. 0x0003 could be a
-        time value, like "stay on for at least 1200 seconds
-        (20 minutes) when the low temperature is reached,
-        but don't turn off until you reached the high temperature
-        mark". 0x0006 could be a boolean "enable/disable" for
-        some feature, maybe the high/low temp triggers.
+        - 0x0006: uint8_t = 1 deprecated (rwp)
+        - 0x0007: uint8_t = 49, security low temp threshold Celsius (rwp)
         """
 
-        # 0x0001: uint8_t = 50, maybe high temp Celsius (rwp)
-        high_temp = ZCLAttributeDef(
+        # 0x0001: uint8_t = 50, security high temp threshold Celsius (rwp)
+        high_temp_threshold = ZCLAttributeDef(
             id=0x0001,
             type=t.uint8_t,
             access="rwp",
             manufacturer_code=STELLO_MANUFACTURER_ID,
         )
-        # 0x0003: uint16_t = 1200 ??? (rwp)
-        unknown_0x0003 = ZCLAttributeDef(
+        # 0x0003: uint16_t = 1200 High temp duration in seconds (rwp)
+        high_temp_duration = ZCLAttributeDef(
             id=0x0003,
             type=t.uint16_t,
             access="rwp",
@@ -73,15 +65,15 @@ class STLO23TemperatureCluster(CustomCluster):
             access="rp",
             manufacturer_code=STELLO_MANUFACTURER_ID,
         )
-        # 0x0006: uint8_t = 1 ??? (rwp)
-        unknown_0x0006 = ZCLAttributeDef(
+        # 0x0006: uint8_t = 1 deprecated (rwp)
+        deprecated_0x0006 = ZCLAttributeDef(
             id=0x0006,
             type=t.uint8_t,
             access="rwp",
             manufacturer_code=STELLO_MANUFACTURER_ID,
         )
-        # 0x0007: uint8_t = 49, maybe low temp Celsius (rwp)
-        low_temp = ZCLAttributeDef(
+        # 0x0007: uint8_t = 49, security low temp threshold Celsius (rwp)
+        low_temp_threshold = ZCLAttributeDef(
             id=0x0007,
             type=t.uint8_t,
             access="rwp",
