@@ -1,6 +1,7 @@
 """Sonoff ZBM5 - Zigbee Switch Module."""
 
 from contextlib import suppress
+import inspect
 from typing import Any, Final
 
 import zigpy.types as t
@@ -17,9 +18,6 @@ from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, Status, ZCLAttri
 from zhaquirks import LocalDataCluster
 from zhaquirks.builder import (
     BinarySensorDeviceClass,
-    ButtonEvent,
-    ButtonEventType,
-    EntityFilter,
     EntityPlatform,
     EntityType,
     QuirkBuilder,
@@ -38,6 +36,28 @@ from zhaquirks.const import (
     SHORT_PRESS,
     ZHA_SEND_EVENT,
 )
+
+try:  # button event entities and child devices (newer, unreleased zha-quirks)
+    from zhaquirks.builder import ButtonEvent, ButtonEventType, EntityFilter
+except ImportError:  # released zha-quirks: fall back to the older builder APIs
+    ButtonEvent = ButtonEventType = EntityFilter = None
+
+# A quirk copied into a custom quirks folder must still load on zha-quirks
+# releases that predate the button event entities and child devices.
+_HAS_CHILD_DEVICES = hasattr(QuirkBuilder, "child_device")
+_HAS_BUTTON_EVENTS = hasattr(QuirkBuilder, "button_event") and ButtonEvent is not None
+_HAS_REMOVES_ENTITY = (
+    hasattr(QuirkBuilder, "removes_entity") and EntityFilter is not None
+)
+_HAS_CHILD_DEVICE_ID = (
+    "child_device_id" in inspect.signature(QuirkBuilder.switch).parameters
+)
+
+
+def _child_device_kwargs(child_device_id: str | None) -> dict[str, str | None]:
+    """Return the `child_device_id` keyword only if the builder supports it."""
+    return {"child_device_id": child_device_id} if _HAS_CHILD_DEVICE_ID else {}
+
 
 # ============================================================
 # Quirk Metadata
@@ -281,7 +301,7 @@ def _zbm5(builder: QuirkBuilder) -> QuirkBuilder:
             SonoffCluster.cluster_id,
             entity_type=EntityType.DIAGNOSTIC,
             entity_platform=EntityPlatform.SENSOR,
-            child_device_id=None,
+            **_child_device_kwargs(None),
             translation_key="work_mode",
             fallback_name="Work mode",
         )
@@ -306,27 +326,40 @@ def _gang(
     when it is released is not confirmed on hardware, so it is a `single_press`,
     which holds either way.
     """
-    return (
+    builder = (
         builder.replaces(SonoffCluster, endpoint_id=gang)
         .adds(OnOff, endpoint_id=gang, cluster_type=ClusterType.Client)
-        .removes_entity(
-            EntityFilter(
-                endpoint_id=gang,
-                cluster_id=OnOff.cluster_id,
-                device_class=BinarySensorDeviceClass.OPENING,
-            )
-        )
         .switch(
             detached_attribute.name,
             SonoffInputConfigCluster.cluster_id,
-            child_device_id=child_device_id,
+            **_child_device_kwargs(child_device_id),
             translation_key="detach_relay",
             fallback_name="Detach relay",
         )
         .device_automation_triggers(
             {(SHORT_PRESS, button): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: gang}}
         )
-        .button_event(
+    )
+
+    if _HAS_REMOVES_ENTITY:
+        builder = builder.removes_entity(
+            EntityFilter(
+                endpoint_id=gang,
+                cluster_id=OnOff.cluster_id,
+                device_class=BinarySensorDeviceClass.OPENING,
+            )
+        )
+    else:
+        builder = builder.prevent_default_entity_creation(
+            endpoint_id=gang,
+            cluster_id=OnOff.cluster_id,
+            function=lambda entity: (
+                entity.device_class == BinarySensorDeviceClass.OPENING
+            ),
+        )
+
+    if _HAS_BUTTON_EVENTS:
+        builder = builder.button_event(
             events=[
                 ButtonEvent(
                     event_type=ButtonEventType.SINGLE_PRESS,
@@ -340,15 +373,20 @@ def _gang(
             translation_key="button",
             fallback_name="Button",
         )
-    )
+
+    return builder
 
 
 def _channel(builder: QuirkBuilder, gang: int) -> QuirkBuilder:
     """Make a gang a child device, with the id and name ZHA's automatic split uses.
 
     The multi-gang models are on ZHA's allowlist; a quirk that defines child devices
-    replaces that split, so each gang is defined here the way ZHA defines it.
+    replaces that split, so each gang is defined here the way ZHA defines it. Older
+    zha-quirks releases have no child devices, so the gang stays on the main device.
     """
+    if not _HAS_CHILD_DEVICES:
+        return builder
+
     return builder.child_device(
         str(gang),
         endpoint_id=gang,
@@ -370,7 +408,7 @@ def _add_fast_click_features(
             SonoffInputConfigCluster.AttributeDefs, f"relay_{gang}_fast_click"
         ).name,
         SonoffInputConfigCluster.cluster_id,
-        child_device_id=child_device_id,
+        **_child_device_kwargs(child_device_id),
         translation_key="fast_click_id",
         fallback_name=f"Fast click {gang}",
         translation_placeholders={"id": str(gang)},
