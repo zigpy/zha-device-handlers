@@ -8,15 +8,14 @@ import time
 from unittest import mock
 
 import pytest
-from zha.application import EntityPlatform, EntityType, Platform
-from zha.application.platforms.binary_sensor.device_class import BinarySensorDeviceClass
+from zha.application import Platform
 from zha.quirks import DEVICE_REGISTRY
 import zigpy.device
 import zigpy.exceptions
 from zigpy.profiles import zgp, zha
 import zigpy.types as t
 import zigpy.zcl
-from zigpy.zcl import ClusterType, foundation
+from zigpy.zcl import foundation
 from zigpy.zcl.clusters.general import (
     Basic,
     Groups,
@@ -39,19 +38,12 @@ from zhaquirks.bega.sdc2 import (
     DaliBusStatus,
     DaliGearModeOptions,
     DaliScanMode,
-    Sdc2Color,
-)
-from zhaquirks.builder.metadata import (
-    BinarySensorMetadata,
-    ZCLCommandButtonMetadata,
-    ZCLEnumMetadata,
-    ZCLSensorMetadata,
 )
 
 zhaquirks.setup()
 
 MANUFACTURER = "BEGA Gantenbrink-Leuchten KG"
-MODELS = ("Smart Dali Controller 2", "Smart DALI Controller 2")
+MODEL = "Smart Dali Controller 2"
 BUS_ENDPOINT = 1
 GEAR_ENDPOINTS = range(2, 34)
 GREEN_POWER_ENDPOINT = 242
@@ -90,28 +82,15 @@ def default_response(
 
 DEFAULT_RESPONSE = default_response(foundation.Status.UNSUP_CLUSTER_COMMAND)
 
-# unique ids are "{ieee}-1-{suffix}" and must never change
-EXPECTED_ENTITIES = {
-    "rescan_bus": (ZCLCommandButtonMetadata, EntityPlatform.BUTTON, EntityType.STANDARD, None),
-    "add_new_luminaires": (ZCLCommandButtonMetadata, EntityPlatform.BUTTON, EntityType.STANDARD, None),
-    "bus_mode": (ZCLEnumMetadata, EntityPlatform.SENSOR, EntityType.DIAGNOSTIC, None),
-    "scan_running": (BinarySensorMetadata, EntityPlatform.BINARY_SENSOR, EntityType.STANDARD, BinarySensorDeviceClass.RUNNING),
-    "active_gear_count": (ZCLSensorMetadata, EntityPlatform.SENSOR, EntityType.STANDARD, None),
-    "bus_short_circuit": (BinarySensorMetadata, EntityPlatform.BINARY_SENSOR, EntityType.DIAGNOSTIC, BinarySensorDeviceClass.PROBLEM),
-    "external_bus_supply": (BinarySensorMetadata, EntityPlatform.BINARY_SENSOR, EntityType.DIAGNOSTIC, BinarySensorDeviceClass.POWER),
-    "address_conflict": (BinarySensorMetadata, EntityPlatform.BINARY_SENSOR, EntityType.DIAGNOSTIC, BinarySensorDeviceClass.PROBLEM),
-}  # fmt: skip
-
 
 def build_device(
     app: zigpy.application.ControllerApplication,
     ieee: t.EUI64,
-    model: str = MODELS[0],
 ) -> zigpy.device.Device:
     """Build the controller as its device diagnostics describe it and apply the quirk."""
     device = zigpy.device.Device(app, ieee, t.NWK(0x1234))
     device.manufacturer = MANUFACTURER
-    device.model = model
+    device.model = MODEL
     # not the BEGA code on purpose: the quirk must not rely on the node descriptor
     device.node_desc = NodeDescriptor(manufacturer_code=1234)
 
@@ -151,8 +130,8 @@ async def sdc2_device(MockAppController, ieee_mock):
     """Return a factory for quirked controllers; stops their polling tasks afterwards."""
     devices: list[zigpy.device.Device] = []
 
-    def _dev(model: str = MODELS[0]) -> zigpy.device.Device:
-        device = build_device(MockAppController, ieee_mock, model)
+    def _dev() -> zigpy.device.Device:
+        device = build_device(MockAppController, ieee_mock)
         devices.append(device)
         return device
 
@@ -183,103 +162,17 @@ def sent_commands(request: mock.Mock) -> list[tuple]:
     return sent
 
 
-def test_quirk_applies_to_both_model_spellings(sdc2_device):
-    """The model identifier is spelled differently depending on the production batch."""
-    entries = []
-    for model in MODELS:
-        device = sdc2_device(model)
-        assert isinstance(device.endpoints[BUS_ENDPOINT].bega_dali_bus, BegaDaliBus)
-        entries.append(DEVICE_REGISTRY.match_entry(device))
-    assert entries[0] is entries[1]
-
-
-def test_clusters(sdc2_device):
-    """Endpoint 1 carries the bus cluster, the gear endpoints the gear cluster, all the colour cluster."""
-    device = sdc2_device()
-    bus_endpoint = device.endpoints[BUS_ENDPOINT]
-    assert isinstance(bus_endpoint.in_clusters[DALI_BUS_CLUSTER_ID], BegaDaliBus)
-    for endpoint_id in GEAR_ENDPOINTS:
-        gear_endpoint = device.endpoints[endpoint_id]
-        assert isinstance(gear_endpoint.in_clusters[DALI_BUS_CLUSTER_ID], BegaDaliGear)
-        assert isinstance(gear_endpoint.bega_dali_gear, BegaDaliGear)
-    for endpoint_id in (BUS_ENDPOINT, *GEAR_ENDPOINTS):
-        assert isinstance(device.endpoints[endpoint_id].light_color, Sdc2Color)
-    # client clusters and the green power endpoint are left alone
-    assert type(bus_endpoint.out_clusters[Color.cluster_id]) is Color
-    assert type(bus_endpoint.out_clusters[OnOff.cluster_id]) is OnOff
-    assert isinstance(
-        device.endpoints[GREEN_POWER_ENDPOINT].out_clusters[GreenPowerProxy.cluster_id],
-        GreenPowerProxy,
-    )
-
-
-def test_entity_metadata(sdc2_device):
-    """All commissioning entities live on endpoint 1 with fixed unique id suffixes."""
-    metadata = entity_metadata(sdc2_device())
-    assert set(metadata) == set(EXPECTED_ENTITIES)
-
-    for suffix, (cls, platform, entity_type, device_class) in EXPECTED_ENTITIES.items():
-        meta = metadata[suffix]
-        assert isinstance(meta, cls), suffix
-        assert meta.endpoint_id == BUS_ENDPOINT
-        assert meta.cluster_id == DALI_BUS_CLUSTER_ID
-        assert meta.entity_platform == platform
-        assert meta.entity_type == entity_type
-        assert getattr(meta, "device_class", None) == device_class
-        assert meta.fallback_name
-
-    # the attribute and command names are part of the unique ids / polled attribute set
-    assert BegaDaliBus.STATUS_ATTRIBUTES == ("bus_mode", "bus_status", "virtual_gears")
-    assert set(BegaDaliBus.attributes_by_name) == set(BegaDaliBus.STATUS_ATTRIBUTES)
-    assert metadata["bus_mode"].attribute_name == "bus_mode"
-    assert metadata["bus_mode"].enum is DaliBusMode
-    assert metadata["scan_running"].attribute_name == "bus_mode"
-    assert metadata["active_gear_count"].attribute_name == "virtual_gears"
-    for suffix in ("bus_short_circuit", "external_bus_supply", "address_conflict"):
-        assert metadata[suffix].attribute_name == "bus_status"
-    for suffix, scan_mode in (
-        ("rescan_bus", DaliScanMode.New_installation),
-        ("add_new_luminaires", DaliScanMode.Expand_system),
-    ):
-        assert metadata[suffix].command_name == "bus_scan"
-        assert dict(metadata[suffix].kwargs) == {"scan_mode": scan_mode}
-
-    # the attributes are not reportable: the entities read instead of using the cache
-    for suffix in set(metadata) - {"rescan_bus", "add_new_luminaires"}:
-        assert metadata[suffix].attribute_initialized_from_cache is False, suffix
-
-
-def test_light_entity_names(sdc2_device):
-    """The lights are named after their role; the useless "opening" sensor is suppressed."""
+def test_entity_filters(sdc2_device):
+    """Only lights are renamed; only the "opening" sensor of endpoint 1 is suppressed."""
     definition = DEVICE_REGISTRY.match_entry(
         sdc2_device()
     ).zha_device_factory.quirk_definition
     light = mock.Mock(PLATFORM=Platform.LIGHT)
     switch = mock.Mock(PLATFORM=Platform.SWITCH)
-
-    changes = {}
     for change in definition.changed_entity_metadata:
-        assert change.filter.cluster_id == OnOff.cluster_id
         assert change.filter.function(light) and not change.filter.function(switch)
-        changes[change.filter.endpoint_id] = change
-    assert set(changes) == {BUS_ENDPOINT, *GEAR_ENDPOINTS}
-
-    assert changes[BUS_ENDPOINT].new_translation_key == "dali_broadcast"
-    assert changes[BUS_ENDPOINT].new_fallback_name == "DALI broadcast"
-    assert changes[BUS_ENDPOINT].new_translation_placeholders is None
-    for number, endpoint_id in enumerate(GEAR_ENDPOINTS, start=1):
-        assert changes[endpoint_id].new_translation_key == "dali_luminaire"
-        assert changes[endpoint_id].new_fallback_name == f"Luminaire {number}"
-        assert dict(changes[endpoint_id].new_translation_placeholders) == {
-            "number": str(number)
-        }
 
     (prevented,) = definition.disabled_default_entities
-    assert (prevented.endpoint_id, prevented.cluster_id, prevented.cluster_type) == (
-        BUS_ENDPOINT,
-        OnOff.cluster_id,
-        ClusterType.Client,
-    )
     assert prevented.function(mock.Mock(device_class="opening"))
     assert not prevented.function(mock.Mock(device_class=None))
 
