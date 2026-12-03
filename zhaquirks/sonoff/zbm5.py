@@ -365,31 +365,28 @@ def _add_fast_click_features(
     child_device_id: str | None,
 ) -> QuirkBuilder:
     """Add the fast click switch and double/long press triggers for a gang."""
-    return (
-        builder.switch(
-            getattr(
-                SonoffInputConfigCluster.AttributeDefs, f"relay_{gang}_fast_click"
-            ).name,
-            SonoffInputConfigCluster.cluster_id,
-            child_device_id=child_device_id,
-            translation_key="fast_click_id",
-            fallback_name=f"Fast click {gang}",
-            translation_placeholders={"id": str(gang)},
-        )
-        .device_automation_triggers(
-            {
-                (DOUBLE_PRESS, button): {
-                    CLUSTER_ID: SonoffCluster.cluster_id,
-                    ENDPOINT_ID: gang,
-                    COMMAND: SonoffKeyAction.Double_click.name,
-                },
-                (LONG_PRESS, button): {
-                    CLUSTER_ID: SonoffCluster.cluster_id,
-                    ENDPOINT_ID: gang,
-                    COMMAND: SonoffKeyAction.Long_press.name,
-                },
-            }
-        )
+    return builder.switch(
+        getattr(
+            SonoffInputConfigCluster.AttributeDefs, f"relay_{gang}_fast_click"
+        ).name,
+        SonoffInputConfigCluster.cluster_id,
+        child_device_id=child_device_id,
+        translation_key="fast_click_id",
+        fallback_name=f"Fast click {gang}",
+        translation_placeholders={"id": str(gang)},
+    ).device_automation_triggers(
+        {
+            (DOUBLE_PRESS, button): {
+                CLUSTER_ID: SonoffCluster.cluster_id,
+                ENDPOINT_ID: gang,
+                COMMAND: SonoffKeyAction.Double_click.name,
+            },
+            (LONG_PRESS, button): {
+                CLUSTER_ID: SonoffCluster.cluster_id,
+                ENDPOINT_ID: gang,
+                COMMAND: SonoffKeyAction.Long_press.name,
+            },
+        }
     )
 
 
