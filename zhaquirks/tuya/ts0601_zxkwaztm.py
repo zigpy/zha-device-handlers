@@ -1,16 +1,25 @@
 """Quirk for the Tuya TZE204_zxkwaztm thermostat."""
 
-from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, Final
 
+from zha.application.platforms.sensor import Sensor, SensorState
 from zigpy.types import t
-from zigpy.zcl import foundation
+from zigpy.typing import UNDEFINED, UndefinedType
+from zigpy.zcl import (
+    AttributeReadEvent,
+    AttributeReportedEvent,
+    AttributeUpdatedEvent,
+    AttributeWrittenEvent,
+    foundation,
+)
 from zigpy.zcl.clusters.hvac import RunningState, Thermostat
 from zigpy.zcl.foundation import ZCLAttributeDef
 
-from zhaquirks.builder import NumberDeviceClass, UnitOfTemperature
+from zhaquirks.builder import EntityType, NumberDeviceClass, UnitOfTemperature
+from zhaquirks.tuya import TUYA_MCU_COMMAND
 from zhaquirks.tuya.builder import TuyaQuirkBuilder
-from zhaquirks.tuya.mcu import DPToAttributeMapping
+from zhaquirks.tuya.mcu import TuyaAttributesCluster, TuyaClusterData, TuyaMCUCluster
 from zhaquirks.tuya.tuya_thermostat import TuyaThermostat
 
 SCHEDULE_ATTRIBUTE_ACCESS = (
@@ -33,168 +42,83 @@ class WorkingDayV03(t.enum8):
     Seven = 0x02
 
 
+class TuyaScheduleClusterData(TuyaClusterData):
+    """Tuya cluster data carrying a complete schedule byte array."""
+
+    attr_value: t.CharacterString
+
+
 class TuyaThermostatSchedule(TuyaThermostat):
     """Tuya thermostat cluster with schedule configuration attributes."""
 
     class AttributeDefs(Thermostat.AttributeDefs):
         """Schedule attributes."""
 
-        schedule_slot_1_hour: Final = ZCLAttributeDef(
+        schedule_payload: Final = ZCLAttributeDef(
             id=0xFC00,
-            type=t.uint8_t,
+            type=t.CharacterString,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
             manufacturer_code=None,
         )
-        schedule_slot_1_minute: Final = ZCLAttributeDef(
-            id=0xFC01,
-            type=t.uint8_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
+
+    async def write_attributes(
+        self,
+        attributes: dict[str | int | ZCLAttributeDef, Any],
+        manufacturer: int | UndefinedType | None = UNDEFINED,
+        **kwargs: Any,
+    ) -> list[list[foundation.WriteAttributesStatusRecord]]:
+        """Send a full schedule payload as one Tuya datapoint."""
+        schedule_attribute = self.AttributeDefs.schedule_payload
+        schedule_key = next(
+            (
+                key
+                for key in attributes
+                if key
+                in (
+                    schedule_attribute.name,
+                    schedule_attribute.id,
+                    schedule_attribute,
+                )
+            ),
+            None,
         )
-        schedule_slot_1_temperature: Final = ZCLAttributeDef(
-            id=0xFC02,
-            type=t.uint16_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
+        if schedule_key is None:
+            return await super().write_attributes(
+                attributes, manufacturer=manufacturer, **kwargs
+            )
+        if len(attributes) != 1:
+            raise ValueError("schedule_payload must be written by itself")
+
+        payload = t.CharacterString(_schedule_data(attributes[schedule_key]).hex())
+        result = await super(TuyaAttributesCluster, self).write_attributes(
+            {schedule_attribute.id: payload},
+            manufacturer=manufacturer,
+            **kwargs,
         )
-        schedule_slot_2_hour: Final = ZCLAttributeDef(
-            id=0xFC03,
-            type=t.uint8_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
+        cluster_data = TuyaScheduleClusterData(
+            endpoint_id=self.endpoint.endpoint_id,
+            cluster_name=self.ep_attribute,
+            cluster_attr=schedule_attribute.name,
+            attr_value=payload,
+            expect_reply=False,
+            manufacturer=manufacturer,
         )
-        schedule_slot_2_minute: Final = ZCLAttributeDef(
-            id=0xFC04,
-            type=t.uint8_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        schedule_slot_2_temperature: Final = ZCLAttributeDef(
-            id=0xFC05,
-            type=t.uint16_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        schedule_slot_3_hour: Final = ZCLAttributeDef(
-            id=0xFC06,
-            type=t.uint8_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        schedule_slot_3_minute: Final = ZCLAttributeDef(
-            id=0xFC07,
-            type=t.uint8_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        schedule_slot_3_temperature: Final = ZCLAttributeDef(
-            id=0xFC08,
-            type=t.uint16_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        schedule_slot_4_hour: Final = ZCLAttributeDef(
-            id=0xFC09,
-            type=t.uint8_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        schedule_slot_4_minute: Final = ZCLAttributeDef(
-            id=0xFC0A,
-            type=t.uint8_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        schedule_slot_4_temperature: Final = ZCLAttributeDef(
-            id=0xFC0B,
-            type=t.uint16_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        schedule_slot_5_hour: Final = ZCLAttributeDef(
-            id=0xFC0C,
-            type=t.uint8_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        schedule_slot_5_minute: Final = ZCLAttributeDef(
-            id=0xFC0D,
-            type=t.uint8_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        schedule_slot_5_temperature: Final = ZCLAttributeDef(
-            id=0xFC0E,
-            type=t.uint16_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        schedule_slot_6_hour: Final = ZCLAttributeDef(
-            id=0xFC0F,
-            type=t.uint8_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        schedule_slot_6_minute: Final = ZCLAttributeDef(
-            id=0xFC10,
-            type=t.uint8_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        schedule_slot_6_temperature: Final = ZCLAttributeDef(
-            id=0xFC11,
-            type=t.uint16_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        weekend_schedule_slot_1_hour: Final = ZCLAttributeDef(
-            id=0xFC12,
-            type=t.uint8_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        weekend_schedule_slot_1_minute: Final = ZCLAttributeDef(
-            id=0xFC13,
-            type=t.uint8_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        weekend_schedule_slot_1_temperature: Final = ZCLAttributeDef(
-            id=0xFC14,
-            type=t.uint16_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        weekend_schedule_slot_2_hour: Final = ZCLAttributeDef(
-            id=0xFC15,
-            type=t.uint8_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        weekend_schedule_slot_2_minute: Final = ZCLAttributeDef(
-            id=0xFC16,
-            type=t.uint8_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
-        weekend_schedule_slot_2_temperature: Final = ZCLAttributeDef(
-            id=0xFC17,
-            type=t.uint16_t,
-            access=SCHEDULE_ATTRIBUTE_ACCESS,
-            manufacturer_code=None,
-        )
+        self.endpoint.device.command_bus.listener_event(TUYA_MCU_COMMAND, cluster_data)
+        return result
 
 
 WEEKDAY_SCHEDULE_SLOT_COUNT = 6
 WEEKEND_SCHEDULE_SLOT_COUNT = 2
-SCHEDULE_SLOT_COUNT = WEEKDAY_SCHEDULE_SLOT_COUNT + WEEKEND_SCHEDULE_SLOT_COUNT
 SCHEDULE_SLOT_SIZE = 4
 SCHEDULE_PAYLOAD_SIZE = 32
 
 
-def _schedule_data(value: t.LVBytes) -> bytes:
+def _schedule_data(value: str | bytes | t.LVBytes) -> bytes:
     """Validate and return the raw schedule payload."""
-    data = bytes(value)
+    if isinstance(value, str):
+        data = bytes.fromhex(value.removeprefix("0x").removeprefix("0X"))
+    else:
+        data = bytes(value)
     if len(data) != SCHEDULE_PAYLOAD_SIZE:
         raise ValueError(
             f"Expected {SCHEDULE_PAYLOAD_SIZE}-byte schedule, received {len(data)}"
@@ -202,31 +126,17 @@ def _schedule_data(value: t.LVBytes) -> bytes:
     return data
 
 
-def _schedule_slot_converter(slot: int, field: int) -> Callable[[Any], int]:
-    """Return a converter for one field of a schedule slot."""
-
-    def converter(value: t.LVBytes) -> int:
-        data = _schedule_data(value)
-        offset = slot * SCHEDULE_SLOT_SIZE
-        if field == 0:
-            return data[offset]
-        if field == 1:
-            return data[offset + 1]
-        return int.from_bytes(data[offset + 2 : offset + 4], "big")
-
-    return converter
+def _schedule_from_dp(value: bytes | t.LVBytes) -> t.CharacterString:
+    """Store incoming DP 67 as a hex string, including incomplete reports."""
+    return t.CharacterString(bytes(value).hex())
 
 
-def _schedule_to_dp(*values: Any) -> t.Bytes:
-    """Encode six weekday and two weekend schedule slots."""
-    if len(values) != SCHEDULE_SLOT_COUNT * 3 or any(value is None for value in values):
-        raise ValueError("All schedule values must be available before writing")
-
-    payload = bytearray()
-    for offset in range(0, len(values), 3):
-        hour, minute, temperature = (
-            int(value) for value in values[offset : offset + 3]
-        )
+def _schedule_to_dp(value: str | bytes | t.LVBytes) -> t.Bytes:
+    """Validate a packed schedule payload for DP 67."""
+    data = _schedule_data(value)
+    for offset in range(0, len(data), SCHEDULE_SLOT_SIZE):
+        hour, minute = data[offset : offset + 2]
+        temperature = int.from_bytes(data[offset + 2 : offset + 4], "big")
 
         if not 0 <= hour <= 23:
             raise ValueError(f"Schedule hour must be 0-23, received {hour}")
@@ -237,32 +147,128 @@ def _schedule_to_dp(*values: Any) -> t.Bytes:
                 f"Schedule temperature must be 0-500 tenths of a degree, received {temperature}"
             )
 
-        payload.extend((hour, minute))
-        payload.extend(temperature.to_bytes(2, "big"))
-
-    if len(payload) != SCHEDULE_PAYLOAD_SIZE:
-        raise ValueError(f"Expected {SCHEDULE_PAYLOAD_SIZE}-byte schedule")
-    return t.Bytes(payload)
+    return t.Bytes(data)
 
 
-def _schedule_dp_mappings() -> list[DPToAttributeMapping]:
-    """Build mappings between schedule DP 67 and thermostat attributes."""
-    return [
-        DPToAttributeMapping(
-            ep_attribute=TuyaThermostatSchedule.ep_attribute,
-            attribute_name=f"{_schedule_slot_prefix(slot)}_{field_name}",
-            converter=_schedule_slot_converter(slot - 1, field),
+def _schedule_attributes(value: str | bytes | t.LVBytes) -> dict[str, Any]:
+    """Parse the six workday and two weekend schedule slots."""
+    data = _schedule_data(value)
+
+    def slots(offset: int, count: int) -> list[dict[str, int | float]]:
+        result = []
+        for slot in range(count):
+            slot_offset = offset + slot * SCHEDULE_SLOT_SIZE
+            result.append(
+                {
+                    "hour": data[slot_offset],
+                    "minute": data[slot_offset + 1],
+                    "temperature": int.from_bytes(
+                        data[slot_offset + 2 : slot_offset + 4], "big"
+                    )
+                    / 10,
+                }
+            )
+        return result
+
+    return {
+        "workday_schedule": slots(0, WEEKDAY_SCHEDULE_SLOT_COUNT),
+        "weekend_schedule": slots(
+            WEEKDAY_SCHEDULE_SLOT_COUNT * SCHEDULE_SLOT_SIZE,
+            WEEKEND_SCHEDULE_SLOT_COUNT,
+        ),
+    }
+
+
+@dataclass(frozen=True, kw_only=True)
+class TuyaThermostatScheduleSensorState(SensorState):
+    """Sensor state with schedule attributes for Home Assistant."""
+
+    workday_schedule: list[dict[str, int | float]] | None = None
+    weekend_schedule: list[dict[str, int | float]] | None = None
+    working_day: str | None = None
+    schedule_payload: str | None = None
+    schedule_error: str | None = None
+
+
+class TuyaThermostatScheduleSensor(Sensor):
+    """Diagnostic sensor displaying the packed Tuya thermostat schedule."""
+
+    @property
+    def state(self) -> TuyaThermostatScheduleSensorState:
+        """Include parsed schedule values in the ZHA state."""
+        state = super().state
+        attributes = self.extra_state_attributes
+        return TuyaThermostatScheduleSensorState(
+            **{
+                **state.__dict__,
+                "extra_state_attribute_names": frozenset(attributes),
+                **attributes,
+            }
         )
-        for slot in range(1, SCHEDULE_SLOT_COUNT + 1)
-        for field, field_name in enumerate(("hour", "minute", "temperature"))
-    ]
 
+    def on_add(self) -> None:
+        """Listen for working-day changes on the Tuya cluster."""
+        super().on_add()
+        tuya_cluster = getattr(
+            self.endpoint.zigpy_endpoint, TuyaMCUCluster.ep_attribute, None
+        )
+        if tuya_cluster is None:
+            return
 
-def _schedule_slot_prefix(slot: int) -> str:
-    """Return the thermostat attribute prefix for a schedule slot."""
-    if slot <= WEEKDAY_SCHEDULE_SLOT_COUNT:
-        return f"schedule_slot_{slot}"
-    return f"weekend_schedule_slot_{slot - WEEKDAY_SCHEDULE_SLOT_COUNT}"
+        for event_type in (
+            AttributeReadEvent,
+            AttributeReportedEvent,
+            AttributeUpdatedEvent,
+            AttributeWrittenEvent,
+        ):
+            self._on_remove_callbacks.append(
+                tuya_cluster.on_event(
+                    event_type.event_type, self._handle_working_day_updated
+                )
+            )
+
+    def _handle_working_day_updated(self, event: Any) -> None:
+        if event.attribute_name == "working_day":
+            self.maybe_emit_state_changed_event()
+
+    @property
+    def native_value(self) -> str | None:
+        """Return a short state for the schedule."""
+        value = self._cluster.get("schedule_payload")
+        if value is None:
+            return None
+        try:
+            _schedule_data(value)
+        except ValueError:
+            return "Invalid schedule"
+        return "Configured"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return parsed schedule slots and working-day context."""
+        value = self._cluster.get("schedule_payload")
+        if value is None:
+            return {}
+
+        try:
+            attributes = _schedule_attributes(value)
+        except ValueError as err:
+            attributes = {
+                "schedule_payload": (
+                    value if isinstance(value, str) else bytes(value).hex()
+                ),
+                "schedule_error": str(err),
+            }
+        tuya_cluster = getattr(
+            self.endpoint.zigpy_endpoint, TuyaMCUCluster.ep_attribute, None
+        )
+        working_day = tuya_cluster.get("working_day") if tuya_cluster else None
+        if working_day is not None:
+            attributes["working_day"] = (
+                getattr(working_day, "name", str(working_day)).lower().replace("_", "-")
+            )
+
+        return attributes
 
 
 thermostat_zxkwaztm = (
@@ -350,51 +356,27 @@ thermostat_zxkwaztm = (
         translation_key="working_day",
         fallback_name="Working day",
     )
-    .tuya_dp_multi(
+    .tuya_dp(
         dp_id=67,
-        attribute_mapping=_schedule_dp_mappings(),
+        ep_attribute=TuyaThermostatSchedule.ep_attribute,
+        attribute_name=TuyaThermostatSchedule.AttributeDefs.schedule_payload.name,
+        converter=_schedule_from_dp,
         dp_converter=_schedule_to_dp,
     )
     .tuya_enchantment(read_attr_spell=False, data_query_spell=True)
 )
 
-for slot in range(1, SCHEDULE_SLOT_COUNT + 1):
-    slot_prefix = _schedule_slot_prefix(slot)
-    slot_label = (
-        f"Schedule slot {slot}"
-        if slot <= WEEKDAY_SCHEDULE_SLOT_COUNT
-        else f"Weekend schedule slot {slot - WEEKDAY_SCHEDULE_SLOT_COUNT}"
-    )
-    for field_name, field_label in (
-        ("hour", "hour"),
-        ("minute", "minute"),
-        ("temperature", "temperature"),
-    ):
-        attribute_name = f"{slot_prefix}_{field_name}"
-        if field_name == "temperature":
-            thermostat_zxkwaztm.number(
-                attribute_name=attribute_name,
-                cluster_id=TuyaThermostatSchedule.cluster_id,
-                min_value=0,
-                max_value=50,
-                step=0.1,
-                unit=UnitOfTemperature.CELSIUS,
-                multiplier=0.1,
-                device_class=NumberDeviceClass.TEMPERATURE,
-                translation_key=attribute_name,
-                fallback_name=f"{slot_label} {field_label}",
-            )
-        else:
-            thermostat_zxkwaztm.number(
-                attribute_name=attribute_name,
-                cluster_id=TuyaThermostatSchedule.cluster_id,
-                min_value=0,
-                max_value=23 if field_name == "hour" else 59,
-                step=1,
-                mode="box",
-                translation_key=attribute_name,
-                fallback_name=f"{slot_label} {field_label}",
-            )
+thermostat_zxkwaztm.adds_entity(
+    TuyaThermostatScheduleSensor,
+    endpoint_id=1,
+    cluster_id=TuyaThermostatSchedule.cluster_id,
+    attribute_name=TuyaThermostatSchedule.AttributeDefs.schedule_payload.name,
+    force_create=True,
+    unique_id_suffix="schedule",
+    entity_type=EntityType.DIAGNOSTIC,
+    translation_key="schedule",
+    fallback_name="Schedule",
+)
 
 (
     thermostat_zxkwaztm.adds(TuyaThermostatSchedule)
