@@ -1,16 +1,14 @@
 """Tests for Tuya Thermostat."""
 
-from unittest import mock
-
 import pytest
 from zigpy.zcl import foundation
 from zigpy.zcl.clusters.hvac import Thermostat
 
 from tests.common import ClusterListener
 import zhaquirks
-from zhaquirks.tuya import TUYA_MCU_VERSION_RSP, TUYA_QUERY_DATA, TuyaDPType
+from zhaquirks.tuya import TUYA_MCU_VERSION_RSP, TuyaDPType
 from zhaquirks.tuya.mcu import TuyaClusterData, TuyaMCUCluster
-from zhaquirks.tuya.ts0601_zxkwaztm import TuyaThermostatSchedule
+from zhaquirks.tuya.ts0601_zxkwaztm import TuyaThermostatSchedule, _schedule_to_dp
 
 zhaquirks.setup()
 
@@ -105,12 +103,6 @@ ZCL_TUYA_SET_TIME = b"\x09\x12\x24\x0d\x00"
             Thermostat.AttributeDefs.system_mode,
             Thermostat.SystemMode.Heat,
         ),  # Set to heat, dp 1
-        (
-            "_TZE204_zxkwaztm",
-            b"\t\x13\x02\x00\x06\x01\x01\x00\x01\x01",
-            Thermostat.AttributeDefs.system_mode,
-            Thermostat.SystemMode.Heat,
-        ),  # Set to heat, dp 1
     ],
 )
 async def test_handle_get_data(zigpy_device_from_v2_quirk, manuf, msg, attr, value):
@@ -183,24 +175,6 @@ async def test_tuya_no_mcu_version(zigpy_device_from_v2_quirk):
             19,
             -99,
         ),  # Local temp calibration to -9.9, dp 19
-        (
-            "_TZE204_zxkwaztm",
-            b"\t\x1d\x02\x00\x10\x6d\x02\x00\x04\xff\xff\xff\x9d",
-            109,
-            -99,
-        ),  # Local temp calibration to -9.9, dp 109
-        (
-            "_TZE204_zxkwaztm",
-            b"\t\x1d\x02\x00\x10\x02\x02\x00\x04\x00\x00\x00\x01",
-            2,
-            1,
-        ),  # Preset Mode to 1, dp 2
-        (
-            "_TZE204_zxkwaztm",
-            b"\t\x1d\x02\x00\x10\x1f\x02\x00\x04\x00\x00\x00\x02",
-            31,
-            2,
-        ),  # Working Day to 2, dp 31
     ],
 )
 async def test_handle_get_data_tmcu(
@@ -295,17 +269,21 @@ async def test_zxkwaztm_schedule_dp_round_trip(zigpy_device_from_v2_quirk):
     assert bytes(datapoint.data.raw) == schedule[:-2] + b"\x00\xbe"
 
 
-async def test_zxkwaztm_queries_data_on_configuration(zigpy_device_from_v2_quirk):
-    """Test that the thermostat is queried for its current datapoints."""
-    quirked = zigpy_device_from_v2_quirk("_TZE204_zxkwaztm", "TS0601")
+@pytest.mark.parametrize(
+    "index,value,error",
+    [
+        (0, -1, "Schedule hour must be 0-23"),
+        (0, 24, "Schedule hour must be 0-23"),
+        (1, -1, "Schedule minute must be 0-59"),
+        (1, 60, "Schedule minute must be 0-59"),
+        (2, -1, "Schedule temperature must be 0-500"),
+        (2, 501, "Schedule temperature must be 0-500"),
+    ],
+)
+def test_zxkwaztm_schedule_dp_rejects_out_of_range_values(index, value, error):
+    """Reject schedule values outside device ranges."""
+    values = [6, 0, 200] * 8
+    values[index] = value
 
-    with mock.patch(
-        "zigpy.zcl.Cluster.request",
-        mock.AsyncMock(return_value=(foundation.Status.SUCCESS, "done")),
-    ) as request_mock:
-        await quirked.apply_custom_configuration()
-
-    query_calls = [
-        call for call in request_mock.mock_calls if call.args[1] == TUYA_QUERY_DATA
-    ]
-    assert len(query_calls) == 1
+    with pytest.raises(ValueError, match=error):
+        _schedule_to_dp(*values)

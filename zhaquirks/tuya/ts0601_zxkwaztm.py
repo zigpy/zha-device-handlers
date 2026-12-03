@@ -8,7 +8,7 @@ from zigpy.zcl import foundation
 from zigpy.zcl.clusters.hvac import RunningState, Thermostat
 from zigpy.zcl.foundation import ZCLAttributeDef
 
-from zhaquirks.builder import UnitOfTemperature
+from zhaquirks.builder import NumberDeviceClass, UnitOfTemperature
 from zhaquirks.tuya.builder import TuyaQuirkBuilder
 from zhaquirks.tuya.mcu import DPToAttributeMapping
 from zhaquirks.tuya.tuya_thermostat import TuyaThermostat
@@ -43,145 +43,145 @@ class TuyaThermostatSchedule(TuyaThermostat):
             id=0xFC00,
             type=t.uint8_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         schedule_slot_1_minute: Final = ZCLAttributeDef(
             id=0xFC01,
             type=t.uint8_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         schedule_slot_1_temperature: Final = ZCLAttributeDef(
             id=0xFC02,
             type=t.uint16_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         schedule_slot_2_hour: Final = ZCLAttributeDef(
             id=0xFC03,
             type=t.uint8_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         schedule_slot_2_minute: Final = ZCLAttributeDef(
             id=0xFC04,
             type=t.uint8_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         schedule_slot_2_temperature: Final = ZCLAttributeDef(
             id=0xFC05,
             type=t.uint16_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         schedule_slot_3_hour: Final = ZCLAttributeDef(
             id=0xFC06,
             type=t.uint8_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         schedule_slot_3_minute: Final = ZCLAttributeDef(
             id=0xFC07,
             type=t.uint8_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         schedule_slot_3_temperature: Final = ZCLAttributeDef(
             id=0xFC08,
             type=t.uint16_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         schedule_slot_4_hour: Final = ZCLAttributeDef(
             id=0xFC09,
             type=t.uint8_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         schedule_slot_4_minute: Final = ZCLAttributeDef(
             id=0xFC0A,
             type=t.uint8_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         schedule_slot_4_temperature: Final = ZCLAttributeDef(
             id=0xFC0B,
             type=t.uint16_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         schedule_slot_5_hour: Final = ZCLAttributeDef(
             id=0xFC0C,
             type=t.uint8_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         schedule_slot_5_minute: Final = ZCLAttributeDef(
             id=0xFC0D,
             type=t.uint8_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         schedule_slot_5_temperature: Final = ZCLAttributeDef(
             id=0xFC0E,
             type=t.uint16_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         schedule_slot_6_hour: Final = ZCLAttributeDef(
             id=0xFC0F,
             type=t.uint8_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         schedule_slot_6_minute: Final = ZCLAttributeDef(
             id=0xFC10,
             type=t.uint8_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         schedule_slot_6_temperature: Final = ZCLAttributeDef(
             id=0xFC11,
             type=t.uint16_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         weekend_schedule_slot_1_hour: Final = ZCLAttributeDef(
             id=0xFC12,
             type=t.uint8_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         weekend_schedule_slot_1_minute: Final = ZCLAttributeDef(
             id=0xFC13,
             type=t.uint8_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         weekend_schedule_slot_1_temperature: Final = ZCLAttributeDef(
             id=0xFC14,
             type=t.uint16_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         weekend_schedule_slot_2_hour: Final = ZCLAttributeDef(
             id=0xFC15,
             type=t.uint8_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         weekend_schedule_slot_2_minute: Final = ZCLAttributeDef(
             id=0xFC16,
             type=t.uint8_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         weekend_schedule_slot_2_temperature: Final = ZCLAttributeDef(
             id=0xFC17,
             type=t.uint16_t,
             access=SCHEDULE_ATTRIBUTE_ACCESS,
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
 
 
@@ -227,6 +227,16 @@ def _schedule_to_dp(*values: Any) -> t.Bytes:
         hour, minute, temperature = (
             int(value) for value in values[offset : offset + 3]
         )
+
+        if not 0 <= hour <= 23:
+            raise ValueError(f"Schedule hour must be 0-23, received {hour}")
+        if not 0 <= minute <= 59:
+            raise ValueError(f"Schedule minute must be 0-59, received {minute}")
+        if not 0 <= temperature <= 500:
+            raise ValueError(
+                f"Schedule temperature must be 0-500 tenths of a degree, received {temperature}"
+            )
+
         payload.extend((hour, minute))
         payload.extend(temperature.to_bytes(2, "big"))
 
@@ -259,7 +269,7 @@ thermostat_zxkwaztm = (
     TuyaQuirkBuilder("_TZE204_zxkwaztm", "TS0601")
     .tuya_dp(
         dp_id=1,
-        ep_attribute=TuyaThermostat.ep_attribute,
+        ep_attribute=TuyaThermostatSchedule.ep_attribute,
         attribute_name=TuyaThermostat.AttributeDefs.system_mode.name,
         converter=lambda x: {
             True: Thermostat.SystemMode.Heat,
@@ -285,22 +295,21 @@ thermostat_zxkwaztm = (
     )
     .tuya_dp(
         dp_id=16,
-        ep_attribute=TuyaThermostat.ep_attribute,
+        ep_attribute=TuyaThermostatSchedule.ep_attribute,
         attribute_name=TuyaThermostat.AttributeDefs.occupied_heating_setpoint.name,
         converter=lambda x: x * 10,
         dp_converter=lambda x: x // 10,
     )
     .tuya_dp(
         dp_id=24,
-        ep_attribute=TuyaThermostat.ep_attribute,
+        ep_attribute=TuyaThermostatSchedule.ep_attribute,
         attribute_name=TuyaThermostat.AttributeDefs.local_temperature.name,
         converter=lambda x: x * 10,
     )
     .tuya_dp(
         dp_id=36,
-        ep_attribute=TuyaThermostat.ep_attribute,
+        ep_attribute=TuyaThermostatSchedule.ep_attribute,
         attribute_name=TuyaThermostat.AttributeDefs.running_state.name,
-        # converter=lambda x: RunningState.Heat_State_On if not x else RunningState.Idle,
         converter=lambda x: RunningState.Idle if not x else RunningState.Heat_State_On,
     )
     .tuya_switch(
@@ -318,6 +327,7 @@ thermostat_zxkwaztm = (
         unit=UnitOfTemperature.CELSIUS,
         step=0.1,
         multiplier=0.1,
+        device_class=NumberDeviceClass.TEMPERATURE,
         translation_key="local_temperature_calibration",
         fallback_name="Local temperature calibration",
     )
@@ -329,6 +339,7 @@ thermostat_zxkwaztm = (
         min_value=0,
         max_value=100,
         step=1,
+        device_class=NumberDeviceClass.TEMPERATURE,
         translation_key="regulator_set_point",
         fallback_name="Regulator set point",
     )
@@ -355,9 +366,9 @@ for slot in range(1, SCHEDULE_SLOT_COUNT + 1):
         else f"Weekend schedule slot {slot - WEEKDAY_SCHEDULE_SLOT_COUNT}"
     )
     for field_name, field_label in (
-        ("hour", "Hour"),
-        ("minute", "Minute"),
-        ("temperature", "Temperature"),
+        ("hour", "hour"),
+        ("minute", "minute"),
+        ("temperature", "temperature"),
     ):
         attribute_name = f"{slot_prefix}_{field_name}"
         if field_name == "temperature":
@@ -369,6 +380,7 @@ for slot in range(1, SCHEDULE_SLOT_COUNT + 1):
                 step=0.1,
                 unit=UnitOfTemperature.CELSIUS,
                 multiplier=0.1,
+                device_class=NumberDeviceClass.TEMPERATURE,
                 translation_key=attribute_name,
                 fallback_name=f"{slot_label} {field_label}",
             )
