@@ -12,9 +12,12 @@ from zigpy.zcl.foundation import ZCLAttributeAccess
 import zhaquirks
 from zhaquirks.shelly import SHELLY_MANUFACTURER_CODE
 from zhaquirks.shelly.ir_controller import (
+    SHELLY_IR_RAW_CLUSTER_ID,
     SHELLY_IR_STORAGE_CLUSTER_ID,
     SHELLY_IR_STORAGE_ENDPOINT_ID,
+    CodeListEntry,
     LearningStatus,
+    ShellyIRRawCluster,
     ShellyIRStorageCluster,
 )
 from zhaquirks.shelly.wifi import (
@@ -176,6 +179,7 @@ def _ir_controller(zigpy_device_from_v2_quirk):
             SHELLY_IR_STORAGE_ENDPOINT_ID: {
                 SHELLY_WIFI_SETUP_CLUSTER_ID: ClusterType.Server,
                 SHELLY_IR_STORAGE_CLUSTER_ID: ClusterType.Server,
+                SHELLY_IR_RAW_CLUSTER_ID: ClusterType.Server,
             },
         },
     )
@@ -220,6 +224,7 @@ def test_ir_storage_cluster_replaced(zigpy_device_from_v2_quirk):
     assert isinstance(clusters[SHELLY_WIFI_SETUP_CLUSTER_ID], ShellyWiFiSetupCluster)
     assert isinstance(clusters[SHELLY_IR_STORAGE_CLUSTER_ID], ShellyIRStorageCluster)
     assert clusters[SHELLY_IR_STORAGE_CLUSTER_ID].ep_attribute == "shelly_ir_storage"
+    assert isinstance(clusters[SHELLY_IR_RAW_CLUSTER_ID], ShellyIRRawCluster)
 
 
 @pytest.mark.parametrize(
@@ -273,8 +278,12 @@ def test_ir_storage_custom_profile_report(
         ),
         (
             ShellyIRStorageCluster.ClientCommandDefs.code_list,
-            bytes([0x02, 0x01, 0x00, 0x02, 0x00]),
-            {"data": bytes([0x02, 0x01, 0x00, 0x02, 0x00])},
+            bytes([0x02, 0x01, 0x07, 0x00, 0xC8, 0x00]) + b"power".ljust(16, b"\0"),
+            {
+                "total": 2,
+                "count": 1,
+                "entries": [CodeListEntry(7, 200, b"power".ljust(16, b"\0"))],
+            },
         ),
         (
             ShellyIRStorageCluster.ClientCommandDefs.raw_chunk_data,
@@ -303,6 +312,88 @@ def test_ir_storage_custom_profile_command(
     _deliver_custom_profile_frame(
         quirked,
         SHELLY_IR_STORAGE_CLUSTER_ID,
+        _ir_client_command_data(command, payload),
+    )
+
+    assert len(received) == 1
+    command_id, args = received[0]
+    assert command_id == command.id
+    assert args.as_dict() == expected
+
+
+def test_ir_storage_server_commands_wire_format():
+    """Names are fixed-size `char[16]` fields and `emit_code` is reachable."""
+
+    defs = ShellyIRStorageCluster.ServerCommandDefs
+
+    assert defs.add_device.schema(name="TV").serialize() == b"TV".ljust(16, b"\0")
+    assert defs.learn_code.schema(
+        device_id=1, name="power", timeout_s=30
+    ).serialize() == (b"\x01\x00" + b"power".ljust(16, b"\0") + b"\x1e")
+    assert defs.rename_code.schema(code_id=7, name="off").serialize() == (
+        b"\x07\x00" + b"off".ljust(16, b"\0")
+    )
+    # `emit` would be shadowed by zigpy's event emitter on every cluster
+    assert defs.emit_code.id == 0x00
+    assert not hasattr(defs, "emit")
+
+
+def test_ir_raw_server_commands_wire_format():
+    """Raw TX commands serialize as the firmware expects."""
+
+    defs = ShellyIRRawCluster.ServerCommandDefs
+
+    assert (
+        defs.begin_raw_tx.schema(count=0x0102, freq=38000, sends=2).serialize()
+        == b"\x02\x01\x70\x94\x00\x00\x02"
+    )
+    assert defs.raw_tx_chunk.schema(position=0x40, data=b"\xaa\xbb").serialize() == (
+        b"\x40\x00\xaa\xbb"
+    )
+    assert defs.cancel_raw_tx.id == 0x02
+    assert defs.read_raw_signal.schema(position=56).serialize() == b"\x38\x00"
+
+
+@pytest.mark.parametrize(
+    ("command", "payload", "expected"),
+    [
+        (
+            ShellyIRRawCluster.ClientCommandDefs.raw_tx_chunk_ack,
+            bytes([0x38, 0x00, 0x01]),
+            {"position": 56, "status": 1},
+        ),
+        (
+            ShellyIRRawCluster.ClientCommandDefs.raw_signal_received,
+            bytes([0x00, 0x04, 0x10, 0x27, 0x00, 0x00]),
+            {"count": 1024, "ts": 10000},
+        ),
+        (
+            ShellyIRRawCluster.ClientCommandDefs.raw_signal_data,
+            bytes([0x38, 0x00, 0xAA, 0xBB, 0xCC, 0xDD]),
+            {"position": 56, "data": bytes([0xAA, 0xBB, 0xCC, 0xDD])},
+        ),
+    ],
+)
+def test_ir_raw_custom_profile_command(
+    zigpy_device_from_v2_quirk, command, payload, expected
+):
+    """Raw responses from endpoint 239 reach the IR Raw cluster with their payload."""
+
+    quirked = _ir_controller(zigpy_device_from_v2_quirk)
+    cluster = quirked.endpoints[SHELLY_IR_STORAGE_ENDPOINT_ID].in_clusters[
+        SHELLY_IR_RAW_CLUSTER_ID
+    ]
+    received = []
+
+    class Listener:
+        def cluster_command(self, tsn, command_id, args):
+            received.append((command_id, args))
+
+    cluster.add_listener(Listener())
+
+    _deliver_custom_profile_frame(
+        quirked,
+        SHELLY_IR_RAW_CLUSTER_ID,
         _ir_client_command_data(command, payload),
     )
 
