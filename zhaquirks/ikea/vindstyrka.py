@@ -2,8 +2,11 @@
 
 from typing import Final
 
+from zha.application.platforms import AttrConfig, ClusterConfig
+from zha.application.platforms.sensor import PM25 as PM25Sensor
 import zigpy.types as t
-from zigpy.zcl.clusters.measurement import PM25  # Import the PM2.5 cluster
+from zigpy.zcl import ReportingConfig as ZclReportingConfig
+from zigpy.zcl.clusters.measurement import PM25
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
 from zhaquirks.builder import (
@@ -37,6 +40,30 @@ class VOCIndex(CustomCluster):
         )
 
 
+class VindstyrkaPM25Sensor(PM25Sensor):
+    """PM2.5 sensor with a reportable change of 1 µg/m³.
+
+    With ZHA's default reportable change of 0.1 µg/m³, the VINDSTYRKA appears to
+    report only at the maximum interval. This sensor replaces ZHA's own PM2.5 sensor
+    rather than being added next to it: reporting configs for the same attribute are
+    merged, and the merge keeps the smaller reportable change.
+    """
+
+    _server_cluster_config = {
+        PM25.cluster_id: ClusterConfig(
+            bind=True,
+            attributes={
+                PM25.AttributeDefs.measured_value: AttrConfig(
+                    read_on_startup=True,
+                    reporting=ZclReportingConfig(
+                        min_interval=20, max_interval=120, reportable_change=1
+                    ),
+                ),
+            },
+        ),
+    }
+
+
 (
     QuirkBuilder(IKEA, "VINDSTYRKA")
     .replaces(VOCIndex)
@@ -51,17 +78,11 @@ class VOCIndex(CustomCluster):
         translation_key="voc_index",
         fallback_name="VOC index",
     )
-    .sensor(
-        attribute_name="measured_value",
+    .replaces_entity(
+        PM25Sensor,
+        VindstyrkaPM25Sensor,
+        endpoint_id=1,
         cluster_id=PM25.cluster_id,
-        device_class=SensorDeviceClass.PM25,
-        state_class=SensorStateClass.MEASUREMENT,
-        reporting_config=ReportingConfig(
-            min_interval=20,  # 20 seconds
-            max_interval=120,  # 120 seconds max
-            reportable_change=1,
-        ),
-        fallback_name="Particulate Matter 2.5",
     )
     .add_to_registry()
 )
