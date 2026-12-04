@@ -3,13 +3,16 @@
 from unittest import mock
 
 import pytest
+from zha.application import EntityPlatform, EntityType
 import zigpy.application
 from zigpy.exceptions import DeliveryError
+import zigpy.types as t
 from zigpy.zcl import ClusterType, foundation
 from zigpy.zcl.clusters.general import Basic
 from zigpy.zcl.clusters.hvac import Thermostat
 
 import zhaquirks
+from zhaquirks.builder.metadata import ZCLSensorMetadata
 from zhaquirks.sonoff import trv_zbt
 from zhaquirks.sonoff.trv_zbt import (
     CustomSonoffCluster,
@@ -17,6 +20,7 @@ from zhaquirks.sonoff.trv_zbt import (
     SonoffThermostat,
     convert_sonoff_trvzbt_fault_code,
     convert_sonoff_trvzbt_open_window_detected,
+    convert_sonoff_trvzbt_valve_opening_ratio,
     parse_sonoff_trvzbt_schedule_group,
 )
 
@@ -78,6 +82,44 @@ def test_trv_zbt_fault_code_decoding(value, expected):
     """Packed fault bitmaps are converted into useful diagnostic text."""
 
     assert convert_sonoff_trvzbt_fault_code(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(0, 0), (42, 42), (100, 100), (0xFF, None), (-1, None), (101, None)],
+)
+def test_trv_zbt_valve_opening_ratio_decoding(value, expected):
+    """Valve opening reports valid percentages and hides invalid positions."""
+
+    assert convert_sonoff_trvzbt_valve_opening_ratio(value) == expected
+
+
+def test_trv_zbt_valve_opening_ratio_contract():
+    """The private valve-opening attribute preserves its documented contract."""
+
+    valve_opening = CustomSonoffCluster.AttributeDefs.valve_opening_ratio
+
+    assert valve_opening.id == 0x6040
+    assert valve_opening.type is t.uint8_t
+    assert valve_opening.access == (
+        foundation.ZCLAttributeAccess.Read | foundation.ZCLAttributeAccess.Report
+    )
+
+
+def test_trv_zbt_valve_opening_ratio_entity():
+    """Valve opening is a standard percentage sensor."""
+
+    metadata = trv_zbt.SONOFF_TRVZBT_QUIRK_BUILDER.entity_metadata
+    valve_sensor = next(
+        item
+        for item in metadata
+        if getattr(item, "attribute_name", None) == "valve_opening_ratio"
+    )
+    assert isinstance(valve_sensor, ZCLSensorMetadata)
+    assert valve_sensor.entity_platform is EntityPlatform.SENSOR
+    assert valve_sensor.entity_type is EntityType.STANDARD
+    assert valve_sensor.unit == "%"
+    assert valve_sensor.attribute_converter is convert_sonoff_trvzbt_valve_opening_ratio
 
 
 @pytest.mark.parametrize(

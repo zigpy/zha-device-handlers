@@ -17,6 +17,7 @@ from zigpy.zcl.foundation import (
 )
 
 from zhaquirks.builder import (
+    PERCENTAGE,
     EntityType,
     NumberDeviceClass,
     QuirkBuilder,
@@ -560,6 +561,16 @@ def convert_sonoff_trvzbt_device_work_mode(value):
     return SONOFF_TRVZBT_DEVICE_WORK_MODE_LOOKUP.get(
         raw_value, f"Unknown 0x{raw_value:02X}"
     )
+
+
+def convert_sonoff_trvzbt_valve_opening_ratio(value):
+    """Return a reliable physical valve opening percentage when available."""
+    try:
+        raw_value = int(value)
+    except (TypeError, ValueError):
+        return None
+
+    return raw_value if 0 <= raw_value <= 100 else None
 
 
 def convert_sonoff_trvzbt_open_window_detected(value):
@@ -1511,6 +1522,12 @@ class CustomSonoffCluster(CustomCluster):
             id=0x6033,
             type=t.uint8_t,
             access="r",
+            manufacturer_code=None,
+        )
+        valve_opening_ratio = ZCLAttributeDef(
+            id=0x6040,
+            type=t.uint8_t,
+            access="rp",
             manufacturer_code=None,
         )
         motor_travel_calibration = ZCLAttributeDef(
@@ -2639,6 +2656,14 @@ SONOFF_TRVZBT_QUIRK_BUILDER = (
         attribute_converter=convert_sonoff_trvzbt_open_window_detected,
         translation_key="open_window_detected",
         fallback_name="Open window detected",
+    )
+    .sensor(
+        CustomSonoffCluster.AttributeDefs.valve_opening_ratio.name,
+        CustomSonoffCluster.cluster_id,
+        attribute_converter=convert_sonoff_trvzbt_valve_opening_ratio,
+        unit=PERCENTAGE,
+        translation_key="valve_opening",
+        fallback_name="Valve opening",
     )
     .command_button(
         "schedule_apply",
