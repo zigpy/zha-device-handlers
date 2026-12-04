@@ -828,7 +828,9 @@ class TuyaThermostatCluster(LocalDataCluster, Thermostat):
                 command_id=command_id, status=foundation.Status.UNSUP_CLUSTER_COMMAND
             )
 
-        mode, offset = args
+        # setpoint_raise_lower, the arguments given positionally or as keywords
+        params = dict(zip(("mode", "amount"), args)) | kwargs
+        mode, offset = params["mode"], params["amount"]
         if mode not in (self.SetpointMode.Heat, self.SetpointMode.Both):
             return foundation.GENERAL_COMMANDS[
                 foundation.GeneralCommand.Default_Response
@@ -1009,6 +1011,16 @@ class TuyaPowerConfigurationCluster4AA(PowerConfiguration, TuyaLocalCluster):
         PowerConfiguration.AttributeDefs.battery_size.id: BatterySize.AA,
         PowerConfiguration.AttributeDefs.battery_rated_voltage.id: 15,
         PowerConfiguration.AttributeDefs.battery_quantity.id: 4,
+    }
+
+
+class TuyaPowerConfigurationCluster1CR123A(PowerConfiguration, TuyaLocalCluster):
+    """PowerConfiguration cluster for devices with 1 CR123A."""
+
+    _CONSTANT_ATTRIBUTES = {
+        PowerConfiguration.AttributeDefs.battery_size.id: BatterySize.CR123A,
+        PowerConfiguration.AttributeDefs.battery_rated_voltage.id: 30,
+        PowerConfiguration.AttributeDefs.battery_quantity.id: 1,
     }
 
 
@@ -1429,7 +1441,8 @@ class TuyaWindowCoverControl(LocalDataCluster, WindowCovering):
                 if self.endpoint.device.tuya_cover_inverted_by_default
                 else invert_attr
             )
-            position = args[0] if invert else 100 - args[0]
+            percent = args[0] if args else kwargs["percentage_lift_value"]
+            position = percent if invert else 100 - percent
             tuya_payload.data = [
                 4,
                 0,
