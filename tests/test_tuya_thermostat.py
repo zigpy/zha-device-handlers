@@ -302,6 +302,84 @@ async def test_zxkwaztm_schedule_dp_round_trip(zigpy_device_from_v2_quirk, monke
         await thermostat.write_attributes({"schedule_payload": schedule[:-1].hex()})
 
 
+async def test_zxkwaztm_set_weekly_schedule_command(
+    zigpy_device_from_v2_quirk, monkeypatch
+):
+    """Translate standard weekly schedule commands into atomic DP 67 writes."""
+    schedule = bytes.fromhex(
+        "063700af093700eb0c3700eb113700af133700af163700af0a0000f0150000b4"
+    )
+    quirked = zigpy_device_from_v2_quirk("_TZE204_zxkwaztm", "TS0601")
+    ep = quirked.endpoints[1]
+    tuya_cluster = ep.tuya_manufacturer
+    thermostat = ep.thermostat
+
+    assert tuya_cluster is not None
+    assert thermostat is not None
+    _, data = tuya_cluster.deserialize(
+        b"\x09\x01\x02\x00\x02\x43\x00\x00\x20" + schedule
+    )
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+
+    emitted = []
+    monkeypatch.setattr(
+        quirked.command_bus,
+        "listener_event",
+        lambda signal, data: emitted.append((signal, data)),
+    )
+
+    response = await thermostat.set_weekly_schedule(
+        num_transitions_for_sequence=5,
+        day_of_week_for_sequence=0x3E,
+        mode_for_sequence=1,
+        values=[
+            "540",
+            "2000",
+            "600",
+            "1700",
+            "660",
+            "2000",
+            "1020",
+            "1700",
+            "1439",
+            "1700",
+        ],
+    )
+
+    expected_workday = (
+        bytes.fromhex("090000c80a0000aa0b0000c8110000aa173b00aa") + schedule[20:]
+    )
+    assert response.command_id == Thermostat.ServerCommandDefs.set_weekly_schedule.id
+    assert response.status == foundation.Status.SUCCESS
+    assert len(emitted) == 1
+    signal, cluster_data = emitted.pop()
+    assert signal == TUYA_MCU_COMMAND
+    assert cluster_data.attr_value == expected_workday.hex()
+
+    response = await thermostat.set_weekly_schedule(
+        num_transitions_for_sequence=2,
+        day_of_week_for_sequence=0x41,
+        mode_for_sequence=1,
+        values=[480, 1700, 1320, 1700],
+    )
+
+    expected_schedule = expected_workday[:24] + bytes.fromhex("080000aa160000aa")
+    assert response.status == foundation.Status.SUCCESS
+    assert len(emitted) == 1
+    signal, cluster_data = emitted.pop()
+    assert signal == TUYA_MCU_COMMAND
+    assert cluster_data.attr_value == expected_schedule.hex()
+
+    response = await thermostat.set_weekly_schedule(
+        num_transitions_for_sequence=2,
+        day_of_week_for_sequence=0x01,
+        mode_for_sequence=1,
+        values=[480, 1700, 1320, 1700],
+    )
+    assert response.status == foundation.Status.INVALID_FIELD
+    assert emitted == []
+
+
 @pytest.mark.parametrize(
     "field,value,error",
     [

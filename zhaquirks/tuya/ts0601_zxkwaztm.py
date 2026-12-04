@@ -51,6 +51,9 @@ class TuyaScheduleClusterData(TuyaClusterData):
 class TuyaThermostatSchedule(TuyaThermostat):
     """Tuya thermostat cluster with schedule configuration attributes."""
 
+    WORKDAY_SEQUENCE_MASK = 0x3E
+    WEEKEND_SEQUENCE_MASK = 0x41
+
     class AttributeDefs(Thermostat.AttributeDefs):
         """Schedule attributes."""
 
@@ -105,6 +108,108 @@ class TuyaThermostatSchedule(TuyaThermostat):
         )
         self.endpoint.device.command_bus.listener_event(TUYA_MCU_COMMAND, cluster_data)
         return result
+
+    async def command(
+        self,
+        command_id: foundation.GeneralCommand | int | t.uint8_t,
+        *args: Any,
+        manufacturer: int | t.uint16_t | UndefinedType | None = UNDEFINED,
+        expect_reply: bool = True,
+        tsn: int | t.uint8_t | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        """Translate SetWeeklySchedule into a Tuya DP 67 update."""
+        command_def = self.ServerCommandDefs.set_weekly_schedule
+        if command_id != command_def.id:
+            return await super().command(
+                command_id,
+                *args,
+                manufacturer=manufacturer,
+                expect_reply=expect_reply,
+                tsn=tsn,
+                **kwargs,
+            )
+
+        response_schema = foundation.GENERAL_COMMANDS[
+            foundation.GeneralCommand.Default_Response
+        ].schema
+
+        def response(status: foundation.Status) -> Any:
+            return response_schema(command_id=command_id, status=status)
+
+        try:
+            params = command_def.schema(*args, **kwargs)
+        except (TypeError, ValueError, OverflowError):
+            return response(foundation.Status.INVALID_FIELD)
+
+        day_mask = int(params.day_of_week_for_sequence)
+        if day_mask == self.WORKDAY_SEQUENCE_MASK:
+            slot_offset = 0
+            slot_count = WEEKDAY_SCHEDULE_SLOT_COUNT
+        elif day_mask == self.WEEKEND_SEQUENCE_MASK:
+            slot_offset = WEEKDAY_SCHEDULE_SLOT_COUNT * SCHEDULE_SLOT_SIZE
+            slot_count = WEEKEND_SCHEDULE_SLOT_COUNT
+        else:
+            return response(foundation.Status.INVALID_FIELD)
+
+        values = params.values
+        transition_count = int(params.num_transitions_for_sequence)
+        if (
+            int(params.mode_for_sequence) != int(Thermostat.SeqMode.Heat)
+            or not 1 <= transition_count <= slot_count
+            or len(values) != transition_count * 2
+        ):
+            return response(foundation.Status.INVALID_FIELD)
+
+        schedule_attribute = self.AttributeDefs.schedule_payload
+        cached_schedule = self.get(schedule_attribute.name)
+        if cached_schedule is None:
+            return response(foundation.Status.FAILURE)
+
+        try:
+            schedule = bytearray(_schedule_data(cached_schedule))
+            for index in range(transition_count):
+                raw_time = values[index * 2]
+                raw_temperature = values[index * 2 + 1]
+                if (
+                    isinstance(raw_time, bool)
+                    or not isinstance(raw_time, (int, str))
+                    or isinstance(raw_temperature, bool)
+                    or not isinstance(raw_temperature, (int, str))
+                ):
+                    return response(foundation.Status.INVALID_FIELD)
+
+                time_of_day = int(raw_time)
+                temperature = int(raw_temperature)
+                if (
+                    not 0 <= time_of_day < 24 * 60
+                    or not 0 <= temperature <= 5000
+                    or temperature % 10
+                ):
+                    return response(foundation.Status.INVALID_FIELD)
+
+                offset = slot_offset + index * SCHEDULE_SLOT_SIZE
+                schedule[offset : offset + SCHEDULE_SLOT_SIZE] = bytes(
+                    (
+                        time_of_day // 60,
+                        time_of_day % 60,
+                    )
+                ) + (temperature // 10).to_bytes(2, "big")
+
+            payload = _schedule_to_dp(schedule).hex()
+        except ValueError:
+            return response(foundation.Status.INVALID_FIELD)
+
+        write_result = await self.write_attributes(
+            {schedule_attribute.name: payload},
+            manufacturer=manufacturer,
+        )
+        try:
+            status = write_result[0][0].status
+        except (IndexError, TypeError):
+            status = foundation.Status.FAILURE
+
+        return response(status)
 
 
 WEEKDAY_SCHEDULE_SLOT_COUNT = 6
