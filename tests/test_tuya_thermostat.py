@@ -4,13 +4,13 @@ from types import SimpleNamespace
 
 import pytest
 from zha.application.platforms import BaseEntity
-from zigpy.zcl import foundation
+from zigpy.zcl import Cluster, foundation
 from zigpy.zcl.clusters.hvac import Thermostat
 
 from tests.common import ClusterListener
 import zhaquirks
 from zhaquirks.tuya import TUYA_MCU_COMMAND, TUYA_MCU_VERSION_RSP, TuyaDPType
-from zhaquirks.tuya.mcu import TuyaMCUCluster
+from zhaquirks.tuya.mcu import TuyaAttributesCluster, TuyaMCUCluster
 from zhaquirks.tuya.ts0601_zxkwaztm import (
     TuyaThermostatScheduleSensor,
     WorkingDayV03,
@@ -378,6 +378,176 @@ async def test_zxkwaztm_set_weekly_schedule_command(
     )
     assert response.status == foundation.Status.INVALID_FIELD
     assert emitted == []
+
+
+async def test_zxkwaztm_set_weekly_schedule_command_failures(
+    zigpy_device_from_v2_quirk, monkeypatch
+):
+    """Return local ZCL status for invalid or unavailable schedule data."""
+    quirked = zigpy_device_from_v2_quirk("_TZE204_zxkwaztm", "TS0601")
+    thermostat = quirked.endpoints[1].thermostat
+    valid = {
+        "num_transitions_for_sequence": 1,
+        "day_of_week_for_sequence": 0x3E,
+        "mode_for_sequence": 1,
+        "values": [540, 2000],
+    }
+
+    response = await thermostat.set_weekly_schedule()
+    assert response.status == foundation.Status.INVALID_FIELD
+    response = await thermostat.set_weekly_schedule(1, 2, 3, 4, 5)
+    assert response.status == foundation.Status.INVALID_FIELD
+    thermostat.update_attribute("schedule_payload", bytes([6, 0, 0, 200] * 8).hex())
+
+    response = await thermostat.set_weekly_schedule(
+        **(valid | {"day_of_week_for_sequence": 0x01})
+    )
+    assert response.status == foundation.Status.INVALID_FIELD
+
+    response = await thermostat.set_weekly_schedule(
+        **(valid | {"mode_for_sequence": 2})
+    )
+    assert response.status == foundation.Status.INVALID_FIELD
+
+    response = await thermostat.set_weekly_schedule(**(valid | {"values": [540]}))
+    assert response.status == foundation.Status.INVALID_FIELD
+
+    response = await thermostat.set_weekly_schedule(
+        **(valid | {"values": [True, 2000]})
+    )
+    assert response.status == foundation.Status.INVALID_FIELD
+
+    response = await thermostat.set_weekly_schedule(
+        **(valid | {"values": [1440, 2000]})
+    )
+    assert response.status == foundation.Status.INVALID_FIELD
+
+    response = await thermostat.set_weekly_schedule(**(valid | {"values": [540, 2001]}))
+    assert response.status == foundation.Status.INVALID_FIELD
+
+    thermostat.update_attribute("schedule_payload", None)
+    response = await thermostat.set_weekly_schedule(**valid)
+    assert response.status == foundation.Status.FAILURE
+
+    schedule = bytearray([6, 0, 0, 200] * 8)
+    schedule[20] = 24
+    thermostat.update_attribute("schedule_payload", schedule.hex())
+    response = await thermostat.set_weekly_schedule(
+        **(valid | {"num_transitions_for_sequence": 5, "values": [540, 2000] * 5})
+    )
+    assert response.status == foundation.Status.INVALID_FIELD
+
+    thermostat.update_attribute("schedule_payload", bytes(7).hex())
+    response = await thermostat.set_weekly_schedule(**valid)
+    assert response.status == foundation.Status.INVALID_FIELD
+
+    thermostat.update_attribute("schedule_payload", bytes([6, 0, 0, 200] * 8).hex())
+
+    async def no_write_result(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(thermostat, "write_attributes", no_write_result)
+    response = await thermostat.set_weekly_schedule(**valid)
+    assert response.status == foundation.Status.FAILURE
+
+
+async def test_zxkwaztm_schedule_write_attribute_validation(
+    zigpy_device_from_v2_quirk, monkeypatch
+):
+    """Pass through ordinary writes and reject mixed schedule writes."""
+    quirked = zigpy_device_from_v2_quirk("_TZE204_zxkwaztm", "TS0601")
+    thermostat = quirked.endpoints[1].thermostat
+    expected = [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
+
+    async def write_attributes(self, attributes, **kwargs):
+        return expected
+
+    monkeypatch.setattr(TuyaAttributesCluster, "write_attributes", write_attributes)
+    assert (
+        await thermostat.write_attributes({"occupied_heating_setpoint": 2000})
+        == expected
+    )
+
+    with pytest.raises(ValueError, match="schedule_payload must be written by itself"):
+        await thermostat.write_attributes(
+            {"schedule_payload": bytes([6, 0, 0, 200] * 8).hex(), "other": 1}
+        )
+
+
+async def test_zxkwaztm_schedule_command_passes_through(
+    zigpy_device_from_v2_quirk, monkeypatch
+):
+    """Delegate non-schedule commands to zigpy's standard implementation."""
+    quirked = zigpy_device_from_v2_quirk("_TZE204_zxkwaztm", "TS0601")
+    thermostat = quirked.endpoints[1].thermostat
+
+    async def command(self, command_id, *args, **kwargs):
+        return command_id
+
+    monkeypatch.setattr(Cluster, "command", command)
+    assert await thermostat.command(0) == 0
+
+
+def test_zxkwaztm_schedule_sensor_state_without_payload(
+    zigpy_device_from_v2_quirk,
+):
+    """Report no schedule state or attributes before DP 67 is received."""
+    quirked = zigpy_device_from_v2_quirk("_TZE204_zxkwaztm", "TS0601")
+    ep = quirked.endpoints[1]
+    sensor = TuyaThermostatScheduleSensor.__new__(TuyaThermostatScheduleSensor)
+    BaseEntity.__init__(sensor, unique_id=f"{quirked.ieee}-1-schedule")
+    sensor._device = SimpleNamespace(ieee=quirked.ieee, available=True)
+    sensor._child_device = None
+    sensor._cluster = ep.thermostat
+    sensor._endpoint = SimpleNamespace(id=1, zigpy_endpoint=ep)
+    sensor._attribute_name = "schedule_payload"
+    sensor._attr_fallback_name = "Schedule"
+    sensor._attr_translation_key = "schedule"
+    sensor._attr_entity_category = "diagnostic"
+    sensor._attr_primary = False
+
+    assert sensor.native_value is None
+    assert sensor.extra_state_attributes == {}
+
+
+def test_zxkwaztm_schedule_sensor_listeners(zigpy_device_from_v2_quirk, monkeypatch):
+    """Register Tuya change listeners and emit state only for working-day changes."""
+    quirked = zigpy_device_from_v2_quirk("_TZE204_zxkwaztm", "TS0601")
+    ep = quirked.endpoints[1]
+    sensor = TuyaThermostatScheduleSensor.__new__(TuyaThermostatScheduleSensor)
+    BaseEntity.__init__(sensor, unique_id=f"{quirked.ieee}-1-schedule")
+    sensor._device = SimpleNamespace(ieee=quirked.ieee, available=True)
+    sensor._child_device = None
+    sensor._cluster = ep.thermostat
+    sensor._endpoint = SimpleNamespace(id=1, zigpy_endpoint=ep)
+    sensor._attribute_name = "schedule_payload"
+    sensor._attr_fallback_name = "Schedule"
+    sensor._attr_translation_key = "schedule"
+    sensor._attr_entity_category = "diagnostic"
+    sensor._attr_primary = False
+    sensor.on_add()
+    assert len(sensor._on_remove_callbacks) == 8
+
+    updates = []
+    monkeypatch.setattr(
+        sensor, "maybe_emit_state_changed_event", lambda: updates.append(True)
+    )
+    sensor._handle_working_day_updated(SimpleNamespace(attribute_name="working_day"))
+    sensor._handle_working_day_updated(SimpleNamespace(attribute_name="other"))
+    assert updates == [True]
+
+    sensor_without_tuya = TuyaThermostatScheduleSensor.__new__(
+        TuyaThermostatScheduleSensor
+    )
+    BaseEntity.__init__(
+        sensor_without_tuya, unique_id=f"{quirked.ieee}-1-schedule-no-tuya"
+    )
+    sensor_without_tuya._cluster = ep.thermostat
+    sensor_without_tuya._endpoint = SimpleNamespace(
+        id=1, zigpy_endpoint=SimpleNamespace()
+    )
+    sensor_without_tuya.on_add()
+    assert len(sensor_without_tuya._on_remove_callbacks) == 4
 
 
 @pytest.mark.parametrize(

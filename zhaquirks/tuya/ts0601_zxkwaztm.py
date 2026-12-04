@@ -142,6 +142,14 @@ class TuyaThermostatSchedule(TuyaThermostat):
         except (TypeError, ValueError, OverflowError):
             return response(foundation.Status.INVALID_FIELD)
 
+        if (
+            params.day_of_week_for_sequence is None
+            or params.mode_for_sequence is None
+            or params.num_transitions_for_sequence is None
+            or params.values is None
+        ):
+            return response(foundation.Status.INVALID_FIELD)
+
         day_mask = int(params.day_of_week_for_sequence)
         if day_mask == self.WORKDAY_SEQUENCE_MASK:
             slot_offset = 0
