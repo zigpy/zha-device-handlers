@@ -1,8 +1,17 @@
 """Sonoff TRVZB - Zigbee Thermostatic Radiator Valve."""
 
-import zigpy.types as t
-from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
+from typing import Any, Final
 
+import zigpy.types as t
+from zigpy.zcl.clusters.hvac import SeqDayOfWeek, SeqMode
+from zigpy.zcl.foundation import (
+    BaseAttributeDefs,
+    Status,
+    WriteAttributesStatusRecord,
+    ZCLAttributeDef,
+)
+
+from zhaquirks import LocalDataCluster
 from zhaquirks.builder import (
     NumberDeviceClass,
     QuirkBuilder,
@@ -118,6 +127,178 @@ class CustomSonoffCluster(CustomCluster):
         )
 
 
+SCHEDULE_MAX_TRANSITIONS = 6
+SCHEDULE_MIN_TEMPERATURE = 4.0
+SCHEDULE_MAX_TEMPERATURE = 35.0
+
+# Weekday names, in the bit order of `SeqDayOfWeek` (Sunday is bit 0)
+SCHEDULE_DAYS = (
+    "sunday",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+)
+
+
+def parse_weekly_schedule(value: str) -> list[tuple[int, int]]:
+    """Parse a day schedule such as `00:00/19 06:30/21.5 22:00/19`.
+
+    Each transition is `HH:MM/temperature`, separated by spaces. Returns a list of
+    `(minutes since midnight, setpoint in hundredths of a degree)`, sorted by time.
+    The format and the limits are the ones Zigbee2MQTT uses for the TRVZB.
+    """
+    transitions: dict[int, int] = {}
+
+    for transition in value.split():
+        time, sep, temperature = transition.partition("/")
+        hours, sep_time, minutes = time.partition(":")
+
+        if not (
+            sep
+            and sep_time
+            and len(hours) == 2
+            and len(minutes) == 2
+            and hours.isdigit()
+            and minutes.isdigit()
+        ):
+            raise ValueError(
+                f"Invalid transition {transition!r}: use HH:MM/temperature,"
+                " for example 06:30/21.5"
+            )
+
+        try:
+            setpoint = float(temperature)
+        except ValueError:
+            raise ValueError(
+                f"Invalid temperature in transition {transition!r}"
+            ) from None
+
+        if int(hours) > 23 or int(minutes) > 59:
+            raise ValueError(f"Invalid time in transition {transition!r}")
+
+        if not SCHEDULE_MIN_TEMPERATURE <= setpoint <= SCHEDULE_MAX_TEMPERATURE:
+            raise ValueError(
+                f"Invalid temperature in transition {transition!r}: it must be"
+                f" between {SCHEDULE_MIN_TEMPERATURE:g} and"
+                f" {SCHEDULE_MAX_TEMPERATURE:g} °C"
+            )
+
+        if not (setpoint * 2).is_integer():
+            raise ValueError(
+                f"Invalid temperature in transition {transition!r}: use steps of 0.5 °C"
+            )
+
+        minute_of_day = int(hours) * 60 + int(minutes)
+
+        if minute_of_day in transitions:
+            raise ValueError(f"Two transitions start at {time}")
+
+        transitions[minute_of_day] = round(setpoint * 100)
+
+    if not transitions:
+        raise ValueError("A day schedule needs at least one transition")
+
+    if len(transitions) > SCHEDULE_MAX_TRANSITIONS:
+        raise ValueError(
+            f"A day schedule has at most {SCHEDULE_MAX_TRANSITIONS} transitions"
+        )
+
+    if 0 not in transitions:
+        raise ValueError("The first transition of a day must start at 00:00")
+
+    return sorted(transitions.items())
+
+
+def format_weekly_schedule(transitions: list[tuple[int, int]]) -> str:
+    """Format transitions as `HH:MM/temperature`, the format of the attributes."""
+    return " ".join(
+        f"{minute // 60:02d}:{minute % 60:02d}/{setpoint / 100:g}"
+        for minute, setpoint in transitions
+    )
+
+
+class SonoffWeeklyScheduleCluster(LocalDataCluster):
+    """Weekly schedule of the TRVZB, one text attribute per day.
+
+    The valve follows this schedule in its Auto mode. Writing an attribute sends
+    `SetWeeklySchedule` for that day to the Thermostat cluster. The TRVZB answers
+    `GetWeeklySchedule` with `UNSUP_CLUSTER_COMMAND`, so the schedule can't be read
+    back: each attribute holds the last schedule written through this cluster.
+    """
+
+    cluster_id: Final = 0xFBFE
+    ep_attribute: Final = "sonoff_weekly_schedule"
+
+    class AttributeDefs(BaseAttributeDefs):
+        """Attribute definitions, one per day, with the day's bit as ID."""
+
+        weekly_schedule_sunday: Final = ZCLAttributeDef(
+            id=0x0000, type=t.CharacterString
+        )
+        weekly_schedule_monday: Final = ZCLAttributeDef(
+            id=0x0001, type=t.CharacterString
+        )
+        weekly_schedule_tuesday: Final = ZCLAttributeDef(
+            id=0x0002, type=t.CharacterString
+        )
+        weekly_schedule_wednesday: Final = ZCLAttributeDef(
+            id=0x0003, type=t.CharacterString
+        )
+        weekly_schedule_thursday: Final = ZCLAttributeDef(
+            id=0x0004, type=t.CharacterString
+        )
+        weekly_schedule_friday: Final = ZCLAttributeDef(
+            id=0x0005, type=t.CharacterString
+        )
+        weekly_schedule_saturday: Final = ZCLAttributeDef(
+            id=0x0006, type=t.CharacterString
+        )
+
+    async def write_attributes(
+        self,
+        attributes: dict[str | int | ZCLAttributeDef, Any],
+        **kwargs,
+    ) -> list[list[WriteAttributesStatusRecord]]:
+        """Send each day schedule to the valve, and keep the ones it accepts."""
+        # Validate every day before sending anything
+        schedules = []
+        for attr, value in attributes.items():
+            attr_def = self.find_attribute(attr)
+            transitions = parse_weekly_schedule(str(value))
+            schedules.append((attr_def, transitions))
+
+        failures = []
+        for attr_def, transitions in schedules:
+            values: list[int] = []
+            for minute, setpoint in transitions:
+                values += [minute, setpoint]
+
+            response = await self.endpoint.thermostat.set_weekly_schedule(
+                num_transitions_for_sequence=len(transitions),
+                day_of_week_for_sequence=SeqDayOfWeek(1 << attr_def.id),
+                mode_for_sequence=SeqMode.Heat,
+                values=values,
+            )
+
+            if response.status != Status.SUCCESS:
+                failures.append(
+                    WriteAttributesStatusRecord(
+                        status=response.status, attrid=attr_def.id
+                    )
+                )
+                continue
+
+            self._update_attribute(attr_def.id, format_weekly_schedule(transitions))
+
+        if failures:
+            return [failures]
+
+        return [[WriteAttributesStatusRecord(status=Status.SUCCESS)]]
+
+
 BASE_TRVZB_QUIRK = (
     QuirkBuilder()
     .replaces(CustomSonoffCluster)
@@ -213,7 +394,7 @@ BASE_TRVZB_QUIRK = (
     )
 )
 
-(
+TRVZB_QUIRK = (
     BASE_TRVZB_QUIRK.clone()
     .applies_to("SONOFF", "TRVZB")
     .number(
@@ -249,8 +430,22 @@ BASE_TRVZB_QUIRK = (
         translation_key="adaptive_mode",
         fallback_name="Adaptive mode",
     )
-    .add_to_registry()
+    # The TRV-ZBT doesn't get it: Zigbee2MQTT programs its schedules with
+    # Sonoff-specific schedule groups, not with SetWeeklySchedule
+    .adds(SonoffWeeklyScheduleCluster)
 )
+
+for _day in SCHEDULE_DAYS:
+    # Disabled by default: they stay unknown until a schedule is written from ZHA
+    TRVZB_QUIRK.sensor(
+        f"weekly_schedule_{_day}",
+        SonoffWeeklyScheduleCluster.cluster_id,
+        initially_disabled=True,
+        translation_key=f"weekly_schedule_{_day}",
+        fallback_name=f"Weekly schedule {_day.capitalize()}",
+    )
+
+TRVZB_QUIRK.add_to_registry()
 
 (
     # The TRV-ZBT has the same 0xFC11 attribute set, except that adaptive
