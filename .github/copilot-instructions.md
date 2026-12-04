@@ -359,6 +359,17 @@ Each `ButtonEvent` fires its event type for the `zha_event`s matching the data o
 
 The entity is only attached to `cluster_id`, it fires for the `zha_event`s of any cluster. `.prevent_default_entity_creation()` also removes quirk entities it matches, so attach the entity to a cluster the quirk doesn't prevent entities on.
 
+For a button identified by its number, use `.button_event_numbered()`. It takes `number=` instead of the naming arguments and passes everything else to `.button_event()`, naming the entity `unique_id_suffix=f"button_{number}"`, `translation_key="button_numbered"`, `translation_placeholders={"number": str(number)}` and `fallback_name=f"Button {number}"`:
+```python
+.button_event_numbered(
+    number=2,
+    events=[...],
+    cluster_id=OnOff.cluster_id,
+    cluster_type=ClusterType.Client,
+    endpoint_id=2,
+)
+```
+
 v1 quirks (`CustomDevice` subclasses) expose the same entities in a `button_event_entities` class attribute: a tuple of `ButtonEventMetadata(events=[...], cluster_id=..., cluster_type=..., unique_id_suffix=..., translation_key=..., fallback_name=...)`, taking the same arguments as `.button_event()`. Their `trigger=` keys refer to the class's `device_automation_triggers`.
 
 **Other Methods:**

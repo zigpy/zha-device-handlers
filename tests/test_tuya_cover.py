@@ -14,6 +14,7 @@ from zhaquirks.device import CustomZigpyDevice
 from zhaquirks.tuya import TuyaCommand, TuyaData, TuyaDatapointData
 from zhaquirks.tuya.mcu import TuyaMCUCluster, TuyaWindowCovering
 from zhaquirks.tuya.ts0601_cover import BorderSetting, ClickControl, TuyaMoesCover0601
+from zhaquirks.tuya.ts130f import TuyaTS130FTI
 
 zhaquirks.setup()
 
@@ -204,6 +205,20 @@ async def test_zemismart_zm16b_go_to_lift_percentage(zigpy_device_from_v2_quirk)
             if b"\x09" in call_data and b"\x00\x00\x00\x4b" in call_data:
                 found_correct_position = True
         assert found_correct_position, "Expected DP 9 with value 75 in sent data"
+
+        # with keyword arguments, as ZHA sends a command with parameters
+        positional_calls = req_mock.call_args_list
+        req_mock.reset_mock()
+        await cover_cluster.command(
+            WindowCovering.ServerCommandDefs.go_to_lift_percentage.id,
+            percentage_lift_value=25,
+        )
+        await wait_for_zigpy_tasks()
+
+        # the same frames, apart from the ZCL and Tuya sequence numbers
+        assert [c[1]["data"][5:] for c in req_mock.call_args_list] == [
+            c[1]["data"][5:] for c in positional_calls
+        ]
 
 
 async def test_zemismart_zm16b_battery_report(zigpy_device_from_v2_quirk):
@@ -424,3 +439,55 @@ async def test_zemismart_zm25el_button_writes(
 
     assert status == [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]
     assert _sent_datapoints(req_mock) == [(dp_id, value)]
+
+
+async def test_ts130f_go_to_lift_percentage(zigpy_device_from_quirk):
+    """Test the TS130F cover inverts the lift percentage it sends."""
+
+    device = zigpy_device_from_quirk(TuyaTS130FTI)
+    cover_cluster = device.endpoints[1].window_covering
+
+    with mock.patch.object(
+        cover_cluster.endpoint, "request", return_value=foundation.Status.SUCCESS
+    ) as request:
+        await cover_cluster.go_to_lift_percentage(30)
+        assert request.call_count == 1
+        assert (
+            request.call_args.kwargs["command_id"]
+            == WindowCovering.ServerCommandDefs.go_to_lift_percentage.id
+        )
+        assert request.call_args.kwargs["data"][-1] == 70
+        assert request.call_args.kwargs["expect_reply"] is True
+
+        # with keyword arguments, as ZHA sends a command with parameters
+        request.reset_mock()
+        await cover_cluster.go_to_lift_percentage(
+            percentage_lift_value=20, expect_reply=False
+        )
+        assert request.call_count == 1
+        assert request.call_args.kwargs["data"][-1] == 80
+        assert request.call_args.kwargs["expect_reply"] is False
+
+
+async def test_tuya_legacy_cover_go_to_lift_percentage(zigpy_device_from_quirk):
+    """Test the legacy Tuya cover sends the same position with keyword arguments."""
+
+    device = zigpy_device_from_quirk(TuyaMoesCover0601)
+    cover_cluster = device.endpoints[1].window_covering
+    tuya_cluster = device.endpoints[1].tuya_manufacturer
+
+    with mock.patch.object(
+        tuya_cluster.endpoint, "request", return_value=foundation.Status.SUCCESS
+    ) as request:
+        await cover_cluster.go_to_lift_percentage(30)
+        await wait_for_zigpy_tasks()
+        assert request.call_count == 1
+        positional_data = request.call_args.kwargs["data"]
+
+        request.reset_mock()
+        await cover_cluster.go_to_lift_percentage(percentage_lift_value=30)
+        await wait_for_zigpy_tasks()
+        assert request.call_count == 1
+        # the same frame, apart from the ZCL sequence number
+        assert request.call_args.kwargs["data"][2:] == positional_data[2:]
+        assert request.call_args.kwargs["data"][-1] == 70
