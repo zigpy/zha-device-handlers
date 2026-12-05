@@ -357,7 +357,7 @@ class SonoffTimeCluster(CustomCluster, Time):
 
     The valve reads `time` and `local_time` from the coordinator after it joins and
     regularly afterwards. It counts them from 1970 instead of 2000, as the SONOFF
-    bridge answers. With the ZCL time, the valve is 2 days early in the week, and
+    bridge answers. With the ZCL time, the valve is 2 days behind in the week, and
     its weekly schedule applies the wrong day.
     """
 
