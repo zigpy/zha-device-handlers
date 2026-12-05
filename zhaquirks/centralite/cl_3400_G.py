@@ -1,18 +1,15 @@
 """Device handler for CentraLite 3400-G."""
 
-from zigpy.profiles import zha
 import zigpy.types as t
-from zigpy.zcl import foundation
-from zigpy.zcl.clusters.security import IasAce, IasZone
+from zigpy.zcl import ClusterType, foundation
+from zigpy.zcl.clusters.security import IasAce
 
-from zhaquirks import Bus, LocalDataCluster, MotionOnEvent, PowerConfigurationCluster
+from zhaquirks import Bus, MotionOnEvent, PowerConfigurationCluster
 from zhaquirks.builder import QuirkBuilder
+from zhaquirks.centralite import CENTRALITE
 from zhaquirks.clusters import CustomCluster
 from zhaquirks.const import MOTION_EVENT
 from zhaquirks.device import CustomZigpyDevice
-
-CENTRALITE = "CentraLite"
-ZONE_TYPE = 0x0001
 
 
 class CustomPowerConfigurationCluster(PowerConfigurationCluster):
@@ -22,17 +19,11 @@ class CustomPowerConfigurationCluster(PowerConfigurationCluster):
     MAX_VOLTS = 3.0
 
 
-class MotionCluster(LocalDataCluster, MotionOnEvent, IasZone):
-    """Virtual motion sensor cluster."""
-
-    # Force zone type to Motion Sensor
-    _CONSTANT_ATTRIBUTES = {ZONE_TYPE: IasZone.ZoneType.Motion_Sensor}
+class MotionIasZone(MotionOnEvent):
+    """Keypad IAS Zone that reports motion on GetPanelStatus."""
 
     # Reset motion after 90 seconds
     reset_s = 90
-
-    # Skip configuration for virtual cluster
-    SKIP_CONFIGURATION = True
 
 
 class CustomIasAce(CustomCluster, IasAce):
@@ -68,9 +59,8 @@ class CentraLiteDevice(CustomZigpyDevice):
 (
     QuirkBuilder(CENTRALITE, "3400-G")
     .replaces(CustomPowerConfigurationCluster)
-    .replaces(CustomIasAce, cluster_type="output")
-    .adds_endpoint(2, device_type=zha.DeviceType.OCCUPANCY_SENSOR)
-    .adds(MotionCluster, endpoint_id=2)
+    .replaces(CustomIasAce, cluster_type=ClusterType.Client)
+    .replaces(MotionIasZone)
     .zigpy_device_class(CentraLiteDevice)
     .add_to_registry()
 )
