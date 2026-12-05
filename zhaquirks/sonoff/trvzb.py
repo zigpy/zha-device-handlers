@@ -3,12 +3,14 @@
 from typing import Any, Final
 
 import zigpy.types as t
-from zigpy.zcl.clusters.hvac import SeqDayOfWeek, SeqMode
+from zigpy.zcl.clusters.hvac import SeqDayOfWeek, SeqMode, Thermostat
 from zigpy.zcl.foundation import (
     BaseAttributeDefs,
+    Direction,
     Status,
     WriteAttributesStatusRecord,
     ZCLAttributeDef,
+    ZCLHeader,
 )
 
 from zhaquirks import LocalDataCluster
@@ -192,11 +194,15 @@ def parse_weekly_schedule(value: str) -> list[tuple[int, int]]:
             )
 
         minute_of_day = int(hours) * 60 + int(minutes)
+        setpoint_hundredths = round(setpoint * 100)
 
-        if minute_of_day in transitions:
-            raise ValueError(f"Two transitions start at {time}")
+        # The valve pads a day to 6 transitions by repeating one, and Zigbee2MQTT
+        # shows them as they are: accept a repeated transition, so a schedule can
+        # be copied from Zigbee2MQTT
+        if transitions.get(minute_of_day, setpoint_hundredths) != setpoint_hundredths:
+            raise ValueError(f"Two temperatures start at {time}")
 
-        transitions[minute_of_day] = round(setpoint * 100)
+        transitions[minute_of_day] = setpoint_hundredths
 
     if not transitions:
         raise ValueError("A day schedule needs at least one transition")
@@ -224,9 +230,12 @@ class SonoffWeeklyScheduleCluster(LocalDataCluster):
     """Weekly schedule of the TRVZB, one text attribute per day.
 
     The valve follows this schedule in its Auto mode. Writing an attribute sends
-    `SetWeeklySchedule` for that day to the Thermostat cluster. The TRVZB answers
-    `GetWeeklySchedule` with `UNSUP_CLUSTER_COMMAND`, so the schedule can't be read
-    back: each attribute holds the last schedule written through this cluster.
+    `SetWeeklySchedule` for that day to the Thermostat cluster.
+
+    The TRVZB answers `GetWeeklySchedule` with `UNSUP_CLUSTER_COMMAND`, so the
+    schedule can't be requested. The valve sends its schedule on its own, as one
+    `GetWeeklyScheduleResponse` per day, after it joins and after a schedule is
+    written. `SonoffThermostatCluster` passes these responses here.
     """
 
     cluster_id: Final = 0xFBFE
@@ -297,6 +306,43 @@ class SonoffWeeklyScheduleCluster(LocalDataCluster):
             return [failures]
 
         return [[WriteAttributesStatusRecord(status=Status.SUCCESS)]]
+
+    def handle_weekly_schedule_response(self, response: Any) -> None:
+        """Keep the schedule the valve sent for one or more days."""
+        if response.mode_for_sequence != SeqMode.Heat:
+            self.debug("Ignoring a schedule that is not for heating: %s", response)
+            return
+
+        values = list(response.values)
+        # Drop the transitions the valve repeats to pad a day to 6
+        transitions = list(dict.fromkeys(zip(values[0::2], values[1::2])))
+        schedule = format_weekly_schedule(transitions)
+
+        for attr_def in self.AttributeDefs:
+            if response.day_of_week_for_sequence & (1 << attr_def.id):
+                self._update_attribute(attr_def.id, schedule)
+
+
+class SonoffThermostatCluster(CustomCluster, Thermostat):
+    """Thermostat cluster that keeps the weekly schedule the valve sends."""
+
+    def handle_cluster_request(
+        self,
+        hdr: ZCLHeader,
+        args: list[Any],
+        *,
+        dst_addressing: t.AddrMode | None = None,
+    ) -> None:
+        """Pass the valve's weekly schedule to the schedule cluster."""
+        if (
+            hdr.direction == Direction.Server_to_Client
+            and hdr.command_id
+            == Thermostat.ClientCommandDefs.get_weekly_schedule_response.id
+        ):
+            self.endpoint.sonoff_weekly_schedule.handle_weekly_schedule_response(args)
+            return
+
+        super().handle_cluster_request(hdr, args, dst_addressing=dst_addressing)
 
 
 BASE_TRVZB_QUIRK = (
@@ -433,10 +479,12 @@ TRVZB_QUIRK = (
     # The TRV-ZBT doesn't get it: Zigbee2MQTT programs its schedules with
     # Sonoff-specific schedule groups, not with SetWeeklySchedule
     .adds(SonoffWeeklyScheduleCluster)
+    .replaces(SonoffThermostatCluster)
 )
 
 for _day in SCHEDULE_DAYS:
-    # Disabled by default: they stay unknown until a schedule is written from ZHA
+    # Disabled by default: on a valve paired before this quirk, they stay unknown
+    # until the valve rejoins or a schedule is written
     TRVZB_QUIRK.sensor(
         f"weekly_schedule_{_day}",
         SonoffWeeklyScheduleCluster.cluster_id,

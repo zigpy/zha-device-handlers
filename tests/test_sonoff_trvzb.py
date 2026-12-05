@@ -54,6 +54,11 @@ def trvzb(zigpy_device_from_v2_quirk):
         ),
         # Transitions can be given in any order, and spaces don't matter
         ("  22:00/18   00:00/4.0 07:15/35 ", [(0, 400), (435, 3500), (1320, 1800)]),
+        # The valve pads a day to 6 transitions, as Zigbee2MQTT shows them
+        (
+            "00:00/16 07:00/19 10:00/16 10:00/16 17:00/19 23:00/16",
+            [(0, 1600), (420, 1900), (600, 1600), (1020, 1900), (1380, 1600)],
+        ),
     ],
 )
 def test_parse_weekly_schedule(value, expected):
@@ -70,7 +75,7 @@ def test_parse_weekly_schedule(value, expected):
             "00:00/20 01:00/20 02:00/20 03:00/20 04:00/20 05:00/20 06:00/20",
             "at most 6 transitions",
         ),
-        ("00:00/20 06:00/20 06:00/21", "Two transitions start at 06:00"),
+        ("00:00/20 06:00/20 06:00/21", "Two temperatures start at 06:00"),
         ("00:00-20", "use HH:MM/temperature"),
         ("0:00/20", "use HH:MM/temperature"),
         ("00:00/warm", "Invalid temperature"),
@@ -213,3 +218,61 @@ async def test_write_weekly_schedule_rejected(trvzb):
     assert schedule_cluster.get(SCHEDULE_ATTRS.weekly_schedule_monday.name) == (
         "00:00/19"
     )
+
+
+def _receive(trvzb, frame: str) -> None:
+    """Pass a ZCL frame from the valve to its Thermostat cluster."""
+    thermostat = trvzb.endpoints[1].thermostat
+    hdr, args = thermostat.deserialize(bytes.fromhex(frame))
+    thermostat.handle_message(hdr, args)
+
+
+async def test_schedule_pushed_by_valve(trvzb):
+    """Test that a schedule the valve sends on its own is kept, padding removed."""
+    schedule_cluster = trvzb.endpoints[1].sonoff_weekly_schedule
+
+    # The valve sends one GetWeeklyScheduleResponse per day after pairing and
+    # after a schedule is written. It pads the day to 6 transitions.
+    _receive(
+        trvzb,
+        "09 10 00"  # cluster-specific, server to client, TSN, response
+        "06"  # 6 transitions
+        "02"  # Monday
+        "01"  # heat
+        "0000 4006"  # 00:00, 16 °C
+        "a401 6c07"  # 07:00, 19 °C
+        "5802 4006"  # 10:00, 16 °C
+        "5802 4006"  # 10:00, 16 °C (padding)
+        "fc03 6c07"  # 17:00, 19 °C
+        "6405 4006",  # 23:00, 16 °C
+    )
+
+    assert (
+        schedule_cluster.get(SCHEDULE_ATTRS.weekly_schedule_monday.name)
+        == "00:00/16 07:00/19 10:00/16 17:00/19 23:00/16"
+    )
+    assert schedule_cluster.get(SCHEDULE_ATTRS.weekly_schedule_tuesday.name) is None
+
+
+async def test_schedule_pushed_for_several_days(trvzb):
+    """Test that a response for several days updates each of them."""
+    schedule_cluster = trvzb.endpoints[1].sonoff_weekly_schedule
+
+    _receive(trvzb, "09 11 00 01 41 01 0000 d007")  # Sunday and Saturday, 20 °C
+
+    assert schedule_cluster.get(SCHEDULE_ATTRS.weekly_schedule_sunday.name) == (
+        "00:00/20"
+    )
+    assert schedule_cluster.get(SCHEDULE_ATTRS.weekly_schedule_saturday.name) == (
+        "00:00/20"
+    )
+    assert schedule_cluster.get(SCHEDULE_ATTRS.weekly_schedule_monday.name) is None
+
+
+async def test_schedule_pushed_for_cooling_ignored(trvzb):
+    """Test that a schedule without the heat mode alone is ignored."""
+    schedule_cluster = trvzb.endpoints[1].sonoff_weekly_schedule
+
+    _receive(trvzb, "09 12 00 01 02 02 0000 d007")  # Monday, cool
+
+    assert schedule_cluster.get(SCHEDULE_ATTRS.weekly_schedule_monday.name) is None
