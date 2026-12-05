@@ -515,7 +515,9 @@ TRVZB_QUIRK = (
     .replaces(SonoffTimeCluster, cluster_type=ClusterType.Client)
 )
 
-for _day in SCHEDULE_DAYS:
+# Numbered from Monday: Home Assistant sorts the entities by name, so the number
+# keeps the days in order in every language
+for _number, _day in enumerate(SCHEDULE_DAYS[1:] + SCHEDULE_DAYS[:1], start=1):
     # Disabled by default: on a valve paired before this quirk, they stay unknown
     # until the valve rejoins or a schedule is written
     TRVZB_QUIRK.sensor(
@@ -523,7 +525,7 @@ for _day in SCHEDULE_DAYS:
         SonoffWeeklyScheduleCluster.cluster_id,
         initially_disabled=True,
         translation_key=f"weekly_schedule_{_day}",
-        fallback_name=f"Weekly schedule {_day.capitalize()}",
+        fallback_name=f"Weekly schedule {_number} {_day.capitalize()}",
     )
 
 TRVZB_QUIRK.add_to_registry()

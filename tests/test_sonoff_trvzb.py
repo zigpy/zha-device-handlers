@@ -15,6 +15,7 @@ from zigpy.zcl.clusters.hvac import Thermostat
 
 import zhaquirks
 from zhaquirks.sonoff.trvzb import (
+    TRVZB_QUIRK,
     CustomSonoffCluster,
     SonoffWeeklyScheduleCluster,
     format_weekly_schedule,
@@ -106,6 +107,26 @@ def test_format_weekly_schedule():
         format_weekly_schedule([(0, 1900), (390, 2150), (1320, 2000)])
         == "00:00/19 06:30/21.5 22:00/20"
     )
+
+
+def test_sensor_names_in_day_order():
+    """The sensor names sort from Monday to Sunday."""
+    names = [
+        entity.fallback_name
+        for entity in TRVZB_QUIRK.entity_metadata
+        if entity.cluster_id == SonoffWeeklyScheduleCluster.cluster_id
+    ]
+
+    assert names == [
+        "Weekly schedule 1 Monday",
+        "Weekly schedule 2 Tuesday",
+        "Weekly schedule 3 Wednesday",
+        "Weekly schedule 4 Thursday",
+        "Weekly schedule 5 Friday",
+        "Weekly schedule 6 Saturday",
+        "Weekly schedule 7 Sunday",
+    ]
+    assert sorted(names) == names
 
 
 async def test_write_weekly_schedule(trvzb):
