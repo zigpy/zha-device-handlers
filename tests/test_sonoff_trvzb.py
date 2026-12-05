@@ -231,11 +231,11 @@ async def test_schedule_pushed_by_valve(trvzb):
     """Test that a schedule the valve sends on its own is kept, padding removed."""
     schedule_cluster = trvzb.endpoints[1].sonoff_weekly_schedule
 
-    # The valve sends one GetWeeklyScheduleResponse per day after pairing and
-    # after a schedule is written. It pads the day to 6 transitions.
+    # A TRVZB (firmware 0x00001404) sent one GetWeeklyScheduleResponse per day,
+    # 38 s after it rejoined. It pads each day to 6 transitions.
     _receive(
         trvzb,
-        "09 10 00"  # cluster-specific, server to client, TSN, response
+        "19 1f 00"  # cluster-specific, server to client, TSN, response
         "06"  # 6 transitions
         "02"  # Monday
         "01"  # heat
@@ -246,10 +246,20 @@ async def test_schedule_pushed_by_valve(trvzb):
         "fc03 6c07"  # 17:00, 19 °C
         "6405 4006",  # 23:00, 16 °C
     )
+    _receive(
+        trvzb,
+        "19 24 00 06"
+        "40"  # Saturday
+        "01 0000 4006 a401 6c07 5802 6c07 5802 6c07 5802 6c07 6405 4006",
+    )
 
     assert (
         schedule_cluster.get(SCHEDULE_ATTRS.weekly_schedule_monday.name)
         == "00:00/16 07:00/19 10:00/16 17:00/19 23:00/16"
+    )
+    assert (
+        schedule_cluster.get(SCHEDULE_ATTRS.weekly_schedule_saturday.name)
+        == "00:00/16 07:00/19 10:00/19 23:00/16"
     )
     assert schedule_cluster.get(SCHEDULE_ATTRS.weekly_schedule_tuesday.name) is None
 
