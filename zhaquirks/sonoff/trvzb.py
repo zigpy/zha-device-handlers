@@ -15,6 +15,7 @@ from zigpy.zcl.foundation import (
 
 from zhaquirks import LocalDataCluster
 from zhaquirks.builder import (
+    EntityType,
     NumberDeviceClass,
     QuirkBuilder,
     UnitOfTemperature,
@@ -314,6 +315,10 @@ class SonoffWeeklyScheduleCluster(LocalDataCluster):
             return
 
         values = list(response.values)
+        if len(values) != 2 * response.num_transitions_for_sequence:
+            self.debug("Ignoring an incomplete schedule: %s", response)
+            return
+
         # Drop the transitions the valve repeats to pad a day to 6
         transitions = list(dict.fromkeys(zip(values[0::2], values[1::2])))
         schedule = format_weekly_schedule(transitions)
@@ -340,6 +345,9 @@ class SonoffThermostatCluster(CustomCluster, Thermostat):
             == Thermostat.ClientCommandDefs.get_weekly_schedule_response.id
         ):
             self.endpoint.sonoff_weekly_schedule.handle_weekly_schedule_response(args)
+            # The TRVZB disables the Default Response, other senders may not
+            if not hdr.frame_control.disable_default_response:
+                self.send_default_rsp(hdr, Status.SUCCESS)
             return
 
         super().handle_cluster_request(hdr, args, dst_addressing=dst_addressing)
@@ -484,15 +492,21 @@ TRVZB_QUIRK = (
 
 # Numbered from Monday: Home Assistant sorts the entities by name, so the number
 # keeps the days in order in every language
-for _number, _day in enumerate(SCHEDULE_DAYS[1:] + SCHEDULE_DAYS[:1], start=1):
+for _number, _attr_def in enumerate(
+    sorted(SonoffWeeklyScheduleCluster.AttributeDefs, key=lambda a: (a.id - 1) % 7),
+    start=1,
+):
     # Disabled by default: on a valve paired before this quirk, they stay unknown
     # until the valve rejoins or a schedule is written
     TRVZB_QUIRK.sensor(
-        f"weekly_schedule_{_day}",
+        _attr_def.name,
         SonoffWeeklyScheduleCluster.cluster_id,
+        entity_type=EntityType.DIAGNOSTIC,
         initially_disabled=True,
-        translation_key=f"weekly_schedule_{_day}",
-        fallback_name=f"Weekly schedule {_number} {_day.capitalize()}",
+        translation_key=_attr_def.name,
+        fallback_name=(
+            f"Weekly schedule {_number} {SCHEDULE_DAYS[_attr_def.id].capitalize()}"
+        ),
     )
 
 TRVZB_QUIRK.add_to_registry()

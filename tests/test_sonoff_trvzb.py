@@ -7,6 +7,7 @@ from zigpy.zcl import ClusterType, foundation
 from zigpy.zcl.clusters.hvac import Thermostat
 
 import zhaquirks
+from zhaquirks.builder import EntityType
 from zhaquirks.sonoff.trvzb import (
     TRVZB_QUIRK,
     CustomSonoffCluster,
@@ -103,11 +104,12 @@ def test_format_weekly_schedule():
 
 def test_sensor_names_in_day_order():
     """The sensor names sort from Monday to Sunday."""
-    names = [
-        entity.fallback_name
+    sensors = [
+        entity
         for entity in TRVZB_QUIRK.entity_metadata
         if entity.cluster_id == SonoffWeeklyScheduleCluster.cluster_id
     ]
+    names = [sensor.fallback_name for sensor in sensors]
 
     assert names == [
         "Weekly schedule 1 Monday",
@@ -119,6 +121,7 @@ def test_sensor_names_in_day_order():
         "Weekly schedule 7 Sunday",
     ]
     assert sorted(names) == names
+    assert all(sensor.entity_type == EntityType.DIAGNOSTIC for sensor in sensors)
 
 
 async def test_write_weekly_schedule(trvzb):
@@ -305,5 +308,29 @@ async def test_schedule_pushed_for_cooling_ignored(trvzb):
     schedule_cluster = trvzb.endpoints[1].sonoff_weekly_schedule
 
     _receive(trvzb, "09 12 00 01 02 02 0000 d007")  # Monday, cool
+
+    assert schedule_cluster.get(SCHEDULE_ATTRS.weekly_schedule_monday.name) is None
+
+
+async def test_schedule_pushed_default_response(trvzb):
+    """Test that a Default Response is sent only when the sender asks for one."""
+    thermostat = trvzb.endpoints[1].thermostat
+
+    with mock.patch.object(thermostat, "send_default_rsp") as send_default_rsp:
+        # The valve's frames disable the Default Response
+        _receive(trvzb, "19 1f 00 01 02 01 0000 4006")
+        send_default_rsp.assert_not_called()
+
+        _receive(trvzb, "09 11 00 01 41 01 0000 d007")
+        send_default_rsp.assert_called_once()
+        assert send_default_rsp.call_args.args[1] == foundation.Status.SUCCESS
+
+
+async def test_schedule_pushed_incomplete_ignored(trvzb):
+    """Test that a frame with fewer values than its transitions is ignored."""
+    schedule_cluster = trvzb.endpoints[1].sonoff_weekly_schedule
+
+    # 2 transitions announced, 3 values sent
+    _receive(trvzb, "19 01 00 02 02 01 0000 6c07 8601")
 
     assert schedule_cluster.get(SCHEDULE_ATTRS.weekly_schedule_monday.name) is None
