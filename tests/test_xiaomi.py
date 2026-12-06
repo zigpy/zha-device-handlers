@@ -3399,6 +3399,7 @@ async def test_vibration_agl01_device_creation(zigpy_device_from_v2_quirk):
     """Test that VibrationAGL01 is migrated using the v2 quirk registry."""
     device = _vibration_agl01_device(zigpy_device_from_v2_quirk)
     assert isinstance(device, VibrationAGL01)
+    assert device.skip_configuration
     assert (
         device.endpoints[1].power.get(PowerConfiguration.AttributeDefs.battery_size.id)
         == BatterySize.CR2032
@@ -3669,6 +3670,8 @@ async def test_vibration_motion_cluster_repeated_events_reset_timer(
     # Only one reset fires (the last timer wins).
     assert len(motion_listener.cluster_commands) == 3
     assert motion_listener.cluster_commands[2][2][0] == OFF
+
+
 async def test_mija_button_up_event(zigpy_device_from_quirk):
     """Test the Mija wireless switch sends a button_up event for every release."""
     device = zigpy_device_from_quirk(zhaquirks.xiaomi.mija.sensor_switch.MijaButton)

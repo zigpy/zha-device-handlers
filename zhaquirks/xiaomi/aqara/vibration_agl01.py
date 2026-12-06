@@ -155,6 +155,7 @@ class VibrationAGL01(CustomZigpyDevice):
 (
     QuirkBuilder(LUMI, "lumi.vibration.agl01")
     .device_class(VibrationAGL01)
+    .skip_configuration()
     .replaces(BasicCluster)
     .replaces(XiaomiPowerConfiguration)
     .adds(XiaomiVibrationConfigurationCluster)
