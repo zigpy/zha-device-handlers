@@ -242,6 +242,22 @@ async def test_unknown_attribute_rejected(strip, wire):
     assert wire == []
 
 
+async def test_empty_settings_write_is_a_noop(strip, wire):
+    """An empty update succeeds without sending RPC or changing saved settings."""
+    leds = strip.endpoints[239].in_clusters[0xFC10]
+    await leds.write_attributes({"led_mode": 2, "led_power_brightness": 25})
+    wire.clear()
+
+    result = await leds.write_attributes({})
+
+    assert result == [
+        [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]
+    ]
+    assert wire == []
+    assert leds.get("led_mode") == 2
+    assert leds.get("led_power_brightness") == 25
+
+
 async def test_reads_and_configuration_are_local(strip, wire):
     """ZHA polling never sends unsupported RPC reads or fake cluster requests."""
     leds = strip.endpoints[239].in_clusters[0xFC10]
@@ -471,6 +487,47 @@ async def test_color_picker_failed_rpc_preserves_state(palette_lights, strip):
     ):
         await light.async_turn_on(xy_color=(0.1724, 0.7468), brightness=255)
     assert light.state == before
+
+
+@pytest.mark.parametrize(
+    "method,kwargs",
+    [("async_turn_on", {"brightness": 255}), ("async_turn_off", {})],
+)
+async def test_color_picker_rejected_update_preserves_state(
+    palette_lights, strip, wire, method, kwargs
+):
+    """Surface cluster rejection without publishing or saving a successful change."""
+    light = palette_lights["led_on_color"]
+    leds = strip.endpoints[239].in_clusters[0xFC10]
+    await light.async_turn_on(xy_color=(0.7006, 0.2993), brightness=51)
+    await light.async_turn_off()
+    await light.async_turn_on(brightness=102)
+    before = light.state
+    assert before.off_brightness == 51
+    wire.clear()
+    changes = []
+    remove = light.subscribe_state(lambda event: changes.append(dict(event.state_diff)))
+    changes.clear()
+
+    async def reject_settings(build):
+        # A cluster may reject prepared values by status rather than exception.
+        build()
+        return [
+            [foundation.WriteAttributesStatusRecord(foundation.Status.INVALID_VALUE, 4)]
+        ]
+
+    try:
+        with (
+            patch.object(leds, "update_settings", side_effect=reject_settings),
+            pytest.raises(ZigbeeException),
+        ):
+            await getattr(light, method)(**kwargs)
+    finally:
+        remove()
+
+    assert light.state == before
+    assert changes == []
+    assert wire == []
 
 
 async def test_color_picker_unsubscribes_on_remove(palette_lights, strip):
