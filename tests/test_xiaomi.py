@@ -3644,3 +3644,62 @@ def test_vima_lock_unknown_report(zigpy_device_from_v2_quirk):
 
     assert basic.get(0xFFA0) is None
     listener.zha_send_event.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        bytes.fromhex("120102ffffffffff"),
+        bytearray.fromhex("120102ffffffffff"),
+        str(0x120102FFFFFFFFFF),
+        "120102ffffffffff",
+    ],
+)
+def test_vima_lock_report_forms(zigpy_device_from_v2_quirk, report):
+    """The report is decoded whether it arrives as bytes, a number or text."""
+    device = zigpy_device_from_v2_quirk(
+        "LUMI", "lumi.lock.v1", cluster_ids={1: {Basic.cluster_id: ClusterType.Server}}
+    )
+    basic = device.endpoints[1].basic
+    listener = mock.MagicMock()
+    basic.add_listener(listener)
+
+    basic._update_attribute(0xFF30, report)
+
+    assert basic.get(0xFFA0) == LockAction.Key_inserted
+    assert basic.get(0xFFA1) == 2
+    listener.zha_send_event.assert_called_once_with(
+        "key_inserted", {"key": 2, "status": 0x12, "action": 0x01}
+    )
+
+
+@pytest.mark.parametrize("report", ["not a report", b"\x12"])
+def test_vima_lock_unreadable_report(zigpy_device_from_v2_quirk, report):
+    """An unreadable report is ignored."""
+    device = zigpy_device_from_v2_quirk(
+        "LUMI", "lumi.lock.v1", cluster_ids={1: {Basic.cluster_id: ClusterType.Server}}
+    )
+    basic = device.endpoints[1].basic
+    listener = mock.MagicMock()
+    basic.add_listener(listener)
+
+    basic._update_attribute(0xFF30, report)
+
+    assert basic.get(0xFFA0) is None
+    listener.zha_send_event.assert_not_called()
+
+
+def test_vima_lock_other_attribute(zigpy_device_from_v2_quirk):
+    """Other Basic attributes are stored as usual and decode nothing."""
+    device = zigpy_device_from_v2_quirk(
+        "LUMI", "lumi.lock.v1", cluster_ids={1: {Basic.cluster_id: ClusterType.Server}}
+    )
+    basic = device.endpoints[1].basic
+    listener = mock.MagicMock()
+    basic.add_listener(listener)
+
+    basic.update_attribute(Basic.AttributeDefs.app_version.id, 5)
+
+    assert basic.get(Basic.AttributeDefs.app_version.id) == 5
+    assert basic.get(0xFFA0) is None
+    listener.zha_send_event.assert_not_called()
