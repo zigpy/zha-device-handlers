@@ -3,9 +3,10 @@
 from unittest import mock
 
 import pytest
-from zigpy.zcl import ClusterType
-from zigpy.zcl.clusters.general import MultistateInput
+from zigpy.zcl import ClusterType, foundation
+from zigpy.zcl.clusters.general import MultistateInput, PollControl
 from zigpy.zcl.clusters.security import IasZone
+from zigpy.zdo.types import NodeDescriptor
 
 from tests.common import ClusterListener
 import zhaquirks
@@ -134,3 +135,42 @@ async def test_third_reality_three_button_v2_ignores_unknown_press_type(
 
     multistate_cluster.update_attribute(0x0055, 42)
     assert listener.zha_send_event.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("model", "manufacturer_code"),
+    [
+        ("3RTHS24BZ", 0x1233),
+        ("3RTHS0224Z", 0x1407),
+        ("3RTHS0324Z", 0x1407),
+    ],
+)
+async def test_third_reality_temperature_sensor_offset_manufacturer_code(
+    zigpy_device_from_v2_quirk, model, manufacturer_code
+):
+    """Test the offsets are sent with the manufacturer code of each sensor."""
+    device = zigpy_device_from_v2_quirk(
+        "Third Reality, Inc",
+        model,
+        cluster_ids={
+            1: {
+                0xFF01: ClusterType.Server,
+                PollControl.cluster_id: ClusterType.Server,
+            }
+        },
+    )
+    device.node_desc = NodeDescriptor(manufacturer_code=manufacturer_code)
+    cluster = device.endpoints[1].in_clusters[0xFF01]
+
+    with mock.patch.object(
+        cluster.endpoint, "request", mock.AsyncMock()
+    ) as request_mock:
+        request_mock.return_value = (foundation.Status.SUCCESS, "done")
+        await cluster.write_attributes({"temperature_offset_celsius": -150})
+        await cluster.write_attributes({"humidity_offset": 200})
+
+    assert len(request_mock.mock_calls) == 2
+    for call in request_mock.mock_calls:
+        hdr, _ = foundation.ZCLHeader.deserialize(call.kwargs["data"])
+        assert hdr.frame_control.is_manufacturer_specific
+        assert hdr.manufacturer == manufacturer_code
