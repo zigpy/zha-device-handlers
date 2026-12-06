@@ -410,8 +410,10 @@ async def test_palette_off_restores_brightness_and_syncs_sliders(
     """Palette off is brightness zero; old controls and both lights stay in sync."""
     leds = strip.endpoints[239].in_clusters[0xFC10]
     light = palette_lights["led_off_color"]
-    assert light.brightness is None
-    assert light.xy_color is None
+    initial_brightness = light.brightness
+    initial_color = light.xy_color
+    assert initial_brightness is None
+    assert initial_color is None
     await light.async_turn_on(xy_color=(0.1724, 0.7468), brightness=51)
     wire.clear()
     await light.async_turn_off()
@@ -582,3 +584,76 @@ async def test_palette_black_color_can_be_restored(palette_lights, strip):
     color = light.xy_color
     await light.async_turn_on(xy_color=color, brightness=light.brightness)
     assert light.xy_color == color == (0, 0)
+
+
+async def test_color_picker_emits_only_complete_palette(palette_lights):
+    """Home Assistant must never see intermediate RGB channels or brightness."""
+    light = palette_lights["led_on_color"]
+    await light.async_turn_on(xy_color=(0.7006, 0.2993), brightness=51)
+    changes = []
+    remove = light.subscribe_state(lambda event: changes.append(dict(event.state_diff)))
+    changes.clear()  # Ignore the initial state delivered when subscribing.
+    try:
+        await light.async_turn_on(xy_color=(0.1724, 0.7468), brightness=128)
+    finally:
+        remove()
+    assert len(changes) == 1
+    assert changes[0]["brightness"] == 128
+    assert changes[0]["xy_color"] == pytest.approx((0.1724, 0.7468), abs=0.001)
+
+
+@pytest.mark.parametrize("write_fails", [False, True])
+async def test_rpc_cancellation_waits_for_inflight_fragment(strip, write_fails):
+    """A radio write surviving cancellation cannot overlap the next frame."""
+    rpc = strip.endpoints[239].shelly_rpc
+    fragment_started = asyncio.Event()
+    release_fragment = asyncio.Event()
+    sent = []
+    in_flight = []
+
+    async def write(attributes, **kwargs):
+        async def radio_write():
+            if "data" in attributes and not fragment_started.is_set():
+                fragment_started.set()
+                await release_fragment.wait()
+                if write_fails:
+                    raise ZigbeeException("Radio write failed after cancellation")
+            sent.append(attributes)
+            return [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
+
+        task = asyncio.create_task(radio_write())
+        in_flight.append(task)
+        # The TI driver's submitted AF send also survives caller cancellation.
+        return await asyncio.shield(task)
+
+    with patch.object(rpc, "write_attributes", side_effect=write):
+        first = asyncio.create_task(rpc.send_rpc("First", {"text": "x" * 100}))
+        await fragment_started.wait()
+        first.cancel()
+        second = asyncio.create_task(rpc.send_rpc("Second", {}))
+        await asyncio.sleep(0)
+        first.cancel()  # Cancellation during cleanup must also retain the lock.
+        await asyncio.sleep(0)
+        waiting_for_fragment = not first.done()
+        release_fragment.set()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        await second
+        await asyncio.gather(*in_flight, return_exceptions=True)
+
+    assert waiting_for_fragment
+    assert list(sent[0]) == ["tx_ctl"]
+    reset_index = 1 if write_fails else 2
+    if not write_fails:
+        assert list(sent[1]) == ["data"]  # Old data settles before reset.
+    assert list(sent[reset_index]) == ["tx_ctl"]
+    assert json.loads("".join(part["data"] for part in sent[reset_index + 1 :])) == {
+        "id": 1,
+        "method": "Second",
+        "params": {},
+    }
+
+
+def test_color_picker_tiny_positive_y_does_not_overflow():
+    """Finite chromaticity coordinates near the boundary remain convertible."""
+    assert xy_to_rgb((0.1, 1e-310)) == (0, 0, 100)

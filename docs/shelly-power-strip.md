@@ -22,8 +22,10 @@ are normalized independently of brightness. Night-mode settings are untouched.
 On affected Shelly firmware, RPC results cannot reliably be read over Zigbee.
 The controls remember the last settings successfully sent through ZCL; a transport
 acknowledgement does not confirm RPC application success. There is no RPC polling
-or automatic initialization write. Values start unknown until written or restored
-from Zigpy's attribute cache. Changes through another interface do not synchronize.
+or automatic initialization write. Cached settings start unknown until written or
+restored from Zigpy's attribute cache; a new palette light initially appears off
+with unknown color and brightness. Changes through another interface do not
+synchronize.
 
 The optional RGB sliders preserve the other cached channels. On the first channel
 edit, unknown peer channels become zero. The native color picker sends a complete

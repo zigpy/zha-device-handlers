@@ -37,6 +37,8 @@ from zhaquirks.shelly.wifi import (
     ShellyWiFiSetupCluster,
 )
 
+_LED_SETTINGS_UPDATED = "shelly_led_settings_updated"
+
 
 class LedMode(t.enum8):
     """LED indication modes supported by POWERSTRIP_UI."""
@@ -87,6 +89,7 @@ class ShellyPowerStripLEDCluster(LocalDataCluster):
         """Protect partial color updates, including their cached components."""
         super().__init__(*args, **kwargs)
         self._settings_lock = asyncio.Lock()
+        self._updating_cache = False
 
     async def read_attributes(
         self,
@@ -156,8 +159,15 @@ class ShellyPowerStripLEDCluster(LocalDataCluster):
             rpc = self.endpoint.in_clusters[ShellyRpcCluster.cluster_id]
             await rpc.send_rpc("POWERSTRIP_UI.SetConfig", {"config": {"leds": config}})
             if update_cache:
-                for name, value in values.items():
-                    self._update_attribute(self.attributes_by_name[name].id, value)
+                # Attribute events still update persistence and individual sliders,
+                # but color entities must see the whole palette in one state.
+                self._updating_cache = True
+                try:
+                    for name, value in values.items():
+                        self._update_attribute(self.attributes_by_name[name].id, value)
+                finally:
+                    self._updating_cache = False
+                self.emit(_LED_SETTINGS_UPDATED)
 
         return [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
 
@@ -216,11 +226,12 @@ def xy_to_rgb(xy: tuple[float, float]) -> tuple[int, int, int]:
         or x + y > 1.00001
     ):
         raise ValueError("Invalid XY color")
-    big_x, big_z = x / y, (1 - x - y) / y
+    # Peak normalization cancels luminance, so avoid dividing by a tiny y.
+    z = 1 - x - y
     linear = (
-        big_x * 1.656492 - 0.354851 - big_z * 0.255038,
-        -big_x * 0.707196 + 1.655397 + big_z * 0.036152,
-        big_x * 0.051713 - 0.121364 + big_z * 1.011530,
+        x * 1.656492 - y * 0.354851 - z * 0.255038,
+        -x * 0.707196 + y * 1.655397 + z * 0.036152,
+        x * 0.051713 - y * 0.121364 + z * 1.011530,
     )
     # Normalize before gamma correction to preserve chromaticity. Brightness
     # is controlled independently, so the strongest RGB channel is 100%.
@@ -266,6 +277,9 @@ class ShellyLEDPaletteLight(BaseLight, ZclPlatformEntity):
     def on_add(self) -> None:
         """Listen for local settings changes and release listeners on removal."""
         super().on_add()
+        self._on_remove_callbacks.append(
+            self._cluster.on_event(_LED_SETTINGS_UPDATED, self._settings_updated)
+        )
         for event_type in (
             AttributeReadEvent,
             AttributeReportedEvent,
@@ -278,7 +292,8 @@ class ShellyLEDPaletteLight(BaseLight, ZclPlatformEntity):
 
     def _settings_updated(self, event: Any) -> None:
         """Refresh both palettes when their values or the shared mode changes."""
-        self.maybe_emit_state_changed_event()
+        if not self._cluster._updating_cache:
+            self.maybe_emit_state_changed_event()
 
     async def async_turn_on(
         self,

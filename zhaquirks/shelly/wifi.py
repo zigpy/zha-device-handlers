@@ -56,15 +56,31 @@ class ShellyRpcCluster(CustomCluster):
                 for offset in range(0, len(frame), 40)
             )
             for attributes in writes:
-                result = await self.write_attributes(
-                    attributes,
-                    manufacturer=SHELLY_MANUFACTURER_CODE,
-                    # Data appends bytes: replaying an acknowledged fragment
-                    # after a lost response would corrupt the whole RPC frame.
-                    retries=0,
-                    # These attributes are transport buffers, not device state.
-                    update_cache=False,
+                write = asyncio.create_task(
+                    self.write_attributes(
+                        attributes,
+                        manufacturer=SHELLY_MANUFACTURER_CODE,
+                        # Replaying an appended fragment corrupts the frame.
+                        retries=0,
+                        # Transport buffers are not device state.
+                        update_cache=False,
+                    )
                 )
+                try:
+                    result = await asyncio.shield(write)
+                except asyncio.CancelledError:
+                    # Drivers may shield a submitted radio write. Keep the lock
+                    # until it settles, even if cancellation is requested again.
+                    while not write.done():
+                        try:
+                            await asyncio.shield(write)
+                        except asyncio.CancelledError:
+                            continue
+                        except Exception:  # Preserve the caller's cancellation.
+                            break
+                    if not write.cancelled():
+                        write.exception()  # Retrieve a transport error, if any.
+                    raise
                 if any(r.status != foundation.Status.SUCCESS for r in result[0]):
                     raise ZigbeeException(f"Shelly RPC write failed: {result}")
 
