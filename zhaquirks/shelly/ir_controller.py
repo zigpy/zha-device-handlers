@@ -17,6 +17,7 @@ from zhaquirks.shelly import SHELLY_MANUFACTURER_CODE
 from zhaquirks.shelly.wifi import (
     SHELLY_WIFI_SETUP_ENDPOINT_ID,
     ShellyCustomProfileDevice,
+    ShellyRpcCluster,
     ShellyWiFiSetupCluster,
 )
 
@@ -431,6 +432,7 @@ class ShellyIRRawCluster(CustomCluster):
 (
     QuirkBuilder("Shelly", "IR")
     .zigpy_device_class(ShellyCustomProfileDevice)
+    .replaces(ShellyRpcCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
     .replaces(ShellyWiFiSetupCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
     .replaces(ShellyIRStorageCluster, endpoint_id=SHELLY_IR_STORAGE_ENDPOINT_ID)
     .replaces(ShellyIRRawCluster, endpoint_id=SHELLY_IR_STORAGE_ENDPOINT_ID)

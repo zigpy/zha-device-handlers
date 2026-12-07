@@ -20,9 +20,13 @@ from zhaquirks.shelly.ir_controller import (
     ShellyIRStorageCluster,
 )
 from zhaquirks.shelly.wifi import (
+    SHELLY_RPC_CLUSTER_ID,
     SHELLY_WIFI_SETUP_CLUSTER_ID,
     SHELLY_WIFI_SETUP_ENDPOINT_ID,
     SHELLY_WIFI_SETUP_PROFILE_ID,
+    ShellyCustomProfileDevice,
+    ShellyRpcCluster,
+    ShellyWiFiSetupCluster,
 )
 
 zhaquirks.setup()
@@ -185,6 +189,7 @@ def test_ir_storage_cluster_replaced(zigpy_device_from_v2_quirk):
     clusters = quirked.endpoints[SHELLY_IR_STORAGE_ENDPOINT_ID].in_clusters
 
     assert isinstance(quirked, ShellyCustomProfileDevice)
+    assert isinstance(clusters[SHELLY_RPC_CLUSTER_ID], ShellyRpcCluster)
     assert isinstance(clusters[SHELLY_WIFI_SETUP_CLUSTER_ID], ShellyWiFiSetupCluster)
     assert isinstance(clusters[SHELLY_IR_STORAGE_CLUSTER_ID], ShellyIRStorageCluster)
     assert clusters[SHELLY_IR_STORAGE_CLUSTER_ID].ep_attribute == "shelly_ir_storage"
