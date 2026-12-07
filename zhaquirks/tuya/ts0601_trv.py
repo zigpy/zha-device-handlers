@@ -1199,10 +1199,8 @@ class ZONNSMARTManufCluster(TuyaManufClusterAttributes):
 
     DIRECT_MAPPED_ATTRS = {
         ZONNSMART_TEMPERATURE_ATTR: ("local_temperature", lambda value: value * 10),
-        ZONNSMART_TEMPERATURE_CALIBRATION_ATTR: (
-            "local_temperature_calibration",
-            lambda value: value * 10,
-        ),
+        # 0.1 °C steps, like the ZCL attribute
+        ZONNSMART_TEMPERATURE_CALIBRATION_ATTR: ("local_temperature_calibration", None),
         ZONNSMART_TARGET_TEMP_ATTR: (
             "occupied_heating_setpoint",
             lambda value: value * 10,
@@ -1293,6 +1291,7 @@ class ZONNSMARTThermostat(TuyaThermostatCluster):
             ZONNSMART_TARGET_TEMP_ATTR,
             lambda value: round(value / 10),
         ),
+        "local_temperature_calibration": (ZONNSMART_TEMPERATURE_CALIBRATION_ATTR, None),
     }
 
     def map_attribute(self, attribute, value):
