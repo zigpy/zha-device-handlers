@@ -52,9 +52,12 @@ class FixedName(types.Bytes):
         """
         if isinstance(value, str):
             value = value.encode()
-        name = bytes(value)[: NAME_LEN - 1]
-        if len(value) > len(name):
-            name = name.decode(errors="ignore").encode()
+        value = bytes(value)
+        cut = NAME_LEN - 1
+        # Step back over a UTF-8 character that the cut would split
+        while len(value) > cut > 0 and value[cut] & 0xC0 == 0x80:
+            cut -= 1
+        name = value[:cut]
         return super().__new__(cls, name.ljust(NAME_LEN, b"\0"))
 
     @classmethod
@@ -351,15 +354,20 @@ class ShellyIRRawCluster(CustomCluster):
     a list of signed 32-bit little-endian timings in microseconds: positive is
     a mark (carrier on), negative is a space. At most 1024 timings.
     Transmit: `begin_raw_tx` with the timing count, carrier `freq` in Hz
-    (20000..60000) and `sends` (1..10), then `raw_tx_chunk` commands (position
-    counted in timings) until all timings are sent; the device transmits once
-    the last one arrives and acknowledges every chunk with `raw_tx_chunk_ack`.
+    (20000..60000, default 38000) and `sends` (1..10, default 1; it needs
+    `freq`), then `raw_tx_chunk` commands (position counted in timings) until
+    all timings are sent; the device transmits once the last one arrives and
+    acknowledges every chunk with `raw_tx_chunk_ack`.
     Receive: with `enable_notifications` set (a persistent device setting,
     separate from `ir.raw_receive` and reset when the device leaves the
     network), the device sends `raw_signal_received` for every received signal,
-    and `read_raw_signal` reads it back in chunks as `raw_signal_data`. Every
-    chunk carries the `ts` of its `raw_signal_received`; a changed `ts` means a
-    new signal replaced the one being read.
+    and `read_raw_signal` reads it back in chunks as `raw_signal_data`. The
+    device first answers `read_raw_signal` with a Default Response and sends
+    `raw_signal_data` as a separate command with a TSN of its own, so awaiting
+    the call returns the Default Response and the data arrives as a command
+    handled by the cluster. Every chunk carries the `ts` of its
+    `raw_signal_received`; a changed `ts` means a new signal replaced the one
+    being read.
     """
 
     cluster_id = SHELLY_IR_RAW_CLUSTER_ID
@@ -389,8 +397,8 @@ class ShellyIRRawCluster(CustomCluster):
             id=0x00,
             schema={
                 "count": types.uint16_t,
-                "freq": types.uint32_t,
-                "sends": types.uint8_t,
+                "freq?": types.uint32_t,
+                "sends?": types.uint8_t,
             },
             manufacturer_code=SHELLY_MANUFACTURER_CODE,
         )

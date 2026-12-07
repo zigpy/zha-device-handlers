@@ -295,6 +295,9 @@ def test_fixed_name():
 
     assert FixedName("a" * 20) == b"a" * 15 + b"\0"
     assert FixedName("A" * 15 + "ü") == b"A" * 15 + b"\0"
+    assert FixedName("A" * 14 + "ü") == b"A" * 14 + b"\0\0"
+    assert FixedName(b"\xff" * 20) == b"\xff" * 15 + b"\0"
+    assert FixedName(b"\xffTV") == b"\xffTV".ljust(16, b"\0")
     assert FixedName("TV") == b"TV".ljust(16, b"\0")
     assert str(FixedName("TV")) == "TV"
 
@@ -304,6 +307,18 @@ def test_fixed_name():
 
     with pytest.raises(ValueError, match="too short"):
         FixedName.deserialize(b"short")
+
+
+def test_ir_raw_begin_raw_tx_optional_fields():
+    """`freq` and `sends` can be left out from the end, like the firmware allows."""
+
+    schema = ShellyIRRawCluster.ServerCommandDefs.begin_raw_tx.schema
+
+    assert schema(count=5).serialize() == b"\x05\x00"
+    assert schema(count=5, freq=38000).serialize() == b"\x05\x00\x70\x94\x00\x00"
+    assert schema(count=5, freq=38000, sends=2).serialize() == (
+        b"\x05\x00\x70\x94\x00\x00\x02"
+    )
 
 
 def test_ir_storage_server_commands_wire_format():
