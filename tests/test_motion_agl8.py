@@ -223,3 +223,59 @@ async def test_aqara_fp300_configuration_survives_read_failure(
         side_effect=TimeoutError,
     ):
         await device.apply_custom_configuration()
+
+
+async def test_fp300_ai_options_write(zigpy_device_from_v2_quirk):
+    """The FP300 AI options are manufacturer uint8 values, 0 off and 1 on."""
+    device = zigpy_device_from_v2_quirk(AQARA, "lumi.sensor_occupy.agl8")
+    manu_cluster = device.endpoints[1].aqara_fp300_manu
+    manu_cluster._write_attributes = mock.AsyncMock(
+        return_value=[
+            [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]
+        ]
+    )
+
+    await manu_cluster.write_attributes(
+        {
+            AqaraFP300ManuCluster.AttributeDefs.ai_interference_source_selfidentification.name: (
+                1
+            )
+        }
+    )
+
+    assert len(manu_cluster._write_attributes.mock_calls) == 1
+    call = manu_cluster._write_attributes.mock_calls[0]
+    assert call.kwargs["manufacturer"] == 0x115F
+    [written] = call.args[0]
+    assert written.attrid == 0x015E
+    assert written.value.type == foundation.DataTypeId.uint8
+    assert written.value.value == 1
+    manu_cluster._write_attributes.reset_mock()
+    await manu_cluster.write_attributes(
+        {
+            AqaraFP300ManuCluster.AttributeDefs.ai_interference_source_selfidentification.name: (
+                0
+            )
+        }
+    )
+
+    assert len(manu_cluster._write_attributes.mock_calls) == 1
+    call = manu_cluster._write_attributes.mock_calls[0]
+    assert call.kwargs["manufacturer"] == 0x115F
+    [written] = call.args[0]
+    assert written.attrid == 0x015E
+    assert written.value.type == foundation.DataTypeId.uint8
+    assert written.value.value == 0
+    manu_cluster._write_attributes.reset_mock()
+    await manu_cluster.write_attributes(
+        {AqaraFP300ManuCluster.AttributeDefs.ai_sensitivity_adaptive.name: (1)}
+    )
+
+    assert len(manu_cluster._write_attributes.mock_calls) == 1
+    call = manu_cluster._write_attributes.mock_calls[0]
+    assert call.kwargs["manufacturer"] == 0x115F
+    [written] = call.args[0]
+    assert written.attrid == 0x015D
+    assert written.value.type == foundation.DataTypeId.uint8
+    assert written.value.value == 1
+    manu_cluster._write_attributes.reset_mock()
