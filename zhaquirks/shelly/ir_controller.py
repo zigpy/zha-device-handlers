@@ -348,9 +348,12 @@ class ShellyIRRawCluster(CustomCluster):
     (20000..60000) and `sends` (1..10), then `raw_tx_chunk` commands (position
     counted in timings) until all timings are sent; the device transmits once
     the last one arrives and acknowledges every chunk with `raw_tx_chunk_ack`.
-    Receive: with `enable_notifications` set (the device's `ir.raw_receive`
-    config), the device sends `raw_signal_received` for every received signal,
-    and `read_raw_signal` reads it back in chunks as `raw_signal_data`.
+    Receive: with `enable_notifications` set (a persistent device setting,
+    separate from `ir.raw_receive` and reset when the device leaves the
+    network), the device sends `raw_signal_received` for every received signal,
+    and `read_raw_signal` reads it back in chunks as `raw_signal_data`. Every
+    chunk carries the `ts` of its `raw_signal_received`; a changed `ts` means a
+    new signal replaced the one being read.
     """
 
     cluster_id = SHELLY_IR_RAW_CLUSTER_ID
@@ -416,7 +419,11 @@ class ShellyIRRawCluster(CustomCluster):
         )
         raw_signal_data = ZCLCommandDef(
             id=0x12,
-            schema={"position": types.uint16_t, "data": types.Bytes},
+            schema={
+                "position": types.uint16_t,
+                "ts": types.uint32_t,
+                "data": types.Bytes,
+            },
             manufacturer_code=SHELLY_MANUFACTURER_CODE,
         )
 
