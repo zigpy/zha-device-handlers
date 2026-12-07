@@ -43,20 +43,26 @@ NAME_LEN = 16
 
 
 class FixedName(types.Bytes):
-    """NUL-padded, fixed-size `char[16]` name field (not length-prefixed)."""
+    """NUL-terminated, NUL-padded `char[16]` name field (not length-prefixed)."""
 
     def __new__(cls, value: str | bytes = b"") -> FixedName:
-        """Pad or truncate the value to the fixed size."""
+        """Pad the value to the fixed size, truncating it to keep a final NUL.
+
+        A name is cut at 15 bytes, back to a UTF-8 character boundary.
+        """
         if isinstance(value, str):
             value = value.encode()
-        return super().__new__(cls, bytes(value)[:NAME_LEN].ljust(NAME_LEN, b"\0"))
+        name = bytes(value)[: NAME_LEN - 1]
+        if len(value) > len(name):
+            name = name.decode(errors="ignore").encode()
+        return super().__new__(cls, name.ljust(NAME_LEN, b"\0"))
 
     @classmethod
     def deserialize(cls, data: bytes) -> tuple[FixedName, bytes]:
         """Consume exactly one name field."""
         if len(data) < NAME_LEN:
             raise ValueError(f"Data is too short to contain a name: {data!r}")
-        return cls(data[:NAME_LEN]), data[NAME_LEN:]
+        return bytes.__new__(cls, data[:NAME_LEN]), data[NAME_LEN:]
 
     def __str__(self) -> str:
         """Return the name without the NUL padding."""
@@ -318,8 +324,7 @@ class ShellyIRStorageCluster(CustomCluster):
             id=0x12,
             schema={
                 "total": types.uint8_t,
-                "count": types.uint8_t,
-                "entries": types.List[CodeListEntry],
+                "entries": types.LVList[CodeListEntry, types.uint8_t],
             },
             manufacturer_code=SHELLY_MANUFACTURER_CODE,
         )
@@ -391,7 +396,7 @@ class ShellyIRRawCluster(CustomCluster):
         )
         raw_tx_chunk = ZCLCommandDef(
             id=0x01,
-            schema={"position": types.uint16_t, "data": types.Bytes},
+            schema={"position": types.uint16_t, "data": types.List[types.int32s]},
             manufacturer_code=SHELLY_MANUFACTURER_CODE,
         )
         cancel_raw_tx = ZCLCommandDef(
@@ -423,7 +428,7 @@ class ShellyIRRawCluster(CustomCluster):
             schema={
                 "position": types.uint16_t,
                 "ts": types.uint32_t,
-                "data": types.Bytes,
+                "data": types.List[types.int32s],
             },
             manufacturer_code=SHELLY_MANUFACTURER_CODE,
         )

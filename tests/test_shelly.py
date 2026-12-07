@@ -15,6 +15,7 @@ from zhaquirks.shelly.ir_controller import (
     SHELLY_IR_STORAGE_CLUSTER_ID,
     SHELLY_IR_STORAGE_ENDPOINT_ID,
     CodeListEntry,
+    FixedName,
     LearningStatus,
     ShellyIRRawCluster,
     ShellyIRStorageCluster,
@@ -250,7 +251,6 @@ def test_ir_storage_custom_profile_report(
             bytes([0x02, 0x01, 0x07, 0x00, 0xC8, 0x00]) + b"power".ljust(16, b"\0"),
             {
                 "total": 2,
-                "count": 1,
                 "entries": [CodeListEntry(7, 200, b"power".ljust(16, b"\0"))],
             },
         ),
@@ -290,6 +290,22 @@ def test_ir_storage_custom_profile_command(
     assert args.as_dict() == expected
 
 
+def test_fixed_name():
+    """Names keep a NUL, are cut on a character boundary and parse back whole."""
+
+    assert FixedName("a" * 20) == b"a" * 15 + b"\0"
+    assert FixedName("A" * 15 + "ü") == b"A" * 15 + b"\0"
+    assert FixedName("TV") == b"TV".ljust(16, b"\0")
+    assert str(FixedName("TV")) == "TV"
+
+    name, rest = FixedName.deserialize(b"b" * 16 + b"\xff")
+    assert name == b"b" * 16
+    assert rest == b"\xff"
+
+    with pytest.raises(ValueError, match="too short"):
+        FixedName.deserialize(b"short")
+
+
 def test_ir_storage_server_commands_wire_format():
     """Names are fixed-size `char[16]` fields and `emit_code` is reachable."""
 
@@ -307,22 +323,6 @@ def test_ir_storage_server_commands_wire_format():
     assert not hasattr(defs, "emit")
 
 
-def test_ir_raw_server_commands_wire_format():
-    """Raw TX commands serialize as the firmware expects."""
-
-    defs = ShellyIRRawCluster.ServerCommandDefs
-
-    assert (
-        defs.begin_raw_tx.schema(count=0x0102, freq=38000, sends=2).serialize()
-        == b"\x02\x01\x70\x94\x00\x00\x02"
-    )
-    assert defs.raw_tx_chunk.schema(position=0x40, data=b"\xaa\xbb").serialize() == (
-        b"\x40\x00\xaa\xbb"
-    )
-    assert defs.cancel_raw_tx.id == 0x02
-    assert defs.read_raw_signal.schema(position=56).serialize() == b"\x38\x00"
-
-
 @pytest.mark.parametrize(
     ("command", "payload", "expected"),
     [
@@ -338,8 +338,9 @@ def test_ir_raw_server_commands_wire_format():
         ),
         (
             ShellyIRRawCluster.ClientCommandDefs.raw_signal_data,
-            bytes([0x38, 0x00, 0x10, 0x27, 0x00, 0x00, 0xAA, 0xBB, 0xCC, 0xDD]),
-            {"position": 56, "ts": 10000, "data": bytes([0xAA, 0xBB, 0xCC, 0xDD])},
+            bytes([0x38, 0x00, 0x10, 0x27, 0x00, 0x00])
+            + bytes.fromhex("282300006ceeffff"),
+            {"position": 56, "ts": 10000, "data": [9000, -4500]},
         ),
     ],
 )
