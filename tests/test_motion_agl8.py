@@ -223,3 +223,27 @@ async def test_aqara_fp300_configuration_survives_read_failure(
         side_effect=TimeoutError,
     ):
         await device.apply_custom_configuration()
+
+
+async def test_fp300_spatial_learning_write(zigpy_device_from_v2_quirk):
+    """Spatial learning is started by writing uint8 1 to attribute 0x0157."""
+    device = zigpy_device_from_v2_quirk(AQARA, "lumi.sensor_occupy.agl8")
+    manu_cluster = device.endpoints[1].aqara_fp300_manu
+    manu_cluster._write_attributes = mock.AsyncMock(
+        return_value=[
+            [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]
+        ]
+    )
+
+    await manu_cluster.write_attributes(
+        {AqaraFP300ManuCluster.AttributeDefs.spatial_learning.name: (1)}
+    )
+
+    assert len(manu_cluster._write_attributes.mock_calls) == 1
+    call = manu_cluster._write_attributes.mock_calls[0]
+    assert call.kwargs["manufacturer"] == 0x115F
+    [written] = call.args[0]
+    assert written.attrid == 0x0157
+    assert written.value.type == foundation.DataTypeId.uint8
+    assert written.value.value == 1
+    manu_cluster._write_attributes.reset_mock()
