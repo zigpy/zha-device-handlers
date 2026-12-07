@@ -16,8 +16,10 @@ from zigpy.zcl.foundation import (
 from zhaquirks.builder import (
     BinarySensorDeviceClass,
     EntityType,
+    NumberDeviceClass,
     QuirkBuilder,
     ReportingConfig,
+    UnitOfTime,
 )
 from zhaquirks.const import BatterySize
 from zhaquirks.xiaomi import (
@@ -101,6 +103,13 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
             manufacturer_code=0x115F,
         )
 
+        pir_detection_interval: Final = ZCLAttributeDef(
+            id=0x014F,
+            type=t.uint16_t,
+            access="rwp",
+            manufacturer_code=0x115F,
+        )
+
 
 (
     QuirkBuilder("Aqara", "lumi.sensor_occupy.agl8")
@@ -131,6 +140,18 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
         entity_type=EntityType.DIAGNOSTIC,
         initially_disabled=True,
         fallback_name="Motion",
+    )
+    .number(
+        attribute_name=AqaraFP300ManuCluster.AttributeDefs.pir_detection_interval.name,
+        cluster_id=AqaraFP300ManuCluster.cluster_id,
+        device_class=NumberDeviceClass.DURATION,
+        entity_type=EntityType.CONFIG,
+        min_value=2,
+        max_value=300,
+        step=1,
+        unit=UnitOfTime.SECONDS,
+        translation_key="pir_detection_interval",
+        fallback_name="PIR detection interval",
     )
     .add_to_registry()
 )
