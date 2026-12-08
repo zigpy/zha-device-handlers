@@ -1106,6 +1106,74 @@ async def test_ts1201_send_freq_and_repeats(zs06, params, freq, num):
     await task
 
 
+@pytest.mark.parametrize(
+    ("learn", "study"), [(True, b'{"study":0}'), (False, b'{"study":1}')]
+)
+async def test_ts1201_learn_with_positional_args(zs06, learn, study):
+    """Test IRLearn takes its field positionally.
+
+    ZHA's cluster command service passes the `args` of a call this way.
+    """
+    control = zs06.endpoints[1].zosung_ircontrol
+
+    await control.IRLearn(learn)
+    command_id, args = sent_commands(zs06.endpoints[1].request, control)[-1]
+    assert command_id == control.ServerCommandDefs.data.id
+    assert args.data == study
+
+
+async def test_ts1201_data_command_with_keyword_args(zs06):
+    """Test the raw data command takes its field by keyword, as ZHA's `params`."""
+    control = zs06.endpoints[1].zosung_ircontrol
+
+    await control.data(data=t.Bytes(b'{"study":1}'))
+    command_id, args = sent_commands(zs06.endpoints[1].request, control)[-1]
+    assert command_id == control.ServerCommandDefs.data.id
+    assert args.data == b'{"study":1}'
+
+
+@pytest.mark.parametrize(
+    ("args", "freq", "num"),
+    [
+        (("AAAA",), 38000, 1),
+        (("AAAA", 37000, 2), 37000, 3),
+        # longer than a ZCL character string can be
+        (("A" * 400,), 38000, 1),
+    ],
+)
+async def test_ts1201_send_with_positional_args(zs06, args, freq, num):
+    """Test IRSend takes its fields positionally, as ZHA's `args` passes them."""
+    control = zs06.endpoints[1].zosung_ircontrol
+    transmit = zs06.endpoints[1].zosung_irtransmit
+
+    expected = ir_msg(args[0], freq=freq, num=num)
+    task = asyncio.create_task(control.IRSend(*args))
+    await wait_for_announcement(transmit, 1)
+
+    seq = last_announced_seq(transmit)
+    assert await pull_ir_msg(transmit, seq, len(expected)) == expected
+    confirm_sent(transmit, seq)
+    rsp = await task
+    assert rsp.status == foundation.Status.SUCCESS
+
+
+@pytest.mark.parametrize(
+    ("command_name", "args", "kwargs"),
+    [
+        ("IRLearn", (), {}),
+        ("IRSend", (), {}),
+        ("IRSend", (), {"freq": 37000}),
+    ],
+)
+async def test_ts1201_command_without_required_field(zs06, command_name, args, kwargs):
+    """Test a command missing its required field is refused, not sent."""
+    control = zs06.endpoints[1].zosung_ircontrol
+
+    with pytest.raises(ValueError, match="is required"):
+        await getattr(control, command_name)(*args, **kwargs)
+    assert zs06.endpoints[1].request.await_count == 0
+
+
 def test_ts1201_send_freq_and_repeats_are_optional():
     """Test ZHA can issue IRSend with only a code."""
     schema = zhaquirks.tuya.ts1201.ZosungIRControl.ServerCommandDefs.IRSend.schema
