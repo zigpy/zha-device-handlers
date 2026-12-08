@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from typing import Any, Final
 
-from zigpy.quirks.v2.homeassistant import PERCENTAGE, EntityType, UnitOfTime
+from zha.units import PERCENTAGE, UnitOfTime
 import zigpy.types as t
 from zigpy.zcl.clusters.homeautomation import MeasurementType
+from zigpy.zcl.clusters.smartenergy import Metering
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
 from zhaquirks import LocalDataCluster
+from zhaquirks.builder import EntityFilter, EntityType
 from zhaquirks.tuya import (
     TuyaLocalCluster,
     TuyaZBElectricalMeasurement,
@@ -370,6 +372,21 @@ pj_1203a_base_quirk = (
     .adds(MatSeePlusElectricalMeasurementTotal, endpoint_id=ENDPOINT_ID_TOTAL)
     .adds(MatSeePlusMetering)
     .adds(MatSeePlusMetering, endpoint_id=ENDPOINT_ID_CT_B)
+    # The meter does not report instantaneous demand, so remove ZHA's default
+    # sensor for it rather than rely on the attribute being unsupported, which
+    # cached attribute values can override
+    .removes_entity(
+        EntityFilter(
+            endpoint_id=ENDPOINT_ID_CT_A,
+            cluster_id=Metering.cluster_id,
+            translation_key="instantaneous_demand",
+        ),
+        EntityFilter(
+            endpoint_id=ENDPOINT_ID_CT_B,
+            cluster_id=Metering.cluster_id,
+            translation_key="instantaneous_demand",
+        ),
+    )
     .adds(MatSeePlusLocalConfig)
     # Metering attributes
     .tuya_dp(
@@ -398,12 +415,12 @@ pj_1203a_base_quirk = (
     .tuya_dp_attribute(
         dp_id=101,
         attribute_name=TuyaMatSeePlusManufCluster.POWER_A,
-        type=t.uint32_t_be,
+        type=t.uint32_t,
     )
     .tuya_dp_attribute(
         dp_id=105,
         attribute_name=TuyaMatSeePlusManufCluster.POWER_B,
-        type=t.uint32_t_be,
+        type=t.uint32_t,
     )
     .tuya_dp_attribute(
         dp_id=102,
@@ -471,7 +488,7 @@ pj_1203a_base_quirk = (
     .tuya_number(
         dp_id=129,
         attribute_name="reporting_interval",
-        type=t.uint32_t_be,
+        type=t.uint32_t,
         unit=UnitOfTime.SECONDS,
         min_value=10,
         max_value=60,
@@ -483,7 +500,7 @@ pj_1203a_base_quirk = (
     .tuya_number(
         dp_id=122,
         attribute_name="ac_frequency_coefficient",
-        type=t.uint32_t_be,
+        type=t.uint32_t,
         unit=PERCENTAGE,
         min_value=0,
         max_value=200,
@@ -497,7 +514,7 @@ pj_1203a_base_quirk = (
     .tuya_number(
         dp_id=116,
         attribute_name="voltage_coefficient",
-        type=t.uint32_t_be,
+        type=t.uint32_t,
         unit=PERCENTAGE,
         min_value=0,
         max_value=200,
@@ -511,7 +528,7 @@ pj_1203a_base_quirk = (
     .tuya_number(
         dp_id=119,
         attribute_name="current_summ_delivered_coefficient_a",
-        type=t.uint32_t_be,
+        type=t.uint32_t,
         unit=PERCENTAGE,
         min_value=0,
         max_value=200,
@@ -525,7 +542,7 @@ pj_1203a_base_quirk = (
     .tuya_number(
         dp_id=125,
         attribute_name="current_summ_delivered_coefficient_b",
-        type=t.uint32_t_be,
+        type=t.uint32_t,
         unit=PERCENTAGE,
         min_value=0,
         max_value=200,
@@ -539,7 +556,7 @@ pj_1203a_base_quirk = (
     .tuya_number(
         dp_id=127,
         attribute_name="current_summ_received_coefficient_a",
-        type=t.uint32_t_be,
+        type=t.uint32_t,
         unit=PERCENTAGE,
         min_value=0,
         max_value=200,
@@ -553,7 +570,7 @@ pj_1203a_base_quirk = (
     .tuya_number(
         dp_id=128,
         attribute_name="current_summ_received_coefficient_b",
-        type=t.uint32_t_be,
+        type=t.uint32_t,
         unit=PERCENTAGE,
         min_value=0,
         max_value=200,
@@ -567,7 +584,7 @@ pj_1203a_base_quirk = (
     .tuya_number(
         dp_id=118,
         attribute_name="power_coefficient_a",
-        type=t.uint32_t_be,
+        type=t.uint32_t,
         unit=PERCENTAGE,
         min_value=0,
         max_value=200,
@@ -581,7 +598,7 @@ pj_1203a_base_quirk = (
     .tuya_number(
         dp_id=124,
         attribute_name="power_coefficient_b",
-        type=t.uint32_t_be,
+        type=t.uint32_t,
         unit=PERCENTAGE,
         min_value=0,
         max_value=200,
@@ -595,7 +612,7 @@ pj_1203a_base_quirk = (
     .tuya_number(
         dp_id=117,
         attribute_name="current_coefficient_a",
-        type=t.uint32_t_be,
+        type=t.uint32_t,
         unit=PERCENTAGE,
         min_value=0,
         max_value=200,
@@ -609,7 +626,7 @@ pj_1203a_base_quirk = (
     .tuya_number(
         dp_id=123,
         attribute_name="current_coefficient_b",
-        type=t.uint32_t_be,
+        type=t.uint32_t,
         unit=PERCENTAGE,
         min_value=0,
         max_value=200,

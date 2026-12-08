@@ -1,8 +1,16 @@
 """Tests for Tuya quirks."""
 
-import pytest
-from zigpy.zcl import foundation
+from unittest import mock
 
+import pytest
+from zha.application import Platform
+from zha.quirks import DEVICE_REGISTRY
+import zigpy.zcl
+from zigpy.zcl import foundation
+from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
+from zigpy.zcl.clusters.smartenergy import Metering
+
+from tests.zha_helpers import join_device_from_diagnostics, zha_gateway
 import zhaquirks
 import zhaquirks.tuya
 
@@ -279,10 +287,6 @@ async def test_matseeplus_electrical_and_metering(
 async def test_matseeplus_unsupported_attributes(zigpy_device_from_v2_quirk):
     """Test that unsupported attributes are properly marked to prevent entity creation."""
     quirked = zigpy_device_from_v2_quirk("_TZE204_81yrt3lo", "TS0601")
-
-    # Import cluster unsupported attribute IDs
-    from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
-    from zigpy.zcl.clusters.smartenergy import Metering
 
     ac_frequency_id = ElectricalMeasurement.AttributeDefs.ac_frequency.id
     active_power_id = ElectricalMeasurement.AttributeDefs.active_power.id
@@ -664,3 +668,41 @@ async def test_matseeplus_late_flow_zero_power_deferral(
         assert ep1_electrical.get("active_power") == 900
         assert ep2_electrical.get("active_power") == 600
         assert ep3_electrical.get("total_active_power") == 1500  # 900 + 600
+
+
+async def test_matseeplus_no_instantaneous_demand_entities():
+    """Test that no instantaneous demand sensors are created on the CT endpoints.
+
+    The meter does not report instantaneous demand. Marking the attribute as
+    unsupported is not enough on its own, because cached attribute values can
+    restore it, so the quirk also removes ZHA's default entity for it. The
+    unsupported flag is ignored here to check that the entity is still removed.
+    """
+    add_unsupported_attribute = zigpy.zcl.Cluster.add_unsupported_attribute
+
+    def keep_instantaneous_demand(self, attr, *args, **kwargs):
+        if self.cluster_id == Metering.cluster_id and attr in (
+            Metering.AttributeDefs.instantaneous_demand.id,
+            Metering.AttributeDefs.instantaneous_demand.name,
+        ):
+            return None
+        return add_unsupported_attribute(self, attr, *args, **kwargs)
+
+    with mock.patch.object(
+        zigpy.zcl.Cluster, "add_unsupported_attribute", keep_instantaneous_demand
+    ):
+        async with zha_gateway() as gateway:
+            device = await join_device_from_diagnostics(
+                gateway, "tuya-ts0601-tze204-81yrt3lo.json", DEVICE_REGISTRY
+            )
+
+            sensors = {
+                entity.unique_id.removeprefix(f"{device.ieee}-"): entity
+                for entity in device.platform_entities.values()
+                if entity.PLATFORM == Platform.SENSOR
+            }
+
+            for ep_id in (1, 2):
+                assert f"{ep_id}-{Metering.cluster_id}" not in sensors
+                # The other metering sensors on the same cluster are kept
+                assert f"{ep_id}-{Metering.cluster_id}-summation_delivered" in sensors
