@@ -1,8 +1,11 @@
 """Tuya Power Meter."""
 
+from typing import Final
+
 import zigpy.types as t
 from zigpy.zcl.clusters.general import LevelControl, OnOff
 from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
+from zigpy.zcl.foundation import ZCLAttributeDef
 
 from zhaquirks.builder import (
     PERCENTAGE,
@@ -33,15 +36,21 @@ def multi_dp_to_power(data: bytes) -> int:
     """Convert DP data to power value."""
     # Support negative power readings
     # From https://github.com/Koenkk/zigbee2mqtt/issues/18603#issuecomment-2277697295
-    power = data[7] | (data[6] << 8)
-    if power > 0x7FFF:
-        power = (0x999A - power) * -1
+    # The power field is 3 bytes. Two negative encodings exist and their
+    # ranges do not overlap: 0x800000..0x99999A is offset by 0x99999A,
+    # above that is 24 bit two's complement.
+    power = data[7] | (data[6] << 8) | (data[5] << 16)
+    if power > 0x99999A:
+        power -= 0x1000000
+    elif power >= 0x800000:
+        power -= 0x99999A
     return power
 
 
 def multi_dp_to_current(data: bytes) -> int:
     """Convert DP data to current value."""
-    return data[4] | (data[3] << 8)
+    # The current field is 3 bytes (milliamps)
+    return data[4] | (data[3] << 8) | (data[2] << 16)
 
 
 def multi_dp_to_voltage(data: bytes) -> int:
@@ -51,6 +60,18 @@ def multi_dp_to_voltage(data: bytes) -> int:
 
 class Tuya3PhaseElectricalMeasurement(ElectricalMeasurement, TuyaLocalCluster):
     """Tuya Electrical Measurement cluster."""
+
+    class AttributeDefs(ElectricalMeasurement.AttributeDefs):
+        """Attribute definitions."""
+
+        # The Tuya datapoints carry 24 bit phase current and power, wider
+        # than the ZCL types these attributes use elsewhere
+        rms_current: Final = ZCLAttributeDef(id=0x0508, type=t.uint32_t)
+        active_power: Final = ZCLAttributeDef(id=0x050B, type=t.int32s)
+        rms_current_ph_b: Final = ZCLAttributeDef(id=0x0908, type=t.uint32_t)
+        active_power_ph_b: Final = ZCLAttributeDef(id=0x090B, type=t.int32s)
+        rms_current_ph_c: Final = ZCLAttributeDef(id=0x0A08, type=t.uint32_t)
+        active_power_ph_c: Final = ZCLAttributeDef(id=0x0A0B, type=t.int32s)
 
     _CONSTANT_ATTRIBUTES = {
         ElectricalMeasurement.AttributeDefs.ac_current_multiplier.id: 1,
