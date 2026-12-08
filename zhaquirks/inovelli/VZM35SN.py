@@ -43,7 +43,9 @@ from zhaquirks.inovelli.builder import InovelliQuirkBuilder
     .inovelli_double_tap_down_level()
     # switch entities
     .inovelli_invert_switch()
-    .inovelli_smart_bulb_mode()
+    .inovelli_smart_bulb_mode(
+        attribute_name=InovelliVZM35SNCluster.AttributeDefs.smart_fan_mode.name
+    )
     .inovelli_smart_fan_mode()
     .inovelli_double_tap_up_enabled()
     .inovelli_double_tap_down_enabled()
