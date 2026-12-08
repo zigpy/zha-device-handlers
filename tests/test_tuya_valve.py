@@ -243,3 +243,183 @@ async def test_giex_03_quirk(zigpy_device_from_v2_quirk, model, manuf):
         assert status == [
             foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
         ]
+
+
+async def test_water_meter_no_valve_quirk(zigpy_device_from_v2_quirk):
+    """Test the TS0601 ultrasonic water meter without a valve."""
+
+    device = zigpy_device_from_v2_quirk("_TZE284_ajlu4cud", "TS0601")
+    tuya_cluster = device.endpoints[1].tuya_manufacturer
+
+    def datapoint(dp_id: int, dp_type: int, payload: bytes) -> bytes:
+        return bytes([dp_id, dp_type]) + len(payload).to_bytes(2, "big") + payload
+
+    def report(*datapoints: bytes) -> bytes:
+        return b"\x09\x01\x02\x00" + bytes([len(datapoints)]) + b"".join(datapoints)
+
+    hdr, data = tuya_cluster.deserialize(
+        report(
+            datapoint(1, 0x02, (26482).to_bytes(4, "big")),
+            datapoint(5, 0x05, b"\x18\x00"),
+            datapoint(16, 0x02, (25023165).to_bytes(4, "big")),
+            datapoint(22, 0x02, (1810).to_bytes(4, "big")),
+            datapoint(26, 0x02, (369).to_bytes(4, "big")),
+        )
+    )
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+
+    assert tuya_cluster.get("water_consumed") == 26.482
+    assert tuya_cluster.get("faults") == "empty_pipe_alarm,transducer_alarm"
+    assert tuya_cluster.get("meter_id") == "00000025023165"
+    assert device.endpoints[1].temperature.get("measured_value") == 1810
+    assert tuya_cluster.get("voltage") == 3.69
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (0, "no_alarm"),
+        (24, "empty_pipe_alarm,transducer_alarm"),  # bitmap decoded little endian
+        (256, "battery_alarm"),
+        (b"\x18\x00", "empty_pipe_alarm,transducer_alarm"),  # already big endian
+    ],
+)
+def test_water_meter_faults(value, expected):
+    """Test the fault bitmap decoding."""
+
+    assert zhaquirks.tuya.tuya_valve.water_meter_faults(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (25023165, "00000025023165"),
+        (b"00000025023165", "00000025023165"),
+        (bytes.fromhex("00000025023165"), "00000025023165"),
+    ],
+)
+def test_water_meter_id(value, expected):
+    """Test the meter serial decoding."""
+
+    assert zhaquirks.tuya.tuya_valve.water_meter_id(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (26482, 26.482),
+        (b"\x00\x00\x67\x72", 26.482),
+    ],
+)
+def test_water_meter_consumption(value, expected):
+    """Test the total consumption decoding."""
+
+    assert zhaquirks.tuya.tuya_valve.water_meter_consumption(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (b"\x00\x00\x00\x00\x00\x00\x15\xba", 5.562),  # bytes 4..7 of a full buffer
+        (b"\x00\x00\x15\xba", 5.562),  # short payload: read it as a number
+        (5562, 5.562),
+    ],
+)
+def test_water_meter_buffer_consumption(value, expected):
+    """Test the month and day counter decoding."""
+
+    assert zhaquirks.tuya.tuya_valve.water_meter_buffer_consumption(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (b"\x00\x00\x00\x1d", 0.029),  # first 4 bytes
+        (b"\x00\x00\x00\x1d\xff\xff\xff\xff", 0.029),  # trailing bytes ignored
+        (29, 0.029),
+    ],
+)
+def test_water_meter_head_consumption(value, expected):
+    """Test the reverse flow and flow rate decoding."""
+
+    assert zhaquirks.tuya.tuya_valve.water_meter_head_consumption(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (24, "empty_pipe_alarm,transducer_alarm"),
+        (256, "battery_alarm"),
+        (0x180000, "empty_pipe_alarm,transducer_alarm"),  # 32 bit mask, byte swapped
+        (b"\x18\x00", "empty_pipe_alarm,transducer_alarm"),
+    ],
+)
+def test_water_meter_faults_payloads(value, expected):
+    """Test the fault bitmap decoding for every payload shape."""
+
+    assert zhaquirks.tuya.tuya_valve.water_meter_faults(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (25023165, "00000025023165"),
+        (b"00000025023165", "00000025023165"),
+        (bytes.fromhex("00000025023165"), "00000025023165"),
+        (b"\x00\x00", ""),  # padding only
+    ],
+)
+def test_water_meter_id_payloads(value, expected):
+    """Test the meter serial decoding for every payload shape."""
+
+    assert zhaquirks.tuya.tuya_valve.water_meter_id(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (369, 3.69),
+        (b"\x00\x00\x01\x71", 3.69),
+    ],
+)
+def test_water_meter_voltage(value, expected):
+    """Test the supply voltage decoding."""
+
+    assert zhaquirks.tuya.tuya_valve.water_meter_voltage(value) == expected
+
+
+async def test_water_meter_valve_quirk(zigpy_device_from_v2_quirk):
+    """Test the TS0601 ultrasonic water meter with a valve."""
+
+    device = zigpy_device_from_v2_quirk("_TZE284_vuwtqx0t", "TS0601")
+    tuya_cluster = device.endpoints[1].tuya_manufacturer
+
+    def datapoint(dp_id: int, dp_type: int, payload: bytes) -> bytes:
+        return bytes([dp_id, dp_type]) + len(payload).to_bytes(2, "big") + payload
+
+    def report(*datapoints: bytes) -> bytes:
+        return b"\x09\x01\x02\x00" + bytes([len(datapoints)]) + b"".join(datapoints)
+
+    monthly = (5924).to_bytes(4, "big").rjust(8, b"\x00")
+    hdr, data = tuya_cluster.deserialize(
+        report(
+            datapoint(1, 0x02, (57246).to_bytes(4, "big")),
+            datapoint(2, 0x00, monthly),
+            datapoint(5, 0x05, b"\x18\x00"),
+            datapoint(13, 0x01, b"\x01"),
+            datapoint(14, 0x01, b"\x00"),
+            datapoint(16, 0x02, (25133816).to_bytes(4, "big")),
+            datapoint(22, 0x02, (600).to_bytes(4, "big")),
+            datapoint(26, 0x02, (368).to_bytes(4, "big")),
+        )
+    )
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+
+    assert tuya_cluster.get("water_consumed") == 57.246
+    assert tuya_cluster.get("month_consumption") == 5.924
+    assert tuya_cluster.get("faults") == "empty_pipe_alarm,transducer_alarm"
+    assert device.endpoints[1].on_off.get("on_off") == 1
+    assert tuya_cluster.get("auto_clean") == 0
+    assert tuya_cluster.get("meter_id") == "00000025133816"
+    assert device.endpoints[1].temperature.get("measured_value") == 600
+    assert tuya_cluster.get("voltage") == 3.68
