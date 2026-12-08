@@ -65,6 +65,7 @@ def zigpy_gpd(MockAppController):
         application_id=ApplicationID.SrcID,
         src_id=SrcID(0x01700001),
     )
+    gpd.extra_commissioning_payload = b""
     gpd.device_id = DeviceID.OnOffSwitch
     gpd.commands = [
         GPDCommandID.Toggle,
@@ -130,24 +131,58 @@ def test_green_power_quirk_builder_no_match(zigpy_gpd):
     assert not hasattr(zigpy_gpd, QUIRK_REGISTRY_ENTRY_ATTR)
 
 
-def test_green_power_quirk_builder_ieee_prefix(MockAppController):
+def test_green_power_quirk_builder_ieee_starts_with(MockAppController):
     """Test matching an IEEE-addressed GPD by address prefix."""
     gpd = ZigpyGreenPowerDevice(
         MockAppController,
         application_id=ApplicationID.IEEE,
         ieee=EUI64.convert("04:cd:15:00:11:22:33:44"),
     )
+    gpd.extra_commissioning_payload = b""
 
     registry = DeviceRegistry()
 
     entry = (
         GreenPowerQuirkBuilder(registry=registry)
-        .ieee_prefix("04:cd:15")
+        .ieee_starts_with("04:cd:15")
         .friendly_name(manufacturer="Acme", model="Switch")
         .add_to_registry()
     )
 
     assert registry.match_green_power_entry(gpd) is entry
+
+
+def test_green_power_quirk_builder_extra_commissioning_payload_starts_with(zigpy_gpd):
+    """Test matching the data trailing the commissioning payload by prefix."""
+    registry = DeviceRegistry()
+
+    default_entry = (
+        GreenPowerQuirkBuilder(registry=registry)
+        .applies_to(device_id=DeviceID.OnOffSwitch)
+        .friendly_name(manufacturer="Acme", model="Switch")
+        .add_to_registry()
+    )
+    extra_entry = (
+        GreenPowerQuirkBuilder(registry=registry)
+        .applies_to(device_id=DeviceID.OnOffSwitch)
+        .extra_commissioning_payload_starts_with(b"qerh7pox@GP0001")
+        .friendly_name(manufacturer="Acme", model="Switch with extra data")
+        .add_to_registry()
+    )
+
+    assert registry.match_green_power_entry(zigpy_gpd) is default_entry
+
+    zigpy_gpd.extra_commissioning_payload = b"qerh7pox@GP0001\xcb"
+    assert registry.match_green_power_entry(zigpy_gpd) is extra_entry
+
+    zigpy_gpd.extra_commissioning_payload = b"qerh7pox@GP0001"
+    assert registry.match_green_power_entry(zigpy_gpd) is extra_entry
+
+    zigpy_gpd.extra_commissioning_payload = b"qerh7pox"
+    assert registry.match_green_power_entry(zigpy_gpd) is None
+
+    zigpy_gpd.extra_commissioning_payload = None
+    assert registry.match_green_power_entry(zigpy_gpd) is None
 
 
 def test_green_power_quirk_builder_requires_criteria():
