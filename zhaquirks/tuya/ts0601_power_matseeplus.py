@@ -24,6 +24,9 @@ ENDPOINT_ID_CT_A = 1
 ENDPOINT_ID_CT_B = 2
 ENDPOINT_ID_TOTAL = 3
 
+CHILD_DEVICE_CT_A = "a"
+CHILD_DEVICE_CT_B = "b"
+
 
 class TuyaEnergyFlow(t.enum8):
     """Energy flow direction attribute values."""
@@ -365,6 +368,24 @@ class TuyaMatSeePlusManufCluster(TuyaMCUCluster):
 pj_1203a_base_quirk = (
     TuyaQuirkBuilder()
     .tuya_enchantment()
+    # Each CT clamp is a sub device, named after the A and B labels on the meter,
+    # so its readings and settings are told apart from the other clamp's. The
+    # total, voltage and frequency describe the whole meter and stay on the main
+    # device.
+    .child_device(
+        CHILD_DEVICE_CT_A,
+        endpoint_id=ENDPOINT_ID_CT_A,
+        translation_key="channel",
+        translation_placeholders={"index": "A"},
+        fallback_name="Channel A",
+    )
+    .child_device(
+        CHILD_DEVICE_CT_B,
+        endpoint_id=ENDPOINT_ID_CT_B,
+        translation_key="channel",
+        translation_placeholders={"index": "B"},
+        fallback_name="Channel B",
+    )
     .adds_endpoint(ENDPOINT_ID_CT_B)
     .adds_endpoint(ENDPOINT_ID_TOTAL)
     .adds(MatSeePlusElectricalMeasurement)
@@ -472,16 +493,18 @@ pj_1203a_base_quirk = (
         MatSeePlusLocalConfig.AttributeDefs.late_energy_flow_a.name,
         MatSeePlusLocalConfig.cluster_id,
         entity_type=EntityType.DIAGNOSTIC,
-        translation_key="late_energy_flow_a",
-        fallback_name="Late energy flow A",
+        child_device_id=CHILD_DEVICE_CT_A,
+        translation_key="late_energy_flow",
+        fallback_name="Late energy flow",
         initially_disabled=True,
     )
     .switch(
         MatSeePlusLocalConfig.AttributeDefs.late_energy_flow_b.name,
         MatSeePlusLocalConfig.cluster_id,
         entity_type=EntityType.DIAGNOSTIC,
-        translation_key="late_energy_flow_b",
-        fallback_name="Late energy flow B",
+        child_device_id=CHILD_DEVICE_CT_B,
+        translation_key="late_energy_flow",
+        fallback_name="Late energy flow",
         initially_disabled=True,
     )
     # Device configuration attributes
@@ -493,6 +516,7 @@ pj_1203a_base_quirk = (
         min_value=10,
         max_value=60,
         step=1,
+        child_device_id=None,
         translation_key="reporting_interval",
         fallback_name="Reporting interval",
         entity_type=EntityType.CONFIG,
@@ -506,6 +530,7 @@ pj_1203a_base_quirk = (
         max_value=200,
         step=0.1,
         multiplier=0.1,
+        child_device_id=None,
         translation_key="calibrate_ac_frequency",
         fallback_name="Calibrate AC frequency",
         entity_type=EntityType.CONFIG,
@@ -520,6 +545,7 @@ pj_1203a_base_quirk = (
         max_value=200,
         step=0.1,
         multiplier=0.1,
+        child_device_id=None,
         translation_key="calibrate_voltage",
         fallback_name="Calibrate voltage",
         entity_type=EntityType.CONFIG,
@@ -534,8 +560,9 @@ pj_1203a_base_quirk = (
         max_value=200,
         step=0.1,
         multiplier=0.1,
-        translation_key="calibrate_summ_delivered_a",
-        fallback_name="Calibrate summation delivered A",
+        child_device_id=CHILD_DEVICE_CT_A,
+        translation_key="calibrate_summ_delivered",
+        fallback_name="Calibrate summation delivered",
         entity_type=EntityType.CONFIG,
         initially_disabled=True,
     )
@@ -548,8 +575,9 @@ pj_1203a_base_quirk = (
         max_value=200,
         step=0.1,
         multiplier=0.1,
-        translation_key="calibrate_summ_delivered_b",
-        fallback_name="Calibrate summation delivered B",
+        child_device_id=CHILD_DEVICE_CT_B,
+        translation_key="calibrate_summ_delivered",
+        fallback_name="Calibrate summation delivered",
         entity_type=EntityType.CONFIG,
         initially_disabled=True,
     )
@@ -562,8 +590,9 @@ pj_1203a_base_quirk = (
         max_value=200,
         step=0.1,
         multiplier=0.1,
-        translation_key="calibrate_summ_received_a",
-        fallback_name="Calibrate summation received A",
+        child_device_id=CHILD_DEVICE_CT_A,
+        translation_key="calibrate_summ_received",
+        fallback_name="Calibrate summation received",
         entity_type=EntityType.CONFIG,
         initially_disabled=True,
     )
@@ -576,8 +605,9 @@ pj_1203a_base_quirk = (
         max_value=200,
         step=0.1,
         multiplier=0.1,
-        translation_key="calibrate_summ_received_b",
-        fallback_name="Calibrate summation received B",
+        child_device_id=CHILD_DEVICE_CT_B,
+        translation_key="calibrate_summ_received",
+        fallback_name="Calibrate summation received",
         entity_type=EntityType.CONFIG,
         initially_disabled=True,
     )
@@ -590,8 +620,9 @@ pj_1203a_base_quirk = (
         max_value=200,
         step=0.1,
         multiplier=0.1,
-        translation_key="calibrate_power_a",
-        fallback_name="Calibrate power A",
+        child_device_id=CHILD_DEVICE_CT_A,
+        translation_key="calibrate_power",
+        fallback_name="Calibrate power",
         entity_type=EntityType.CONFIG,
         initially_disabled=True,
     )
@@ -604,8 +635,9 @@ pj_1203a_base_quirk = (
         max_value=200,
         step=0.1,
         multiplier=0.1,
-        translation_key="calibrate_power_b",
-        fallback_name="Calibrate power B",
+        child_device_id=CHILD_DEVICE_CT_B,
+        translation_key="calibrate_power",
+        fallback_name="Calibrate power",
         entity_type=EntityType.CONFIG,
         initially_disabled=True,
     )
@@ -618,8 +650,9 @@ pj_1203a_base_quirk = (
         max_value=200,
         step=0.1,
         multiplier=0.1,
-        translation_key="calibrate_current_a",
-        fallback_name="Calibrate current A",
+        child_device_id=CHILD_DEVICE_CT_A,
+        translation_key="calibrate_current",
+        fallback_name="Calibrate current",
         entity_type=EntityType.CONFIG,
         initially_disabled=True,
     )
@@ -632,8 +665,9 @@ pj_1203a_base_quirk = (
         max_value=200,
         step=0.1,
         multiplier=0.1,
-        translation_key="calibrate_current_b",
-        fallback_name="Calibrate current B",
+        child_device_id=CHILD_DEVICE_CT_B,
+        translation_key="calibrate_current",
+        fallback_name="Calibrate current",
         entity_type=EntityType.CONFIG,
         initially_disabled=True,
     )
@@ -655,16 +689,18 @@ pj_1203a_base_quirk = (
         MatSeePlusLocalConfig.AttributeDefs.late_energy_flow_a.name,
         MatSeePlusLocalConfig.cluster_id,
         entity_type=EntityType.DIAGNOSTIC,
-        translation_key="late_energy_flow_a",
-        fallback_name="Late energy flow A",
+        child_device_id=CHILD_DEVICE_CT_A,
+        translation_key="late_energy_flow",
+        fallback_name="Late energy flow",
         initially_disabled=False,
     )
     .switch(
         MatSeePlusLocalConfig.AttributeDefs.late_energy_flow_b.name,
         MatSeePlusLocalConfig.cluster_id,
         entity_type=EntityType.DIAGNOSTIC,
-        translation_key="late_energy_flow_b",
-        fallback_name="Late energy flow B",
+        child_device_id=CHILD_DEVICE_CT_B,
+        translation_key="late_energy_flow",
+        fallback_name="Late energy flow",
         initially_disabled=False,
     )
     .add_to_registry(replacement_cluster=TuyaMatSeePlusManufCluster)

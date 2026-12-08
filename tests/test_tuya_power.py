@@ -706,3 +706,79 @@ async def test_matseeplus_no_instantaneous_demand_entities():
                 assert f"{ep_id}-{Metering.cluster_id}" not in sensors
                 # The other metering sensors on the same cluster are kept
                 assert f"{ep_id}-{Metering.cluster_id}-summation_delivered" in sensors
+
+
+async def test_matseeplus_child_devices():
+    """Test that each CT clamp is a child device with its own entities.
+
+    The total, voltage, frequency and settings for the whole meter stay on the
+    main device, and every entity keeps its unique ID.
+    """
+    async with zha_gateway() as gateway:
+        device = await join_device_from_diagnostics(
+            gateway, "tuya-ts0601-tze204-81yrt3lo.json", DEVICE_REGISTRY
+        )
+
+        assert {
+            child.id: (
+                child.endpoint_ids,
+                child.translation_key,
+                dict(child.translation_placeholders),
+                child.fallback_name,
+            )
+            for child in device.child_devices.values()
+        } == {
+            "a": (frozenset({1}), "channel", {"index": "A"}, "Channel A"),
+            "b": (frozenset({2}), "channel", {"index": "B"}, "Channel B"),
+        }
+
+        entities = {
+            entity.unique_id.removeprefix(f"{device.ieee}-"): entity
+            for entity in device.platform_entities.values()
+            if entity.PLATFORM != Platform.VIRTUAL
+        }
+        child_ids = {
+            unique_id: None if entity.child_device is None else entity.child_device.id
+            for unique_id, entity in entities.items()
+        }
+
+        assert child_ids == {
+            # Whole meter
+            "1-0-lqi": None,
+            "1-0-rssi": None,
+            "1-25-firmware_update": None,
+            "1-reporting_interval": None,
+            "1-voltage_coefficient": None,
+            "1-ac_frequency_coefficient": None,
+            "3-2820-rms_voltage": None,
+            "3-2820-ac_frequency": None,
+            # CT A
+            "1-2820": "a",
+            "1-2820-rms_current": "a",
+            "1-2820-power_factor": "a",
+            "1-1794-summation_delivered": "a",
+            "1-power_coefficient_a": "a",
+            "1-current_coefficient_a": "a",
+            "1-current_summ_delivered_coefficient_a": "a",
+            "1-current_summ_received_coefficient_a": "a",
+            "1-late_energy_flow_a": "a",
+            # CT B
+            "2-2820": "b",
+            "2-2820-rms_current": "b",
+            "2-2820-power_factor": "b",
+            "2-1794-summation_delivered": "b",
+            "1-power_coefficient_b": "b",
+            "1-current_coefficient_b": "b",
+            "1-current_summ_delivered_coefficient_b": "b",
+            "1-current_summ_received_coefficient_b": "b",
+            "1-late_energy_flow_b": "b",
+        }
+
+        # The child device names the clamp, so both share entity names
+        for clamp in ("a", "b"):
+            assert entities[f"1-power_coefficient_{clamp}"].fallback_name == (
+                "Calibrate power"
+            )
+            assert entities[f"1-late_energy_flow_{clamp}"].translation_key == (
+                "late_energy_flow"
+            )
