@@ -1,8 +1,11 @@
 """Tuya Power Meter."""
 
+from typing import Final
+
 import zigpy.types as t
 from zigpy.zcl.clusters.general import LevelControl, OnOff
 from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
+from zigpy.zcl.foundation import ZCLAttributeDef
 
 from zhaquirks.builder import (
     PERCENTAGE,
@@ -29,19 +32,31 @@ def dp_to_power(data: bytes) -> int:
     return power
 
 
+# The phase power is a 24 bit field. Meters send negative power in one of two
+# encodings, whose ranges don't overlap, so both can be decoded:
+#   0x000000..0x7FFFFF  positive
+#   0x800000..0x99999A  0x99999A - |power|, e.g. 0x999986 is -20 W
+#                       (https://github.com/Koenkk/zigbee2mqtt/issues/18603)
+#   0x99999B..0xFFFFFF  two's complement, e.g. 0xFFFFF7 is -9 W
+#                       (https://github.com/Koenkk/zigbee-herdsman-converters/pull/13544)
+NEGATIVE_POWER_OFFSET = 0x99999A
+NEGATIVE_POWER_THRESHOLD = 0x800000
+
+
 def multi_dp_to_power(data: bytes) -> int:
     """Convert DP data to power value."""
-    # Support negative power readings
-    # From https://github.com/Koenkk/zigbee2mqtt/issues/18603#issuecomment-2277697295
-    power = data[7] | (data[6] << 8)
-    if power > 0x7FFF:
-        power = (0x999A - power) * -1
+    power = data[7] | (data[6] << 8) | (data[5] << 16)
+    if power > NEGATIVE_POWER_OFFSET:
+        power -= 0x1000000
+    elif power >= NEGATIVE_POWER_THRESHOLD:
+        power -= NEGATIVE_POWER_OFFSET
     return power
 
 
 def multi_dp_to_current(data: bytes) -> int:
     """Convert DP data to current value."""
-    return data[4] | (data[3] << 8)
+    # 24 bit field in mA, so currents above 65.535 A don't wrap
+    return data[4] | (data[3] << 8) | (data[2] << 16)
 
 
 def multi_dp_to_voltage(data: bytes) -> int:
@@ -51,6 +66,28 @@ def multi_dp_to_voltage(data: bytes) -> int:
 
 class Tuya3PhaseElectricalMeasurement(ElectricalMeasurement, TuyaLocalCluster):
     """Tuya Electrical Measurement cluster."""
+
+    class AttributeDefs(ElectricalMeasurement.AttributeDefs):
+        """Attribute definitions, with the phase current and power widened to 32 bit.
+
+        The meters report them as 24 bit values (see `multi_dp_to_current` and
+        `multi_dp_to_power`), which don't fit the 16 bit ZCL types once read back.
+        """
+
+        rms_current: Final = ZCLAttributeDef(id=0x0508, type=t.uint32_t, access="rp")
+        rms_current_ph_b: Final = ZCLAttributeDef(
+            id=0x0908, type=t.uint32_t, access="rp"
+        )
+        rms_current_ph_c: Final = ZCLAttributeDef(
+            id=0x0A08, type=t.uint32_t, access="rp"
+        )
+        active_power: Final = ZCLAttributeDef(id=0x050B, type=t.int32s, access="rp")
+        active_power_ph_b: Final = ZCLAttributeDef(
+            id=0x090B, type=t.int32s, access="rp"
+        )
+        active_power_ph_c: Final = ZCLAttributeDef(
+            id=0x0A0B, type=t.int32s, access="rp"
+        )
 
     _CONSTANT_ATTRIBUTES = {
         ElectricalMeasurement.AttributeDefs.ac_current_multiplier.id: 1,
