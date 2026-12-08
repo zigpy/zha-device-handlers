@@ -15,7 +15,7 @@ from zigpy.zcl.clusters.general import OnOff
 from zigpy.zcl.foundation import ZCLHeader
 from zigpy.zgp.types import ApplicationID, DeviceID, GPDCommandID, SrcID
 
-from tests.common import ClusterListener
+from tests.common import ButtonEventRecorder, ClusterListener
 import zhaquirks
 from zhaquirks.const import (
     BUTTON_1,
@@ -1071,3 +1071,35 @@ def test_hue_tap_buttons(MockAppController, command_id, suffix):
         (event.unique_id.rsplit("-", 1)[-1], event.triggered.event_type)
         for event in events
     ] == [(suffix, ButtonEventType.PRESS_START)]
+
+
+@pytest.mark.parametrize("count", range(1, 6))
+async def test_rwl022_counted_button_events(zigpy_device_from_quirk, count):
+    """Report one completed gesture with its count after the native edges."""
+    device = DEVICE_REGISTRY.resolve(
+        zigpy_device_from_quirk(PhilipsRWL022, apply_quirk=False)
+    )
+    recorder = await ButtonEventRecorder.create(device)
+    cluster = device.endpoints[1].in_clusters[PhilipsRwlRemoteCluster.cluster_id]
+    queue = ManuallyFiredButtonPressQueue()
+    cluster.button_press_queue[1] = queue
+
+    for _ in range(count):
+        cluster.handle_cluster_request(ZCLHeader(), [1, 0, 0, 0, 0])
+        cluster.handle_cluster_request(ZCLHeader(), [1, 0, 2, 0, 0])
+
+    assert (
+        recorder.pop()
+        == [
+            ("button_toggle", "press_start"),
+            ("button_toggle", "press_end"),
+        ]
+        * count
+    )
+    queue.fire()
+    if count == 1:
+        assert recorder.pop() == [("button_toggle", "single_press")]
+    else:
+        assert recorder.pop() == [
+            ("button_toggle", "multi_press", {"press_count": count})
+        ]
