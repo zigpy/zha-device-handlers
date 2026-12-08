@@ -389,6 +389,60 @@ async def test_ts0601_multi_gang_switch_other_layouts(
             assert type(switch.endpoints[ep_id].on_off) is OnOff
 
 
+@pytest.mark.parametrize(
+    "manufacturer",
+    ("_TZE200_wunufsil", "_TZE200_vhy3iakz", "_TZE200_k6jhsr0q"),
+)
+async def test_zs_tyg3_backlight_is_dp16(zigpy_device_from_v2_quirk, manufacturer):
+    """Test the ZS-TYG3-SM backlight is read and written as the boolean DP 16.
+
+    Regression test for https://github.com/zigpy/zha-device-handlers/issues/5935:
+    these models were given the Moes cluster, which sends the backlight to the
+    DP 15 enum and drops their DP 16 reports.
+    """
+    switch = zigpy_device_from_v2_quirk(
+        manufacturer,
+        "TS0601",
+        cluster_ids=_ts0601_switch_clusters(),
+    )
+    tuya_cluster = switch.endpoints[1].tuya_manufacturer
+
+    # a DP 16 "backlight on" report sets the backlight attribute
+    hdr, data = tuya_cluster.deserialize(b"\x09\x01\x02\x00\x01\x10\x01\x00\x01\x01")
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+    assert tuya_cluster.get("backlight") == t.Bool.true
+
+    async def async_success(*args, **kwargs):
+        return foundation.Status.SUCCESS
+
+    # writing the backlight attribute sends DP 16 as a boolean datapoint
+    with mock.patch.object(
+        tuya_cluster.endpoint, "request", side_effect=async_success
+    ) as m1:
+        (status,) = await tuya_cluster.write_attributes({"backlight": False})
+        await wait_for_zigpy_tasks()
+        m1.assert_called_with(
+            cluster=0xEF00,
+            sequence=mock.ANY,
+            data=mock.ANY,
+            command_id=0,
+            timeout=5,
+            expect_reply=False,
+            use_ieee=False,
+            ask_for_ack=None,
+            priority=None,
+            retries=None,
+            retry_delay=None,
+            aps_encryption=False,
+        )
+        sent = m1.call_args.kwargs["data"]
+        # tsn-prefixed set_data for DP 0x10, type bool, value off
+        assert sent[5:] == b"\x10\x01\x00\x01\x00"
+        assert status == [
+            foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
+        ]
+
+
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_switch.TuyaSingleSwitchTI,))
 async def test_singleswitch_requests(zigpy_device_from_quirk, quirk):
     """Test tuya single switch."""

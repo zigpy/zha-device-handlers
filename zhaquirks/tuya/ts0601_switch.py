@@ -28,6 +28,7 @@ from zhaquirks.tuya.mcu import (
     TuyaOnOff,
     TuyaOnOffManufCluster,
     TuyaOnOffNM,
+    ZSTYG3SwitchManufCluster,
 )
 
 
@@ -255,7 +256,6 @@ def _add_gangs(
 (
     _add_gangs(
         QuirkBuilder("_TZE200_g1ib5ldv", "TS0601")
-        .applies_to("_TZE200_wunufsil", "TS0601")
         .applies_to("_TZE200_nkjintbl", "TS0601")
         .applies_to("_TZE204_wvovwe9h", "TS0601"),
         gangs=2,
@@ -294,9 +294,7 @@ def _add_gangs(
 # 3 gangs
 (
     _add_gangs(
-        QuirkBuilder("_TZE200_tz32mtza", "TS0601").applies_to(
-            "_TZE200_vhy3iakz", "TS0601"
-        ),
+        QuirkBuilder("_TZE200_tz32mtza", "TS0601"),
         gangs=3,
         onoff_cluster=TuyaOnOff,
     )
@@ -333,9 +331,9 @@ def _add_gangs(
 # 4 gangs
 (
     _add_gangs(
-        QuirkBuilder("_TZE200_aqnazj70", "TS0601")
-        .applies_to("_TZE200_1ozguk6x", "TS0601")
-        .applies_to("_TZE200_k6jhsr0q", "TS0601"),
+        QuirkBuilder("_TZE200_aqnazj70", "TS0601").applies_to(
+            "_TZE200_1ozguk6x", "TS0601"
+        ),
         gangs=4,
         onoff_cluster=TuyaOnOff,
     )
@@ -431,3 +429,36 @@ def _add_gangs(
     .replaces(TuyaOnOffManufCluster)
     .add_to_registry()
 )
+
+
+def _zs_tyg3_switch(
+    manufacturer: str, gangs: int
+) -> None:  # fmt: skip
+    """Register a ZS-TYG3-SM touch switch.
+
+    These models switch the backlight with DP 16 as a boolean, so they get
+    ZSTYG3SwitchManufCluster with a backlight switch instead of the Moes
+    DP 15 backlight mode select.
+    """
+    (
+        _add_gangs(
+            QuirkBuilder(manufacturer, "TS0601"),
+            gangs=gangs,
+            onoff_cluster=TuyaOnOff,
+        )
+        .replaces(ZSTYG3SwitchManufCluster)
+        .exposes_feature(TUYA_PLUG_MANUFACTURER)
+        .switch(
+            attribute_name="backlight",
+            cluster_id=TuyaOnOffManufCluster.cluster_id,
+            translation_key="backlight",
+            fallback_name="Backlight",
+        )
+        .add_to_registry()
+    )
+
+
+# ZS-TYG3-SM touch switches: backlight is the boolean DP 16
+_zs_tyg3_switch("_TZE200_wunufsil", gangs=2)
+_zs_tyg3_switch("_TZE200_vhy3iakz", gangs=3)
+_zs_tyg3_switch("_TZE200_k6jhsr0q", gangs=4)
