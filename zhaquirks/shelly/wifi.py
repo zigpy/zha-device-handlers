@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+from typing import Any
+
 from zigpy.device import ResponseKey
+from zigpy.exceptions import ZigbeeException
 import zigpy.types as t
 from zigpy.zcl import foundation
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
@@ -24,6 +29,60 @@ class ShellyRpcCluster(CustomCluster):
     cluster_id = SHELLY_RPC_CLUSTER_ID
     name = "Shelly RPC"
     ep_attribute = "shelly_rpc"
+
+    def __init__(self, *args, **kwargs):
+        """Serialize complete frames for the device's single receive buffer."""
+        super().__init__(*args, **kwargs)
+        self._rpc_lock = asyncio.Lock()
+
+    async def send_rpc(self, method: str, params: dict[str, Any]) -> None:
+        """Send a Shelly RPC frame, checking transport acknowledgements only.
+
+        Shelly firmware cannot reliably return RPC results over Zigbee. Do not
+        read RxCtl/Data here or interpret ZCL success as RPC application success.
+        ASCII escaping makes character counts equal UTF-8 byte counts, including
+        for non-ASCII parameters. Small chunks avoid APS fragmentation.
+        """
+        frame = json.dumps(
+            {"id": 1, "method": method, "params": params},
+            ensure_ascii=True,
+            allow_nan=False,
+            separators=(",", ":"),
+        )
+        async with self._rpc_lock:
+            writes = [{"tx_ctl": len(frame)}]
+            writes.extend(
+                {"data": frame[offset : offset + 40]}
+                for offset in range(0, len(frame), 40)
+            )
+            for attributes in writes:
+                write = asyncio.create_task(
+                    self.write_attributes(
+                        attributes,
+                        manufacturer=SHELLY_MANUFACTURER_CODE,
+                        # Replaying an appended fragment corrupts the frame.
+                        retries=0,
+                        # Transport buffers are not device state.
+                        update_cache=False,
+                    )
+                )
+                try:
+                    result = await asyncio.shield(write)
+                except asyncio.CancelledError:
+                    # Drivers may shield a submitted radio write. Keep the lock
+                    # until it settles, even if cancellation is requested again.
+                    while not write.done():
+                        try:
+                            await asyncio.shield(write)
+                        except asyncio.CancelledError:
+                            continue
+                        except Exception:  # Preserve the caller's cancellation.
+                            break
+                    if not write.cancelled():
+                        write.exception()  # Retrieve a transport error, if any.
+                    raise
+                if any(r.status != foundation.Status.SUCCESS for r in result[0]):
+                    raise ZigbeeException(f"Shelly RPC write failed: {result}")
 
     class AttributeDefs(BaseAttributeDefs):
         """Shelly RPC attribute definitions."""
@@ -146,7 +205,7 @@ class ShellyCustomProfileDevice(CustomZigpyDevice):
         return hdr, rsp_key
 
 
-# Models with a quirk of their own (Presence) add the same device class and
+# Models with a quirk of their own add the same device class and
 # clusters there, as ZHA applies a single quirk per model.
 (
     QuirkBuilder("Shelly", "1PM")
@@ -167,7 +226,6 @@ class ShellyCustomProfileDevice(CustomZigpyDevice):
     .applies_to("Shelly", "Plug C")
     .applies_to("Shelly", "Plug C PM")
     .applies_to("Shelly", "Plug US")
-    .applies_to("Shelly", "Power Strip")
     .applies_to("Shelly", "Power Strip US")
     .zigpy_device_class(ShellyCustomProfileDevice)
     .replaces(ShellyRpcCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
