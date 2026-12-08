@@ -223,3 +223,56 @@ async def test_aqara_fp300_configuration_survives_read_failure(
         side_effect=TimeoutError,
     ):
         await device.apply_custom_configuration()
+
+
+async def test_fp300_target_distance_write(zigpy_device_from_v2_quirk):
+    """Target distance is reported as uint32 centimeters, and tracking is started with uint8 1."""
+    device = zigpy_device_from_v2_quirk(AQARA, "lumi.sensor_occupy.agl8")
+    manu_cluster = device.endpoints[1].aqara_fp300_manu
+    manu_cluster._write_attributes = mock.AsyncMock(
+        return_value=[
+            [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]
+        ]
+    )
+
+    await manu_cluster.write_attributes(
+        {AqaraFP300ManuCluster.AttributeDefs.track_target_distance.name: (1)}
+    )
+
+    assert len(manu_cluster._write_attributes.mock_calls) == 1
+    call = manu_cluster._write_attributes.mock_calls[0]
+    assert call.kwargs["manufacturer"] == 0x115F
+    [written] = call.args[0]
+    assert written.attrid == 0x0198
+    assert written.value.type == foundation.DataTypeId.uint8
+    assert written.value.value == 1
+    manu_cluster._write_attributes.reset_mock()
+
+
+async def test_aqara_fp300_target_distance_report(zigpy_device_from_v2_quirk):
+    """A manufacturer report of 0x015F carries centimeters as a uint32."""
+    device = zigpy_device_from_v2_quirk(AQARA, "lumi.sensor_occupy.agl8")
+    manu_cluster = device.endpoints[1].aqara_fp300_manu
+    schema = foundation.GENERAL_COMMANDS[
+        foundation.GeneralCommand.Report_Attributes
+    ].schema
+    report = schema(
+        attribute_reports=[
+            foundation.Attribute(
+                attrid=0x015F,
+                value=foundation.TypeValue(
+                    foundation.DataTypeId.uint32, t.uint32_t(250)
+                ),
+            )
+        ]
+    )
+    header = foundation.ZCLHeader.general(
+        tsn=1,
+        command_id=foundation.GeneralCommand.Report_Attributes,
+        manufacturer=0x115F,
+        direction=foundation.Direction.Server_to_Client,
+    )
+    hdr, args = manu_cluster.deserialize(header.serialize() + report.serialize())
+    manu_cluster.handle_message(hdr, args)
+
+    assert manu_cluster.get(0x015F) == 250

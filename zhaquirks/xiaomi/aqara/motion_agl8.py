@@ -18,6 +18,9 @@ from zhaquirks.builder import (
     EntityType,
     QuirkBuilder,
     ReportingConfig,
+    SensorDeviceClass,
+    SensorStateClass,
+    UnitOfLength,
 )
 from zhaquirks.const import BatterySize
 from zhaquirks.xiaomi import (
@@ -101,6 +104,20 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
             manufacturer_code=0x115F,
         )
 
+        target_distance: Final = ZCLAttributeDef(
+            id=0x015F,
+            type=t.uint32_t,
+            access="rp",
+            manufacturer_code=0x115F,
+        )
+
+        track_target_distance: Final = ZCLAttributeDef(
+            id=0x0198,
+            type=t.uint8_t,
+            access="w",
+            manufacturer_code=0x115F,
+        )
+
 
 (
     QuirkBuilder("Aqara", "lumi.sensor_occupy.agl8")
@@ -131,6 +148,26 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
         entity_type=EntityType.DIAGNOSTIC,
         initially_disabled=True,
         fallback_name="Motion",
+    )
+    .sensor(
+        attribute_name=AqaraFP300ManuCluster.AttributeDefs.target_distance.name,
+        cluster_id=AqaraFP300ManuCluster.cluster_id,
+        device_class=SensorDeviceClass.DISTANCE,
+        state_class=SensorStateClass.MEASUREMENT,
+        unit=UnitOfLength.METERS,
+        divisor=100,
+        suggested_display_precision=2,
+        entity_type=EntityType.DIAGNOSTIC,
+        translation_key="target_distance",
+        fallback_name="Target distance",
+    )
+    .write_attr_button(
+        attribute_name=AqaraFP300ManuCluster.AttributeDefs.track_target_distance.name,
+        attribute_value=1,
+        cluster_id=AqaraFP300ManuCluster.cluster_id,
+        entity_type=EntityType.DIAGNOSTIC,
+        translation_key="track_target_distance",
+        fallback_name="Track target distance",
     )
     .add_to_registry()
 )
