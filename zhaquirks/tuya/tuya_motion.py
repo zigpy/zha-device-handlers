@@ -195,6 +195,14 @@ class TuyaMotionDetectionMode(t.enum8):
     Only_radar = 0x03
 
 
+class TuyaMotionDetectionModeZG204ZM(t.enum8):
+    """Tuya motion detection mode enum, ZG-204ZM variation."""
+
+    Only_PIR = 0x00
+    PIR_and_radar = 0x01
+    Only_radar = 0x02
+
+
 base_tuya_motion = (
     TuyaQuirkBuilder()
     .adds(TuyaOccupancySensing)
@@ -1608,6 +1616,87 @@ base_tuya_motion = (
         fallback_name="Motion detection sensitivity",
     )
     .skip_configuration()
+    .add_to_registry()
+)
+
+# Tuya PIR 24Ghz human presence sensor, ZG-204ZM (_TZE200_tyffvoij)
+(
+    TuyaQuirkBuilder("_TZE200_tyffvoij", "TS0601")
+    # Presence (DP 1), illuminance (DP 106) and battery (DP 121) intentionally
+    # stay on the native IasZone (0x0500), IlluminanceMeasurement (0x0400) and
+    # PowerConfiguration (0x0001) clusters this device also exposes: mapping
+    # the datapoints as well would create duplicate entities.
+    .tuya_number(
+        dp_id=2,
+        attribute_name="static_detection_sensitivity",
+        type=t.uint16_t,
+        min_value=0,
+        max_value=10,
+        step=1,
+        translation_key="static_detection_sensitivity",
+        fallback_name="Static detection sensitivity",
+    )
+    .tuya_number(
+        dp_id=4,
+        attribute_name="static_detection_distance",
+        type=t.uint16_t,
+        device_class=NumberDeviceClass.DISTANCE,
+        unit=UnitOfLength.METERS,
+        min_value=0,
+        max_value=10,
+        step=1,
+        multiplier=0.01,
+        translation_key="static_detection_distance",
+        fallback_name="Static detection distance",
+    )
+    .tuya_enum(
+        dp_id=101,
+        attribute_name="human_motion_state",
+        enum_class=TuyaHumanMotionStateV02,
+        entity_platform=EntityPlatform.SENSOR,
+        entity_type=EntityType.STANDARD,
+        translation_key="human_motion_state",
+        fallback_name="Human motion state",
+    )
+    .tuya_number(
+        dp_id=102,
+        attribute_name="presence_timeout",
+        type=t.uint16_t,
+        device_class=NumberDeviceClass.DURATION,
+        unit=UnitOfTime.SECONDS,
+        min_value=0,
+        max_value=28800,
+        step=1,
+        translation_key="fading_time",
+        fallback_name="Fading time",
+    )
+    .tuya_switch(
+        dp_id=107,
+        attribute_name="find_switch",
+        entity_type=EntityType.STANDARD,
+        translation_key="led_indicator",
+        fallback_name="LED indicator",
+    )
+    .tuya_enum(
+        dp_id=122,
+        attribute_name="motion_detection_mode",
+        enum_class=TuyaMotionDetectionModeZG204ZM,
+        translation_key="motion_detection_mode",
+        fallback_name="Motion detection mode",
+    )
+    .tuya_number(
+        dp_id=123,
+        attribute_name="motion_detection_sensitivity",
+        type=t.uint16_t,
+        min_value=0,
+        max_value=10,
+        step=1,
+        translation_key="motion_detection_sensitivity",
+        fallback_name="Motion detection sensitivity",
+    )
+    # No skip_configuration(): this quirk keeps relying on the native
+    # IasZone / IlluminanceMeasurement / PowerConfiguration clusters, so ZHA
+    # must keep configuring them.
     .add_to_registry()
 )
 
