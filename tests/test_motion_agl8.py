@@ -11,7 +11,7 @@ from zigpy.zcl.clusters.general import PowerConfiguration
 from tests.common import ClusterListener
 from zhaquirks.const import BatterySize
 from zhaquirks.xiaomi import AQARA, XIAOMI_AQARA_ATTRIBUTE_E1
-from zhaquirks.xiaomi.aqara.motion_agl8 import AqaraFP300ManuCluster
+from zhaquirks.xiaomi.aqara.motion_agl8 import AqaraFP300ManuCluster, ReportMode
 
 
 def create_aqara_attr_report(attributes):
@@ -223,3 +223,71 @@ async def test_aqara_fp300_configuration_survives_read_failure(
         side_effect=TimeoutError,
     ):
         await device.apply_custom_configuration()
+
+
+async def test_fp300_temp_reporting_write(zigpy_device_from_v2_quirk):
+    """Temperature reporting mode is uint8, the interval is milliseconds, and the threshold is centidegrees."""
+    device = zigpy_device_from_v2_quirk(AQARA, "lumi.sensor_occupy.agl8")
+    manu_cluster = device.endpoints[1].aqara_fp300_manu
+    manu_cluster._write_attributes = mock.AsyncMock(
+        return_value=[
+            [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]
+        ]
+    )
+
+    await manu_cluster.write_attributes(
+        {
+            AqaraFP300ManuCluster.AttributeDefs.temp_reporting_mode.name: (
+                ReportMode.Threshold_and_interval
+            )
+        }
+    )
+
+    assert len(manu_cluster._write_attributes.mock_calls) == 1
+    call = manu_cluster._write_attributes.mock_calls[0]
+    assert call.kwargs["manufacturer"] == 0x115F
+    [written] = call.args[0]
+    assert written.attrid == 0x0165
+    assert written.value.type == foundation.DataTypeId.uint8
+    assert written.value.value == 3
+    manu_cluster._write_attributes.reset_mock()
+    await manu_cluster.write_attributes(
+        {
+            AqaraFP300ManuCluster.AttributeDefs.temp_reporting_mode.name: (
+                ReportMode.Threshold
+            )
+        }
+    )
+
+    assert len(manu_cluster._write_attributes.mock_calls) == 1
+    call = manu_cluster._write_attributes.mock_calls[0]
+    assert call.kwargs["manufacturer"] == 0x115F
+    [written] = call.args[0]
+    assert written.attrid == 0x0165
+    assert written.value.type == foundation.DataTypeId.uint8
+    assert written.value.value == 1
+    manu_cluster._write_attributes.reset_mock()
+    await manu_cluster.write_attributes(
+        {AqaraFP300ManuCluster.AttributeDefs.temp_reporting_interval.name: (600000)}
+    )
+
+    assert len(manu_cluster._write_attributes.mock_calls) == 1
+    call = manu_cluster._write_attributes.mock_calls[0]
+    assert call.kwargs["manufacturer"] == 0x115F
+    [written] = call.args[0]
+    assert written.attrid == 0x0163
+    assert written.value.type == foundation.DataTypeId.uint32
+    assert written.value.value == 600000
+    manu_cluster._write_attributes.reset_mock()
+    await manu_cluster.write_attributes(
+        {AqaraFP300ManuCluster.AttributeDefs.temp_reporting_threshold.name: (30)}
+    )
+
+    assert len(manu_cluster._write_attributes.mock_calls) == 1
+    call = manu_cluster._write_attributes.mock_calls[0]
+    assert call.kwargs["manufacturer"] == 0x115F
+    [written] = call.args[0]
+    assert written.attrid == 0x0164
+    assert written.value.type == foundation.DataTypeId.uint16
+    assert written.value.value == 30
+    manu_cluster._write_attributes.reset_mock()
