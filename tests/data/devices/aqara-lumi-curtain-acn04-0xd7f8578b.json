@@ -1,0 +1,806 @@
+{
+  "version": 3,
+  "ieee": "ab:cd:ef:12:ac:04:00:01",
+  "nwk": "0x07DB",
+  "manufacturer": "Aqara",
+  "model": "lumi.curtain.acn04",
+  "friendly_manufacturer": "Aqara",
+  "friendly_model": "lumi.curtain.acn04",
+  "name": "Aqara lumi.curtain.acn04",
+  "quirk_applied": true,
+  "quirk_class": "aqara_curtain_c3:(Aqara / lumi.curtain.acn04)",
+  "exposes_features": [],
+  "manufacturer_code": 4447,
+  "power_source": "Mains",
+  "lqi": 255,
+  "rssi": -72,
+  "last_seen": "2026-11-30T23:00:05.543016+00:00",
+  "available": true,
+  "device_type": "Router",
+  "active_coordinator": false,
+  "node_descriptor": {
+    "logical_type": "Router",
+    "complex_descriptor_available": false,
+    "user_descriptor_available": false,
+    "reserved": 0,
+    "aps_flags": 0,
+    "frequency_band": 8,
+    "mac_capability_flags": 142,
+    "manufacturer_code": 4447,
+    "maximum_buffer_size": 82,
+    "maximum_incoming_transfer_size": 82,
+    "server_mask": 11264,
+    "maximum_outgoing_transfer_size": 82,
+    "descriptor_capability_field": 0
+  },
+  "endpoints": {
+    "1": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "WINDOW_COVERING_CONTROLLER",
+        "id": 515
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0000",
+          "endpoint_attribute": "basic",
+          "attributes": [
+            {
+              "id": "0x0004",
+              "name": "manufacturer",
+              "zcl_type": "string",
+              "value": "Aqara"
+            },
+            {
+              "id": "0x0005",
+              "name": "model",
+              "zcl_type": "string",
+              "value": "lumi.curtain.acn04"
+            },
+            {
+              "id": "0x0000",
+              "name": "zcl_version",
+              "zcl_type": "uint8",
+              "value": 3
+            }
+          ]
+        },
+        {
+          "cluster_id": "0x0003",
+          "endpoint_attribute": "identify",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0004",
+          "endpoint_attribute": "groups",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0005",
+          "endpoint_attribute": "scenes",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0102",
+          "endpoint_attribute": "window_covering",
+          "attributes": [
+            {
+              "id": "0x0007",
+              "name": "config_status",
+              "zcl_type": "map8",
+              "value": 3
+            },
+            {
+              "id": "0x0008",
+              "name": "current_position_lift_percentage",
+              "zcl_type": "uint8",
+              "value": 51
+            },
+            {
+              "id": "0x0009",
+              "name": "current_position_tilt_percentage",
+              "zcl_type": "uint8",
+              "value": 0
+            },
+            {
+              "id": "0x0011",
+              "name": "installed_closed_limit_lift",
+              "zcl_type": "uint16",
+              "value": 0
+            },
+            {
+              "id": "0x0013",
+              "name": "installed_closed_limit_tilt",
+              "zcl_type": "uint16",
+              "value": 0
+            },
+            {
+              "id": "0x0010",
+              "name": "installed_open_limit_lift",
+              "zcl_type": "uint16",
+              "value": 0
+            },
+            {
+              "id": "0x0012",
+              "name": "installed_open_limit_tilt",
+              "zcl_type": "uint16",
+              "value": 0
+            },
+            {
+              "id": "0x0017",
+              "name": "window_covering_mode",
+              "zcl_type": "map8",
+              "value": 0
+            },
+            {
+              "id": "0x0000",
+              "name": "window_covering_type",
+              "zcl_type": "enum8",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "cluster_id": "0xfcc0",
+          "endpoint_attribute": "opple_cluster",
+          "attributes": [
+            {
+              "id": "0x0442",
+              "name": "adaptive_pulling_speed",
+              "zcl_type": "uint8",
+              "value": 1
+            },
+            {
+              "id": "0x00f7",
+              "name": "aqara_attributes",
+              "zcl_type": "octstr",
+              "value": null
+            },
+            {
+              "id": "0x0404",
+              "name": "beep",
+              "zcl_type": "uint8",
+              "value": 1
+            },
+            {
+              "id": "0x0402",
+              "name": "calibrated",
+              "zcl_type": "bool",
+              "value": 1
+            },
+            {
+              "id": "0x0407",
+              "name": "calibration",
+              "zcl_type": "uint8",
+              "value": 0
+            },
+            {
+              "id": "0x0426",
+              "name": "calibration_status",
+              "zcl_type": "uint8",
+              "value": 2
+            },
+            {
+              "id": "0x041f",
+              "name": "curtain_position",
+              "zcl_type": "uint8",
+              "value": 51
+            },
+            {
+              "id": "0x043b",
+              "name": "curtain_speed",
+              "zcl_type": "uint8",
+              "value": 66
+            },
+            {
+              "id": "0x0401",
+              "name": "hand_open",
+              "zcl_type": "bool",
+              "value": 1
+            },
+            {
+              "id": "0x0425",
+              "name": "last_manual_operation",
+              "zcl_type": "uint8",
+              "value": 0
+            },
+            {
+              "id": "0x043a",
+              "name": "manual_stop",
+              "zcl_type": "bool",
+              "value": 1
+            },
+            {
+              "id": "0x0421",
+              "name": "status",
+              "zcl_type": "uint8",
+              "value": 2
+            },
+            {
+              "id": "0x0403",
+              "name": "traverse_time",
+              "zcl_type": "uint16",
+              "value": 15
+            }
+          ]
+        }
+      ],
+      "out_clusters": [
+        {
+          "cluster_id": "0x000a",
+          "endpoint_attribute": "time",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0019",
+          "endpoint_attribute": "ota",
+          "attributes": [
+            {
+              "id": "0x0002",
+              "name": "current_file_version",
+              "zcl_type": "uint32",
+              "value": 15
+            }
+          ],
+          "last_query_cmd": {
+            "manufacturer_code": 4447,
+            "image_type": 56209,
+            "current_file_version": 15,
+            "hardware_version": null
+          }
+        }
+      ]
+    }
+  },
+  "original_signature": {
+    "manufacturer": "Aqara",
+    "model": "lumi.curtain.acn04",
+    "node_desc": {
+      "logical_type": 1,
+      "complex_descriptor_available": 0,
+      "user_descriptor_available": 0,
+      "reserved": 0,
+      "aps_flags": 0,
+      "frequency_band": 8,
+      "mac_capability_flags": 142,
+      "manufacturer_code": 4447,
+      "maximum_buffer_size": 82,
+      "maximum_incoming_transfer_size": 82,
+      "server_mask": 11264,
+      "maximum_outgoing_transfer_size": 82,
+      "descriptor_capability_field": 0
+    },
+    "endpoints": {
+      "1": {
+        "profile_id": "0x0104",
+        "device_type": "0x0203",
+        "input_clusters": [
+          "0x0005",
+          "0x0004",
+          "0x0003",
+          "0x0000",
+          "0x0102",
+          "0xfcc0"
+        ],
+        "output_clusters": [
+          "0x0019",
+          "0x000a"
+        ]
+      }
+    }
+  },
+  "zha_lib_entities": {
+    "binary_sensor": [
+      {
+        "fallback_name": "Calibrated",
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "binary_sensor",
+        "class_name": "BinarySensor",
+        "translation_key": "calibrated",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "is_on": true,
+        "attribute_name": "calibrated"
+      }
+    ],
+    "button": [
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "button",
+        "class_name": "IdentifyButton",
+        "translation_key": null,
+        "translation_placeholders": null,
+        "device_class": "identify",
+        "state_class": null,
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "command": "identify",
+        "args": [
+          5
+        ],
+        "kwargs": {}
+      },
+      {
+        "fallback_name": "Beep",
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "button",
+        "class_name": "WriteAttributeButton",
+        "translation_key": "beep",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "attribute_name": "beep",
+        "attribute_value": 1
+      },
+      {
+        "fallback_name": "Set limit: end 1",
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "button",
+        "class_name": "WriteAttributeButton",
+        "translation_key": "set_end_1",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "attribute_name": "calibration",
+        "attribute_value": 1
+      },
+      {
+        "fallback_name": "Reset calibration",
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "button",
+        "class_name": "WriteAttributeButton",
+        "translation_key": "reset_calibration",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "attribute_name": "calibration",
+        "attribute_value": 0
+      },
+      {
+        "fallback_name": "Set limit: end 2",
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "button",
+        "class_name": "WriteAttributeButton",
+        "translation_key": "set_end_2",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "attribute_name": "calibration",
+        "attribute_value": 2
+      }
+    ],
+    "cover": [
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "cover",
+        "class_name": "Cover",
+        "translation_key": "cover",
+        "translation_placeholders": null,
+        "device_class": "shade",
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": true,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "current_position": 49,
+        "current_tilt_position": null,
+        "is_opening": false,
+        "is_closing": false,
+        "is_closed": false,
+        "supported_features": 15
+      }
+    ],
+    "number": [
+      {
+        "fallback_name": "Motor speed",
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "number",
+        "class_name": "NumberConfigurationEntity",
+        "translation_key": "curtain_speed",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "native_value": 66,
+        "mode": "auto",
+        "native_max_value": 100,
+        "native_min_value": 1,
+        "native_step": 1,
+        "native_unit_of_measurement": "%"
+      }
+    ],
+    "sensor": [
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "LQISensor",
+        "translation_key": "lqi",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": "measurement",
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": false,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": null,
+        "available": true,
+        "group_id": null,
+        "native_value": 255,
+        "suggested_display_precision": null,
+        "unit": null
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "RSSISensor",
+        "translation_key": "rssi",
+        "translation_placeholders": null,
+        "device_class": "signal_strength",
+        "state_class": "measurement",
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": false,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": null,
+        "available": true,
+        "group_id": null,
+        "native_value": -72,
+        "suggested_display_precision": null,
+        "unit": "dBm"
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "WindowCoveringTypeSensor",
+        "translation_key": "window_covering_type",
+        "translation_placeholders": null,
+        "device_class": "enum",
+        "state_class": null,
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "native_value": "Rollershade_two_motors",
+        "suggested_display_precision": null,
+        "unit": null,
+        "options": [
+          "Rollershade",
+          "Rollershade_two_motors",
+          "Rollershade_exterior",
+          "Rollershade_exterior_two_motors",
+          "Drapery",
+          "Awning",
+          "Shutter",
+          "Tilt_blind_tilt_only",
+          "Tilt_blind_tilt_and_lift",
+          "Projector_screen"
+        ]
+      },
+      {
+        "fallback_name": "Calibration status",
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "Sensor",
+        "translation_key": "calibration_status",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "native_value": "FullyCalibrated",
+        "suggested_display_precision": null,
+        "unit": null
+      },
+      {
+        "fallback_name": "Last manual operation",
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "Sensor",
+        "translation_key": "last_manual_operation",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "native_value": "NoOperation",
+        "suggested_display_precision": null,
+        "unit": null
+      },
+      {
+        "fallback_name": "Status",
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "Sensor",
+        "translation_key": "status",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "native_value": "Stopped",
+        "suggested_display_precision": null,
+        "unit": null
+      },
+      {
+        "fallback_name": "Traverse time",
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "Sensor",
+        "translation_key": "traverse_time",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "native_value": 15,
+        "suggested_display_precision": null,
+        "unit": "s"
+      }
+    ],
+    "switch": [
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "WindowCoveringInversionSwitch",
+        "translation_key": "inverted",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "is_on": false,
+        "inverted": false,
+        "attribute_name": "config_status",
+        "invert_attribute_name": null,
+        "force_inverted": false,
+        "off_value": 0,
+        "on_value": 1
+      },
+      {
+        "fallback_name": "Adaptive pulling speed",
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "ConfigurableAttributeSwitch",
+        "translation_key": "adaptive_pulling_speed",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "is_on": true,
+        "inverted": false,
+        "attribute_name": "adaptive_pulling_speed",
+        "invert_attribute_name": null,
+        "force_inverted": false,
+        "off_value": 0,
+        "on_value": 1
+      },
+      {
+        "fallback_name": "Assisted open/close",
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "ConfigurableAttributeSwitch",
+        "translation_key": "hand_open",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "is_on": true,
+        "inverted": false,
+        "attribute_name": "hand_open",
+        "invert_attribute_name": null,
+        "force_inverted": false,
+        "off_value": 0,
+        "on_value": 1
+      },
+      {
+        "fallback_name": "Manual stop",
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "ConfigurableAttributeSwitch",
+        "translation_key": "manual_stop",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "is_on": true,
+        "inverted": false,
+        "attribute_name": "manual_stop",
+        "invert_attribute_name": null,
+        "force_inverted": false,
+        "off_value": 0,
+        "on_value": 1
+      }
+    ],
+    "update": [
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:ac:04:00:01",
+        "migrate_unique_ids": [],
+        "platform": "update",
+        "class_name": "FirmwareUpdateEntity",
+        "translation_key": null,
+        "translation_placeholders": null,
+        "device_class": "firmware",
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:ac:04:00:01",
+        "endpoint_id": 1,
+        "available": true,
+        "group_id": null,
+        "installed_version": "0x0000000f",
+        "in_progress": false,
+        "update_percentage": null,
+        "latest_version": null,
+        "release_summary": null,
+        "release_notes": null,
+        "release_url": null,
+        "supported_features": 23
+      }
+    ]
+  },
+  "neighbors": [],
+  "routes": []
+}
