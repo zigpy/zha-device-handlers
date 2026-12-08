@@ -101,6 +101,13 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
             manufacturer_code=0x115F,
         )
 
+        restart_device: Final = ZCLAttributeDef(
+            id=0x00E8,
+            type=t.Bool,
+            access="w",
+            manufacturer_code=0x115F,
+        )
+
 
 (
     QuirkBuilder("Aqara", "lumi.sensor_occupy.agl8")
@@ -131,6 +138,15 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
         entity_type=EntityType.DIAGNOSTIC,
         initially_disabled=True,
         fallback_name="Motion",
+    )
+    .write_attr_button(
+        attribute_name=AqaraFP300ManuCluster.AttributeDefs.restart_device.name,
+        attribute_value=0,
+        cluster_id=AqaraFP300ManuCluster.cluster_id,
+        entity_type=EntityType.CONFIG,
+        initially_disabled=True,
+        translation_key="restart_device",
+        fallback_name="Restart device",
     )
     .add_to_registry()
 )
