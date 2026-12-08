@@ -1346,6 +1346,15 @@ wheels = [
 ]
 
 [[package]]
+name = "probatio"
+version = "0.13.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/70/0d/866a5d14b2deb3a9e93121ec8caeae0f3883cda575218da1a6b46dd6223f/probatio-0.13.0.tar.gz", hash = "sha256:b5941dfdb68d813fbe49551d8802b241c4774f756fe51dfdedbad33e27797373", size = 405374, upload-time = "2026-10-02T09:57:43.616Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f2/ab/8d3eb6004bec5ec8938baac7b251eed8954a5cdbfe9e342072634494a631/probatio-0.13.0-py3-none-any.whl", hash = "sha256:b592d11c89b536fa42617c3f23fb8798aeb659da2113cc2ec1ff8759f8a34d8a", size = 238295, upload-time = "2026-10-02T09:57:40.897Z" },
+]
+
+[[package]]
 name = "propcache"
 version = "0.5.2"
 source = { registry = "https://pypi.org/simple" }
@@ -2130,6 +2139,7 @@ wheels = [
 name = "zha-quirks"
 source = { editable = "." }
 dependencies = [
+    { name = "probatio" },
     { name = "zha" },
     { name = "zigpy" },
 ]
@@ -2158,6 +2168,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "probatio", specifier = ">=0.13.0" },
     { name = "zha", specifier = ">=2.5.0" },
     { name = "zigpy", specifier = ">=2.4.0" },
 ]

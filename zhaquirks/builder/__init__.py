@@ -18,6 +18,7 @@ from zha.application.platforms.sensor.device_class import (
 from zha.units import *  # noqa: F401, F403
 
 from zhaquirks.builder.builder import QuirkBuilder
+from zhaquirks.builder.device import LegacyZCLCommand
 from zhaquirks.builder.green_power import GreenPowerQuirkBuilder
 from zhaquirks.builder.metadata import (
     ButtonEvent,
@@ -36,6 +37,7 @@ __all__ = [
     "EntityType",
     "EventDeviceClass",
     "GreenPowerQuirkBuilder",
+    "LegacyZCLCommand",
     "NumberDeviceClass",
     "QuirkBuilder",
     "ReportingConfig",
