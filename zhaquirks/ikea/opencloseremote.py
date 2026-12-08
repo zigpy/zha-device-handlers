@@ -1,11 +1,10 @@
 """Device handler for IKEA of Sweden TRADFRI remote control."""
 
-from typing import Any, Optional, Union
+from typing import Any
 
 from zigpy.profiles import zha
-from zigpy.quirks import CustomCluster, CustomDevice
 import zigpy.types as t
-from zigpy.zcl import foundation
+from zigpy.zcl import ClusterType, foundation
 from zigpy.zcl.clusters.closures import WindowCovering
 from zigpy.zcl.clusters.general import (
     Alarms,
@@ -20,6 +19,8 @@ from zigpy.zcl.clusters.general import (
 )
 from zigpy.zcl.clusters.lightlink import LightLink
 
+from zhaquirks.builder import ButtonEvent, ButtonEventMetadata, ButtonEventType
+from zhaquirks.clusters import CustomCluster
 from zhaquirks.const import (
     ARGS,
     CLOSE,
@@ -37,6 +38,7 @@ from zhaquirks.const import (
     ZHA_SEND_EVENT,
 )
 from zhaquirks.ikea import IKEA, IKEA_CLUSTER_ID, DoublingPowerConfig1CRCluster
+from zhaquirks.legacy import CustomDevice
 
 COMMAND_CLOSE = "down_close"
 COMMAND_STOP_OPENING = "stop_opening"
@@ -57,9 +59,7 @@ class IkeaWindowCovering(CustomCluster, WindowCovering):
         hdr: foundation.ZCLHeader,
         args: list[Any],
         *,
-        dst_addressing: Optional[
-            Union[t.Addressing.Group, t.Addressing.IEEE, t.Addressing.NWK]
-        ] = None,
+        dst_addressing: t.AddrMode | None = None,
     ) -> None:
         """Handle cluster specific commands.
 
@@ -146,3 +146,40 @@ class IkeaTradfriOpenCloseRemote(CustomDevice):
         (SHORT_PRESS, CLOSE): {COMMAND: COMMAND_CLOSE, ARGS: []},
         (LONG_RELEASE, CLOSE): {COMMAND: COMMAND_STOP_CLOSING, ARGS: []},
     }
+
+    # A button sends up_open or down_close as soon as it is pressed, and a stop
+    # when released after holding it for more than 0.5 s
+    button_event_entities = (
+        ButtonEventMetadata(
+            events=[
+                ButtonEvent(
+                    event_type=ButtonEventType.PRESS_START, trigger=(SHORT_PRESS, OPEN)
+                ),
+                ButtonEvent(
+                    event_type=ButtonEventType.LONG_PRESS_END,
+                    trigger=(LONG_RELEASE, OPEN),
+                ),
+            ],
+            cluster_id=WindowCovering.cluster_id,
+            cluster_type=ClusterType.Client,
+            unique_id_suffix="button_open",
+            translation_key="open_button",
+            fallback_name="Open button",
+        ),
+        ButtonEventMetadata(
+            events=[
+                ButtonEvent(
+                    event_type=ButtonEventType.PRESS_START, trigger=(SHORT_PRESS, CLOSE)
+                ),
+                ButtonEvent(
+                    event_type=ButtonEventType.LONG_PRESS_END,
+                    trigger=(LONG_RELEASE, CLOSE),
+                ),
+            ],
+            cluster_id=WindowCovering.cluster_id,
+            cluster_type=ClusterType.Client,
+            unique_id_suffix="button_close",
+            translation_key="close_button",
+            fallback_name="Close button",
+        ),
+    )

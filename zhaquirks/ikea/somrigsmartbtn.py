@@ -1,7 +1,6 @@
 """Device handler for IKEA of Sweden SOMRIG shortcut button."""
 
 from zigpy.profiles import zha
-from zigpy.quirks import CustomDevice
 from zigpy.zcl.clusters.general import (
     Basic,
     Groups,
@@ -41,7 +40,9 @@ from zhaquirks.ikea import (
     IKEA_CLUSTER_ID,
     PowerConfig1AAACluster,
     ShortcutV2Cluster,
+    shortcut_v2_button_event_entity,
 )
+from zhaquirks.legacy import CustomDevice
 
 
 class IkeaSomrigSmartButton(CustomDevice):
@@ -110,7 +111,6 @@ class IkeaSomrigSmartButton(CustomDevice):
                     Basic.cluster_id,
                     PowerConfig1AAACluster,
                     Identify.cluster_id,
-                    Groups.cluster_id,
                     PollControl.cluster_id,
                     LightLink.cluster_id,
                     IKEA_CLUSTER_ID,
@@ -132,7 +132,6 @@ class IkeaSomrigSmartButton(CustomDevice):
                 INPUT_CLUSTERS: [
                     Basic.cluster_id,
                     Identify.cluster_id,
-                    Groups.cluster_id,
                     ShortcutV2Cluster,
                 ],
                 OUTPUT_CLUSTERS: [
@@ -164,3 +163,8 @@ class IkeaSomrigSmartButton(CustomDevice):
         (LONG_PRESS, BUTTON_2): {ENDPOINT_ID: 2, COMMAND: COMMAND_M_LONG_PRESS},
         (LONG_RELEASE, BUTTON_2): {ENDPOINT_ID: 2, COMMAND: COMMAND_M_LONG_RELEASE},
     }
+
+    button_event_entities = (
+        shortcut_v2_button_event_entity(BUTTON_1, endpoint_id=1, number=1),
+        shortcut_v2_button_event_entity(BUTTON_2, endpoint_id=2, number=2),
+    )

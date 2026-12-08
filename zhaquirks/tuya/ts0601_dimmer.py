@@ -1,8 +1,17 @@
 """Tuya based touch switch."""
 
 from zigpy.profiles import zgp, zha
-from zigpy.zcl.clusters.general import Basic, GreenPowerProxy, Groups, Ota, Scenes, Time
+from zigpy.zcl.clusters.general import (
+    Basic,
+    GreenPowerProxy,
+    Groups,
+    LevelControl,
+    Ota,
+    Scenes,
+    Time,
+)
 
+from zhaquirks.builder import QuirkBuilder
 from zhaquirks.const import (
     DEVICE_TYPE,
     ENDPOINTS,
@@ -11,9 +20,11 @@ from zhaquirks.const import (
     OUTPUT_CLUSTERS,
     PROFILE_ID,
 )
-from zhaquirks.tuya import NoManufacturerCluster, TuyaDimmerSwitch
+from zhaquirks.tuya import TUYA_CLUSTER_ED00_ID, NoManufacturerCluster, TuyaDimmerSwitch
+from zhaquirks.tuya.builder import TuyaQuirkBuilder
 from zhaquirks.tuya.mcu import (
     TuyaInWallLevelControl,
+    TuyaLevelControl,
     TuyaLevelControlManufCluster,
     TuyaOnOff,
     TuyaOnOffNM,
@@ -24,13 +35,27 @@ class TuyaInWallLevelControlNM(NoManufacturerCluster, TuyaInWallLevelControl):
     """Tuya Level cluster for inwall dimmable device with NoManufacturerID."""
 
 
+def _add_channels(builder: QuirkBuilder, gangs: int) -> QuirkBuilder:
+    """Expose the endpoint of each gang as a child device.
+
+    The ids and names are those of ZHA's automatic split for the multi-gang models
+    on its allowlist, which can't match `TS0601` by model.
+    """
+    for endpoint_id in range(1, gangs + 1):
+        builder = builder.child_device(
+            str(endpoint_id),
+            endpoint_id=endpoint_id,
+            translation_key="channel",
+            translation_placeholders={"index": str(endpoint_id)},
+            fallback_name=f"Channel {endpoint_id}",
+        )
+    return builder
+
+
 # --- DEVICE SUMMARY ---
 # TuyaSingleSwitchDimmer: 0x00, 0x04, 0x05, 0xEF00; 0x000A, 0x0019
-# TuyaDoubleSwitchDimmer: 0x00, 0x04, 0x05, 0xEF00; 0x000A, 0x0019
 # - Dimmer with Green Power Proxy: Endpoint=242 profile=41440 device_type=0x0061, output_clusters: 0x0021 -
 # TuyaSingleSwitchDimmerGP: 0x00, 0x04, 0x05, 0xEF00; 0x000A, 0x0019
-# TuyaDoubleSwitchDimmerGP: 0x00, 0x04, 0x05, 0xEF00; 0x000A, 0x0019
-# TuyaTripleSwitchDimmerGP: 0x00, 0x04, 0x05, 0xEF00; 0x000A, 0x0019
 
 
 class TuyaSingleSwitchDimmer(TuyaDimmerSwitch):
@@ -86,60 +111,6 @@ class TuyaSingleSwitchDimmer(TuyaDimmerSwitch):
                 ],
                 OUTPUT_CLUSTERS: [Time.cluster_id, Ota.cluster_id],
             }
-        }
-    }
-
-
-class TuyaDoubleSwitchDimmer(TuyaDimmerSwitch):
-    """Tuya double channel dimmer device."""
-
-    signature = {
-        MODELS_INFO: [
-            ("_TZE200_e3oitdyu", "TS0601"),
-            ("_TZE204_bxoo2swd", "TS0601"),
-        ],
-        ENDPOINTS: {
-            # <SimpleDescriptor endpoint=1 profile=260 device_type=0x0051
-            # device_version=1
-            # input_clusters=[0, 4, 5, 61184]
-            # output_clusters=[10, 25]>
-            1: {
-                PROFILE_ID: zha.PROFILE_ID,
-                DEVICE_TYPE: zha.DeviceType.SMART_PLUG,
-                INPUT_CLUSTERS: [
-                    Basic.cluster_id,
-                    Groups.cluster_id,
-                    Scenes.cluster_id,
-                    TuyaLevelControlManufCluster.cluster_id,
-                ],
-                OUTPUT_CLUSTERS: [Time.cluster_id, Ota.cluster_id],
-            }
-        },
-    }
-
-    replacement = {
-        ENDPOINTS: {
-            1: {
-                DEVICE_TYPE: zha.DeviceType.ON_OFF_LIGHT,
-                INPUT_CLUSTERS: [
-                    Basic.cluster_id,
-                    Groups.cluster_id,
-                    Scenes.cluster_id,
-                    TuyaLevelControlManufCluster,
-                    TuyaOnOff,
-                    TuyaInWallLevelControl,
-                ],
-                OUTPUT_CLUSTERS: [Time.cluster_id, Ota.cluster_id],
-            },
-            2: {
-                PROFILE_ID: zha.PROFILE_ID,
-                DEVICE_TYPE: zha.DeviceType.ON_OFF_LIGHT,
-                INPUT_CLUSTERS: [
-                    TuyaOnOff,
-                    TuyaInWallLevelControl,
-                ],
-                OUTPUT_CLUSTERS: [],
-            },
         }
     }
 
@@ -210,21 +181,17 @@ class TuyaSingleSwitchDimmerGP(TuyaDimmerSwitch):
     }
 
 
-class TuyaDoubleSwitchDimmerGP(TuyaDimmerSwitch):
-    """Tuya double channel dimmer device."""
+class TuyaSingleSwitchDimmerGPWithED00(TuyaDimmerSwitch):
+    """Tuya touch switch device with ED00 cluster."""
 
     signature = {
         MODELS_INFO: [
-            ("_TZE200_fjjbhx9d", "TS0601"),
-            ("_TZE200_gwkapsoq", "TS0601"),  # Loratap
-            ("_TZE204_zenj4lxv", "TS0601"),
-            ("_TZE204_o9gyszw2", "TS0601"),  # Avatto ZDMS16-2
-            ("_TZE204_jtbgusdc", "TS0601"),  # Avatto DMS16/ZDMS16
+            ("_TZE284_m1cvyneb", "TS0601"),  # BSEED
         ],
         ENDPOINTS: {
             # <SimpleDescriptor endpoint=1 profile=260 device_type=0x0100
             # device_version=1
-            # input_clusters=[0, 4, 5, 61184]
+            # input_clusters=[0, 4, 5, 61184, 60672]
             # output_clusters=[10, 25]>
             1: {
                 PROFILE_ID: zha.PROFILE_ID,
@@ -234,6 +201,7 @@ class TuyaDoubleSwitchDimmerGP(TuyaDimmerSwitch):
                     Groups.cluster_id,
                     Scenes.cluster_id,
                     TuyaLevelControlManufCluster.cluster_id,
+                    TUYA_CLUSTER_ED00_ID,
                 ],
                 OUTPUT_CLUSTERS: [Time.cluster_id, Ota.cluster_id],
             },
@@ -263,15 +231,6 @@ class TuyaDoubleSwitchDimmerGP(TuyaDimmerSwitch):
                 ],
                 OUTPUT_CLUSTERS: [Time.cluster_id, Ota.cluster_id],
             },
-            2: {
-                PROFILE_ID: zha.PROFILE_ID,
-                DEVICE_TYPE: zha.DeviceType.ON_OFF_LIGHT,
-                INPUT_CLUSTERS: [
-                    TuyaOnOffNM,
-                    TuyaInWallLevelControlNM,
-                ],
-                OUTPUT_CLUSTERS: [],
-            },
             242: {
                 PROFILE_ID: zgp.PROFILE_ID,
                 DEVICE_TYPE: zgp.DeviceType.PROXY_BASIC,
@@ -282,79 +241,70 @@ class TuyaDoubleSwitchDimmerGP(TuyaDimmerSwitch):
     }
 
 
-class TuyaTripleSwitchDimmerGP(TuyaDimmerSwitch):
-    """Tuya triple channel dimmer device."""
+(
+    TuyaQuirkBuilder("_TZE200_a1ovdobn", "TS0601")  # MOES ZS-D1
+    .applies_to("_TZE284_a1ovdobn", "TS0601")
+    .tuya_onoff(dp_id=1, onoff_cfg=TuyaOnOff)
+    .tuya_dp(
+        dp_id=2,
+        ep_attribute=TuyaLevelControl.ep_attribute,
+        attribute_name=LevelControl.AttributeDefs.current_level.name,
+        converter=lambda value: (value * 255) // 1000,
+        dp_converter=lambda value: (value * 1000) // 255,
+    )
+    .adds(TuyaLevelControl)
+    .replaces_endpoint(1, device_type=zha.DeviceType.DIMMABLE_LIGHT)
+    .add_to_registry()
+)
 
-    signature = {
-        MODELS_INFO: [
-            ("_TZE200_vm1gyrso", "TS0601"),
-            ("_TZE204_1v1dxkck", "TS0601"),
-        ],
-        ENDPOINTS: {
-            # <SimpleDescriptor endpoint=1 profile=260 device_type=0x0100
-            # device_version=1
-            # input_clusters=[0, 4, 5, 61184]
-            # output_clusters=[10, 25]>
-            1: {
-                PROFILE_ID: zha.PROFILE_ID,
-                DEVICE_TYPE: zha.DeviceType.SMART_PLUG,
-                INPUT_CLUSTERS: [
-                    Basic.cluster_id,
-                    Groups.cluster_id,
-                    Scenes.cluster_id,
-                    TuyaLevelControlManufCluster.cluster_id,
-                ],
-                OUTPUT_CLUSTERS: [Time.cluster_id, Ota.cluster_id],
-            },
-            # <SimpleDescriptor endpoint=242 profile=41440 device_type=97
-            # input_clusters=[]
-            # output_clusters=[33]
-            242: {
-                PROFILE_ID: zgp.PROFILE_ID,
-                DEVICE_TYPE: zgp.DeviceType.PROXY_BASIC,
-                INPUT_CLUSTERS: [],
-                OUTPUT_CLUSTERS: [GreenPowerProxy.cluster_id],
-            },
-        },
-    }
 
-    replacement = {
-        ENDPOINTS: {
-            1: {
-                DEVICE_TYPE: zha.DeviceType.ON_OFF_LIGHT,
-                INPUT_CLUSTERS: [
-                    Basic.cluster_id,
-                    Groups.cluster_id,
-                    Scenes.cluster_id,
-                    TuyaLevelControlManufCluster,
-                    TuyaOnOffNM,
-                    TuyaInWallLevelControlNM,
-                ],
-                OUTPUT_CLUSTERS: [Time.cluster_id, Ota.cluster_id],
-            },
-            2: {
-                PROFILE_ID: zha.PROFILE_ID,
-                DEVICE_TYPE: zha.DeviceType.ON_OFF_LIGHT,
-                INPUT_CLUSTERS: [
-                    TuyaOnOffNM,
-                    TuyaInWallLevelControlNM,
-                ],
-                OUTPUT_CLUSTERS: [],
-            },
-            3: {
-                PROFILE_ID: zha.PROFILE_ID,
-                DEVICE_TYPE: zha.DeviceType.ON_OFF_LIGHT,
-                INPUT_CLUSTERS: [
-                    TuyaOnOffNM,
-                    TuyaInWallLevelControlNM,
-                ],
-                OUTPUT_CLUSTERS: [],
-            },
-            242: {
-                PROFILE_ID: zgp.PROFILE_ID,
-                DEVICE_TYPE: zgp.DeviceType.PROXY_BASIC,
-                INPUT_CLUSTERS: [],
-                OUTPUT_CLUSTERS: [GreenPowerProxy.cluster_id],
-            },
-        }
-    }
+# Two-gang dimmers: each gang has its own endpoint, with Tuya MCU OnOff and
+# LevelControl clusters fed by the DPs of TuyaLevelControlManufCluster.
+_add_channels(
+    QuirkBuilder("_TZE200_e3oitdyu", "TS0601")
+    .applies_to("_TZE204_bxoo2swd", "TS0601")
+    .replaces_endpoint(1, device_type=zha.DeviceType.ON_OFF_LIGHT)
+    .adds_endpoint(2, device_type=zha.DeviceType.ON_OFF_LIGHT)
+    .adds(TuyaOnOff)
+    .adds(TuyaInWallLevelControl)
+    .adds(TuyaOnOff, endpoint_id=2)
+    .adds(TuyaInWallLevelControl, endpoint_id=2)
+    .replaces(TuyaLevelControlManufCluster),
+    gangs=2,
+).add_to_registry()
+
+
+# Two-gang dimmers with a Green Power proxy endpoint.
+_add_channels(
+    QuirkBuilder("_TZE200_fjjbhx9d", "TS0601")
+    .applies_to("_TZE200_gwkapsoq", "TS0601")  # Loratap
+    .applies_to("_TZE204_zenj4lxv", "TS0601")
+    .applies_to("_TZE204_o9gyszw2", "TS0601")  # Avatto ZDMS16-2
+    .applies_to("_TZE204_jtbgusdc", "TS0601")  # Avatto DMS16/ZDMS16
+    .replaces_endpoint(1, device_type=zha.DeviceType.ON_OFF_LIGHT)
+    .adds_endpoint(2, device_type=zha.DeviceType.ON_OFF_LIGHT)
+    .adds(TuyaOnOffNM)
+    .adds(TuyaInWallLevelControlNM)
+    .adds(TuyaOnOffNM, endpoint_id=2)
+    .adds(TuyaInWallLevelControlNM, endpoint_id=2)
+    .replaces(TuyaLevelControlManufCluster),
+    gangs=2,
+).add_to_registry()
+
+
+# Three-gang dimmers with a Green Power proxy endpoint.
+_add_channels(
+    QuirkBuilder("_TZE200_vm1gyrso", "TS0601")
+    .applies_to("_TZE204_1v1dxkck", "TS0601")
+    .replaces_endpoint(1, device_type=zha.DeviceType.ON_OFF_LIGHT)
+    .adds_endpoint(2, device_type=zha.DeviceType.ON_OFF_LIGHT)
+    .adds_endpoint(3, device_type=zha.DeviceType.ON_OFF_LIGHT)
+    .adds(TuyaOnOffNM)
+    .adds(TuyaInWallLevelControlNM)
+    .adds(TuyaOnOffNM, endpoint_id=2)
+    .adds(TuyaInWallLevelControlNM, endpoint_id=2)
+    .adds(TuyaOnOffNM, endpoint_id=3)
+    .adds(TuyaInWallLevelControlNM, endpoint_id=3)
+    .replaces(TuyaLevelControlManufCluster),
+    gangs=3,
+).add_to_registry()

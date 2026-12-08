@@ -2,11 +2,11 @@
 
 import datetime
 import logging
-from typing import Any, Final, Optional, Union
+from typing import Any, Final, Union
 
 from zigpy.profiles import zha
 import zigpy.types as t
-from zigpy.zcl import foundation
+from zigpy.zcl import Cluster, foundation
 from zigpy.zcl.clusters.general import (
     AnalogOutput,
     Basic,
@@ -282,10 +282,16 @@ class MoesManufCluster(TuyaManufClusterAttributes):
             id=MOES_AWAY_DAYS_ATTR, type=t.uint32_t, is_manufacturer_specific=True
         )
         workday_schedule: Final = ZCLAttributeDef(
-            id=MOES_SCHEDULE_WORKDAY_ATTR, type=data144, is_manufacturer_specific=True
+            id=MOES_SCHEDULE_WORKDAY_ATTR,
+            type=data144,
+            zcl_type=foundation.DataTypeId.octstr,
+            is_manufacturer_specific=True,
         )
         weekend_schedule: Final = ZCLAttributeDef(
-            id=MOES_SCHEDULE_WEEKEND_ATTR, type=data144, is_manufacturer_specific=True
+            id=MOES_SCHEDULE_WEEKEND_ATTR,
+            type=data144,
+            zcl_type=foundation.DataTypeId.octstr,
+            is_manufacturer_specific=True,
         )
 
     DIRECT_MAPPED_ATTRS = {
@@ -1024,9 +1030,9 @@ class MoesWindowDetection(LocalDataCluster, OnOff):
         self,
         command_id: Union[foundation.GeneralCommand, int, t.uint8_t],
         *args,
-        manufacturer: Optional[Union[int, t.uint16_t]] = None,
+        manufacturer: Union[int, t.uint16_t] | None = None,
         expect_reply: bool = True,
-        tsn: Optional[Union[int, t.uint8_t]] = None,
+        tsn: Union[int, t.uint8_t] | None = None,
     ):
         """Override the default Cluster command."""
 
@@ -1092,17 +1098,10 @@ ZONNSMART_ONLINE_MODE_BOOL_ATTR = 0x0173  # but expects to receive bool datatype
 
 ZONNSMART_MAX_TEMPERATURE_VAL = 3000
 ZONNSMART_MIN_TEMPERATURE_VAL = 500
-ZonnsmartManuClusterSelf = None
 
 
 class ZONNSMARTManufCluster(TuyaManufClusterAttributes):
     """Manufacturer Specific Cluster of some thermostatic valves."""
-
-    def __init__(self, *args, **kwargs):
-        """Init."""
-        super().__init__(*args, **kwargs)
-        global ZonnsmartManuClusterSelf  # noqa: PLW0603
-        ZonnsmartManuClusterSelf = self
 
     class AttributeDefs(TuyaManufClusterAttributes.AttributeDefs):
         """Attribute definitions."""
@@ -1276,26 +1275,18 @@ class ZONNSMARTThermostat(TuyaThermostatCluster):
             id=0x4002, type=Preset, is_manufacturer_specific=True
         )
 
+    _CONSTANT_ATTRIBUTES = {
+        **TuyaThermostatCluster._CONSTANT_ATTRIBUTES,
+        Thermostat.AttributeDefs.min_heat_setpoint_limit.id: ZONNSMART_MIN_TEMPERATURE_VAL,
+        Thermostat.AttributeDefs.max_heat_setpoint_limit.id: ZONNSMART_MAX_TEMPERATURE_VAL,
+    }
+
     DIRECT_MAPPING_ATTRS = {
         "occupied_heating_setpoint": (
             ZONNSMART_TARGET_TEMP_ATTR,
             lambda value: round(value / 10),
         ),
     }
-
-    def __init__(self, *args, **kwargs):
-        """Init."""
-        super().__init__(*args, **kwargs)
-        self.endpoint.device.thermostat_bus.listener_event(
-            "temperature_change",
-            "min_heat_setpoint_limit",
-            ZONNSMART_MIN_TEMPERATURE_VAL,
-        )
-        self.endpoint.device.thermostat_bus.listener_event(
-            "temperature_change",
-            "max_heat_setpoint_limit",
-            ZONNSMART_MAX_TEMPERATURE_VAL,
-        )
 
     def map_attribute(self, attribute, value):
         """Map standardized attribute value to dict of manufacturer values."""
@@ -1395,6 +1386,10 @@ class ZONNSMARTThermostat(TuyaThermostatCluster):
         else:
             return
 
+        # Either value can be missing before both temperatures were reported
+        if temp_current is None or temp_set is None:
+            return
+
         state = 0 if (int(temp_current) >= int(temp_set)) else 1
         self.endpoint.device.thermostat_bus.listener_event("state_change", state)
 
@@ -1408,17 +1403,27 @@ class ZONNSMARTUserInterface(TuyaUserInterfaceCluster):
 class ZONNSMARTWindowDetection(LocalDataCluster, BinaryInput):
     """Binary cluster for the window detection function of the heating thermostats."""
 
+    _CONSTANT_ATTRIBUTES = {
+        BinaryInput.AttributeDefs.description.id: "Open Window Detected",
+    }
+
     def __init__(self, *args, **kwargs):
         """Init."""
         super().__init__(*args, **kwargs)
         self.endpoint.device.window_detection_bus.add_listener(self)
-        self._update_attribute(
-            self.attributes_by_name["description"].id, "Open Window Detected"
-        )
 
     def set_value(self, value):
         """Set opened window value."""
         self._update_attribute(self.attributes_by_name["present_value"].id, value)
+
+
+def _zonnsmart_manufacturer_cluster(cluster: Cluster) -> ZONNSMARTManufCluster:
+    """Return the Tuya manufacturer cluster of the same device.
+
+    Helper clusters can live on other endpoints than the manufacturer
+    cluster, so resolve it through the device instead of a module global.
+    """
+    return cluster.endpoint.device.endpoints[1].tuya_manufacturer
 
 
 class ZONNSMARTHelperOnOff(LocalDataCluster, OnOff):
@@ -1452,10 +1457,8 @@ class ZONNSMARTHelperOnOff(LocalDataCluster, OnOff):
         if has_change:
             attr_val = self.get_attr_val_to_write(value)
             if attr_val is not None:
-                # global self in case when different endpoint has to exist
-                return await ZonnsmartManuClusterSelf.endpoint.tuya_manufacturer.write_attributes(
-                    attr_val, **kwargs
-                )
+                manufacturer_cluster = _zonnsmart_manufacturer_cluster(self)
+                return await manufacturer_cluster.write_attributes(attr_val, **kwargs)
 
         return [
             [
@@ -1470,9 +1473,9 @@ class ZONNSMARTHelperOnOff(LocalDataCluster, OnOff):
         self,
         command_id: Union[foundation.GeneralCommand, int, t.uint8_t],
         *args,
-        manufacturer: Optional[Union[int, t.uint16_t]] = None,
+        manufacturer: Union[int, t.uint16_t] | None = None,
         expect_reply: bool = True,
-        tsn: Optional[Union[int, t.uint8_t]] = None,
+        tsn: Union[int, t.uint8_t] | None = None,
     ):
         """Override the default Cluster command."""
 
@@ -1549,18 +1552,19 @@ class ZONNSMARTOnlineMode(ZONNSMARTHelperOnOff):
 class ZONNSMARTTemperatureOffset(LocalDataCluster, AnalogOutput):
     """AnalogOutput cluster for setting temperature offset."""
 
+    _CONSTANT_ATTRIBUTES = {
+        AnalogOutput.AttributeDefs.description.id: "Temperature Offset",
+        AnalogOutput.AttributeDefs.max_present_value.id: 5,
+        AnalogOutput.AttributeDefs.min_present_value.id: -5,
+        AnalogOutput.AttributeDefs.resolution.id: 0.1,
+        AnalogOutput.AttributeDefs.application_type.id: 0x0009,
+        AnalogOutput.AttributeDefs.engineering_units.id: 62,
+    }
+
     def __init__(self, *args, **kwargs):
         """Init."""
         super().__init__(*args, **kwargs)
         self.endpoint.device.temperature_calibration_bus.add_listener(self)
-        self._update_attribute(
-            self.attributes_by_name["description"].id, "Temperature Offset"
-        )
-        self._update_attribute(self.attributes_by_name["max_present_value"].id, 5)
-        self._update_attribute(self.attributes_by_name["min_present_value"].id, -5)
-        self._update_attribute(self.attributes_by_name["resolution"].id, 0.1)
-        self._update_attribute(self.attributes_by_name["application_type"].id, 0x0009)
-        self._update_attribute(self.attributes_by_name["engineering_units"].id, 62)
 
     def set_value(self, value):
         """Set new temperature offset value."""
@@ -1593,24 +1597,21 @@ class ZONNSMARTTemperatureOffset(LocalDataCluster, AnalogOutput):
 class ZONNSMARTWindowOpenedTemp(LocalDataCluster, AnalogOutput):
     """AnalogOutput cluster for temperature when opened window detected."""
 
+    _CONSTANT_ATTRIBUTES = {
+        AnalogOutput.AttributeDefs.description.id: "Opened Window Temperature",
+        AnalogOutput.AttributeDefs.max_present_value.id: ZONNSMART_MAX_TEMPERATURE_VAL
+        / 100,
+        AnalogOutput.AttributeDefs.min_present_value.id: ZONNSMART_MIN_TEMPERATURE_VAL
+        / 100,
+        AnalogOutput.AttributeDefs.resolution.id: 0.5,
+        AnalogOutput.AttributeDefs.application_type.id: 0 << 16,
+        AnalogOutput.AttributeDefs.engineering_units.id: 62,
+    }
+
     def __init__(self, *args, **kwargs):
         """Init."""
         super().__init__(*args, **kwargs)
         self.endpoint.device.window_temperature_bus.add_listener(self)
-        self._update_attribute(
-            self.attributes_by_name["description"].id, "Opened Window Temperature"
-        )
-        self._update_attribute(
-            self.attributes_by_name["max_present_value"].id,
-            ZONNSMART_MAX_TEMPERATURE_VAL / 100,
-        )
-        self._update_attribute(
-            self.attributes_by_name["min_present_value"].id,
-            ZONNSMART_MIN_TEMPERATURE_VAL / 100,
-        )
-        self._update_attribute(self.attributes_by_name["resolution"].id, 0.5)
-        self._update_attribute(self.attributes_by_name["application_type"].id, 0 << 16)
-        self._update_attribute(self.attributes_by_name["engineering_units"].id, 62)
 
     def set_value(self, value):
         """Set temperature value when opened window detected."""
@@ -1635,7 +1636,8 @@ class ZONNSMARTWindowOpenedTemp(LocalDataCluster, AnalogOutput):
             self._update_attribute(attrid, value)
 
             # different Endpoint for compatibility issue
-            await ZonnsmartManuClusterSelf.endpoint.tuya_manufacturer.write_attributes(
+            manufacturer_cluster = _zonnsmart_manufacturer_cluster(self)
+            await manufacturer_cluster.write_attributes(
                 {ZONNSMART_OPENED_WINDOW_TEMP: value * 10}, **kwargs
             )
         return [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
@@ -1702,6 +1704,7 @@ class SiterwellGS361_Type2(TuyaThermostat):
             ("_TZE200_8daqwrsj", "TS0601"),
             ("_TZE200_czk78ptr", "TS0601"),
             ("_TZE200_2cs6g9i7", "TS0601"),  # Brennenstuhl Zigbee Connect 01
+            ("_TZE200_lrznf59v", "TS0601"),
             ("_TZE200_04yfvweb", "TS0601"),  # Appartme APRM-04-001
         ],
         ENDPOINTS: {

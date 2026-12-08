@@ -39,6 +39,9 @@ async def test_command_rcbo(zigpy_device_from_quirk):
             use_ieee=False,
             ask_for_ack=None,
             priority=None,
+            retries=None,
+            retry_delay=None,
+            aps_encryption=False,
         )
         assert rsp.status == foundation.Status.SUCCESS
 
@@ -56,6 +59,9 @@ async def test_command_rcbo(zigpy_device_from_quirk):
             use_ieee=False,
             ask_for_ack=None,
             priority=None,
+            retries=None,
+            retry_delay=None,
+            aps_encryption=False,
         )
         assert rsp.status == foundation.Status.SUCCESS
 
@@ -73,7 +79,28 @@ async def test_command_rcbo(zigpy_device_from_quirk):
             use_ieee=False,
             ask_for_ack=None,
             priority=None,
+            retries=None,
+            retry_delay=None,
+            aps_encryption=False,
         )
+        assert rsp.status == foundation.Status.SUCCESS
+
+
+async def test_command_rcbo_forwards_kwargs(zigpy_device_from_quirk):
+    """Test the RCBO on/off cluster passes the command options on."""
+
+    rcbo_dev = zigpy_device_from_quirk(zhaquirks.tuya.ts0601_rcbo.TuyaCircuitBreaker)
+    tuya_cluster = rcbo_dev.endpoints[1].tuya_manufacturer
+    switch_cluster = rcbo_dev.endpoints[1].on_off
+
+    with mock.patch.object(
+        tuya_cluster.endpoint, "request", return_value=foundation.Status.SUCCESS
+    ) as request:
+        rsp = await switch_cluster.command(0x01, expect_reply=False)  # turn_on
+
+        await wait_for_zigpy_tasks()
+        assert request.call_count == 1
+        assert request.call_args.kwargs["expect_reply"] is False
         assert rsp.status == foundation.Status.SUCCESS
 
 
@@ -326,6 +353,9 @@ async def test_write_attr_rcbo(
             use_ieee=False,
             ask_for_ack=None,
             priority=None,
+            retries=None,
+            retry_delay=None,
+            aps_encryption=False,
         )
         assert status == [
             foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)

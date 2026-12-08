@@ -1,11 +1,12 @@
-"""Device handler the TS0021."""
+"""Device handler for the TS0021."""
 
 from zigpy.profiles import zha
-from zigpy.quirks import CustomDevice
+from zigpy.zcl import ClusterType
 from zigpy.zcl.clusters.general import Basic, Ota, PowerConfiguration, Time
 from zigpy.zcl.clusters.security import IasZone
 
 from zhaquirks import EventableCluster
+from zhaquirks.builder import ButtonEvent, ButtonEventMetadata, ButtonEventType
 from zhaquirks.const import (
     ARGS,
     ATTRIBUTE_ID,
@@ -24,6 +25,7 @@ from zhaquirks.const import (
     SHORT_PRESS,
     VALUE,
 )
+from zhaquirks.legacy import CustomDevice
 from zhaquirks.tuya import TUYA_CLUSTER_ID, DPToAttributeMapping, TuyaNewManufCluster
 
 BTN_1 = "Button 1"
@@ -54,7 +56,7 @@ class TuyaCustomCluster(TuyaNewManufCluster, EventableCluster):
 
 
 class TS0021(CustomDevice):
-    """Tuya TS0021 2-button switch device."""
+    """Tuya TS0021 2-button remote device."""
 
     signature = {
         # SizePrefixedSimpleDescriptor(endpoint=1, profile=260, device_type=1026,
@@ -137,3 +139,28 @@ class TS0021(CustomDevice):
             ARGS: {ATTRIBUTE_ID: ATTR_BTN_2_PRESSED, VALUE: 2},
         },
     }
+
+    # The remote resolves single and double presses. Its hold is left out: when it
+    # is reported is not confirmed on this device.
+    button_event_entities = tuple(
+        ButtonEventMetadata(
+            events=[
+                ButtonEvent(
+                    event_type=ButtonEventType.SINGLE_PRESS,
+                    trigger=(SHORT_PRESS, button),
+                ),
+                ButtonEvent(
+                    event_type=ButtonEventType.MULTI_PRESS,
+                    trigger=(DOUBLE_PRESS, button),
+                    press_count=2,
+                ),
+            ],
+            cluster_id=TUYA_CLUSTER_ID,
+            cluster_type=ClusterType.Server,
+            unique_id_suffix=f"button_{number}",
+            translation_key="button_numbered",
+            translation_placeholders={"number": str(number)},
+            fallback_name=f"Button {number}",
+        )
+        for number, button in ((1, BTN_1), (2, BTN_2))
+    )

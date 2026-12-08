@@ -4,12 +4,13 @@ from collections.abc import Coroutine
 from typing import Any, Final, Union
 
 from zigpy import types as t
-from zigpy.quirks import CustomCluster
 from zigpy.zcl import foundation
 from zigpy.zcl.clusters.closures import WindowCovering
 from zigpy.zcl.clusters.general import Basic, OnOff
 from zigpy.zcl.clusters.lighting import Ballast
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
+
+from zhaquirks.clusters import CustomCluster
 
 SE_MANUF_NAME = "Schneider Electric"
 SE_MANUF_ID = 4190
@@ -293,9 +294,8 @@ class SEWindowCovering(CustomCluster, WindowCovering):
 
         # Override default command to invert percent lift value.
         if command.id == WindowCovering.ServerCommandDefs.go_to_lift_percentage.id:
-            percent = args[0]
-            percent = 100 - percent
-            return await super().command(command_id, percent, **kwargs)
+            percent = args[0] if args else kwargs.pop("percentage_lift_value")
+            return await super().command(command_id, 100 - percent, **kwargs)
 
         return await super().command(command_id, *args, **kwargs)
 
