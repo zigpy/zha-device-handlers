@@ -868,7 +868,7 @@ def test_tuya_smart_siren_attributes_migrated(zigpy_device_from_v2_quirk, typed)
     rows = _old_attribute_rows(device, old_attributes, typed)
 
     result = device.load_attribute_cache(rows, migrate=True)
-    assert len(result.migrated) == len(rows)
+    assert len(deleted_rows(result)) == len(rows)
 
     assert {
         key: device.store.get(added[key].kwargs["value"]) for key in old_attributes
@@ -959,7 +959,7 @@ def test_hobeian_contact_attributes_migrated(zigpy_device_from_v2_quirk, typed):
     rows = _old_attribute_rows(device, old_attributes, typed)
 
     result = device.load_attribute_cache(rows, migrate=True)
-    assert len(result.migrated) == len(rows)
+    assert len(deleted_rows(result)) == len(rows)
 
     assert {
         key: device.store.get(added[key].kwargs["value"]) for key in old_attributes

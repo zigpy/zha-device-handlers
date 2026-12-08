@@ -7,7 +7,7 @@ import zigpy.types as t
 from zigpy.zcl import foundation
 from zigpy.zcl.clusters.security import IasZone
 
-from tests.common import ClusterListener, attribute_cache_row
+from tests.common import ClusterListener, attribute_cache_row, deleted_rows
 import zhaquirks
 from zhaquirks.builder import BinarySensorDeviceClass, EntityType
 import zhaquirks.tuya
@@ -223,7 +223,7 @@ def test_nous_e9_attributes_migrated(zigpy_device_from_v2_quirk, typed):
     ]
 
     result = quirked_device.load_attribute_cache(rows, migrate=True)
-    assert len(result.migrated) == len(rows)
+    assert len(deleted_rows(result)) == len(rows)
 
     assert {key: values[key] for key in old_attributes} == {
         "preheat": 0,
