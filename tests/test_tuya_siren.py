@@ -2,6 +2,7 @@
 
 from unittest import mock
 
+import pytest
 from zigpy.zcl import foundation
 
 from tests.common import ClusterListener, wait_for_zigpy_tasks
@@ -106,3 +107,38 @@ async def test_siren_send_attribute(zigpy_device_from_v2_quirk):
 
         _, status = await switch_cluster.command(0x0003)
         assert status == foundation.Status.UNSUP_CLUSTER_COMMAND
+
+
+@pytest.mark.parametrize(
+    "attribute_name,dp_id",
+    [("alarm_temperature_min", 107), ("alarm_temperature_max", 108)],
+)
+async def test_siren_negative_alarm_temperature(
+    zigpy_device_from_v2_quirk, attribute_name, dp_id
+):
+    """Test the Neo siren accepts and sends negative alarm temperatures."""
+
+    siren_dev = zigpy_device_from_v2_quirk("_TZE200_d0yu2xgi", "TS0601")
+    tuya_cluster = siren_dev.endpoints[1].tuya_manufacturer
+
+    async def async_success(*args, **kwargs):
+        return foundation.Status.SUCCESS
+
+    with mock.patch.object(
+        tuya_cluster.endpoint, "request", side_effect=async_success
+    ) as m1:
+        (status,) = await tuya_cluster.write_attributes({attribute_name: -5})
+        await wait_for_zigpy_tasks()
+
+    assert status == [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]
+    # Tuya value datapoint: DP id, type 0x02 (value), length 4, int32 -5
+    assert m1.call_args.kwargs["data"].endswith(
+        bytes([dp_id]) + b"\x02\x00\x04\xff\xff\xff\xfb"
+    )
+
+    # A negative report from the device keeps its sign
+    hdr, args = tuya_cluster.deserialize(
+        b"\x09\x70\x02\x00\x02" + bytes([dp_id]) + b"\x02\x00\x04\xff\xff\xff\xf6"
+    )
+    tuya_cluster.handle_message(hdr, args)
+    assert tuya_cluster.get(attribute_name) == -10
