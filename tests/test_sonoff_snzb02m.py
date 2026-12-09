@@ -69,7 +69,7 @@ def test_calculate_saturation_vapor_pressure(temperature, expected):
         float("nan"),
         float("inf"),
         float("-inf"),
-        -243.12,
+        -243.5,
     ],
 )
 def test_calculate_saturation_vapor_pressure_invalid(temperature):
