@@ -18,7 +18,11 @@ from zhaquirks.builder import (
     UnitOfVolume,
 )
 from zhaquirks.const import BatterySize
-from zhaquirks.tuya import TUYA_CLUSTER_ID, TUYA_SEND_DATA
+from zhaquirks.tuya import (
+    TUYA_CLUSTER_ID,
+    TUYA_SEND_DATA,
+    TuyaPowerConfigurationCluster2AA,
+)
 from zhaquirks.tuya.builder import TuyaQuirkBuilder, TuyaValveWaterConsumed
 from zhaquirks.tuya.mcu import TuyaMCUCluster
 
@@ -697,7 +701,14 @@ class GiexIrrigationStatus(t.enum8):
         translation_key="valve_duration",
         fallback_name="Irrigation duration",
     )
-    .tuya_battery(dp_id=115, battery_type=BatterySize.AA, battery_qty=2)
+    # DP 115 reports a battery state (low, medium, high), not a percentage
+    .tuya_dp(
+        dp_id=115,
+        ep_attribute=TuyaPowerConfigurationCluster2AA.ep_attribute,
+        attribute_name="battery_percentage_remaining",
+        converter=lambda x: {0: 10, 1: 100, 2: 200}[x],
+    )
+    .adds(TuyaPowerConfigurationCluster2AA)
     .tuya_enchantment()
     .skip_configuration()
     .add_to_registry(mcu_write_command=TUYA_SEND_DATA)

@@ -11,6 +11,7 @@ from zigpy.zcl import foundation
 from tests.common import ClusterListener, wait_for_zigpy_tasks
 import zhaquirks
 from zhaquirks.builder.metadata import EntityMetadata
+from zhaquirks.const import BatterySize
 import zhaquirks.tuya
 from zhaquirks.tuya.mcu import TuyaMCUCluster
 
@@ -243,3 +244,30 @@ async def test_giex_03_quirk(zigpy_device_from_v2_quirk, model, manuf):
         assert status == [
             foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
         ]
+
+
+@pytest.mark.parametrize(
+    "battery_state,percentage",
+    [
+        (0, 10),  # low
+        (1, 100),  # medium
+        (2, 200),  # high
+    ],
+)
+async def test_rain_seer_battery_state(
+    zigpy_device_from_v2_quirk, battery_state, percentage
+):
+    """Test that the Rain Seer battery state (low/medium/high) maps to a percentage."""
+
+    quirked_device = zigpy_device_from_v2_quirk("_TZ3210_0jxeoadc", "TS0049")
+    tuya_cluster = quirked_device.endpoints[1].tuya_manufacturer
+    power_cluster = quirked_device.endpoints[1].power
+
+    # DP 115 (battery state), enum
+    _, data = tuya_cluster.deserialize(
+        b"\x09\x5d\x02\x00\x4c\x73\x04\x00\x01" + bytes([battery_state])
+    )
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+    assert power_cluster.get("battery_percentage_remaining") == percentage
+    assert power_cluster.get("battery_size") == BatterySize.AA
+    assert power_cluster.get("battery_quantity") == 2
