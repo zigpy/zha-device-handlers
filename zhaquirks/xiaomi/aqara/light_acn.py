@@ -255,3 +255,18 @@ class LumiLightAcn014(XiaomiCustomDevice):
     )
     .add_to_registry()
 )
+
+(
+    # LED Bulb T1 on firmware 0x00000028 reports manufacturer "Aqara" and a
+    # single endpoint, so the LumiLightAcn014 signature above does not match.
+    QuirkBuilder(AQARA, "lumi.light.acn014")
+    .friendly_name(manufacturer="Aqara", model="LED Bulb T1")
+    .replaces(OppleClusterLight)
+    .switch(
+        attribute_name=OppleClusterLight.AttributeDefs.power_outage_memory.name,
+        cluster_id=OppleClusterLight.cluster_id,
+        translation_key="power_outage_memory",
+        fallback_name="Power outage memory",
+    )
+    .add_to_registry()
+)
