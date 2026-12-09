@@ -1,3 +1,4 @@
+
 """Tests for the SONOFF SNZB-02M quirk."""
 
 from types import SimpleNamespace
@@ -75,7 +76,9 @@ def test_calculate_saturation_vapor_pressure(temperature, expected):
 def test_calculate_saturation_vapor_pressure_invalid(temperature):
     """Test invalid temperatures for saturation vapor pressure."""
     assert (
-        SonoffCalculatedClimateCluster.calculate_saturation_vapor_pressure(temperature)
+        SonoffCalculatedClimateCluster.calculate_saturation_vapor_pressure(
+            temperature
+        )
         is None
     )
 
@@ -137,7 +140,10 @@ def test_calculate_vapor_pressure_deficit_invalid(svp, humidity):
 )
 def test_temperature_value_is_valid(value, expected):
     """Test validation of raw temperature values."""
-    assert SonoffCalculatedClimateCluster._temperature_value_is_valid(value) is expected
+    assert (
+        SonoffCalculatedClimateCluster._temperature_value_is_valid(value)
+        is expected
+    )
 
 
 @pytest.mark.parametrize(
@@ -155,7 +161,10 @@ def test_temperature_value_is_valid(value, expected):
 )
 def test_humidity_value_is_valid(value, expected):
     """Test validation of raw humidity values."""
-    assert SonoffCalculatedClimateCluster._humidity_value_is_valid(value) is expected
+    assert (
+        SonoffCalculatedClimateCluster._humidity_value_is_valid(value)
+        is expected
+    )
 
 
 def test_temperature_celsius():
@@ -242,14 +251,20 @@ def test_relative_humidity_percent_invalid(raw_value):
         ),
     )
 
-    assert SonoffCalculatedClimateCluster._relative_humidity_percent(instance) is None
+    assert (
+        SonoffCalculatedClimateCluster._relative_humidity_percent(instance)
+        is None
+    )
 
 
 def test_relative_humidity_percent_missing_cluster():
     """Test missing humidity cluster."""
     instance = SimpleNamespace(endpoint=SimpleNamespace())
 
-    assert SonoffCalculatedClimateCluster._relative_humidity_percent(instance) is None
+    assert (
+        SonoffCalculatedClimateCluster._relative_humidity_percent(instance)
+        is None
+    )
 
 
 class AttributeWriter:
@@ -261,6 +276,7 @@ class AttributeWriter:
         self.updated = []
 
     def _update_attribute(self, attrid, value):
+        """Store an updated attribute."""
         self._attr_cache[attrid] = value
         self.updated.append((attrid, value))
 
@@ -355,3 +371,74 @@ def test_calculated_attribute_ids():
 def test_temperature_scale():
     """Verify raw measurements use centi-units."""
     assert SCALE == 100
+
+
+class CalculatedClimateWriter:
+    """Test double for calculated climate attribute updates."""
+
+    AttributeDefs = SonoffCalculatedClimateCluster.AttributeDefs
+
+    def __init__(self):
+        """Initialize the test double."""
+        self._attr_cache = {}
+        self.updated = []
+
+    def _temperature_celsius(self):
+        """Return test temperature in Celsius."""
+        return 20.0
+
+    def _relative_humidity_percent(self):
+        """Return test relative humidity in percent."""
+        return 50.0
+
+    def _update_attribute(self, attrid, value):
+        """Store an updated attribute."""
+        self._attr_cache[attrid] = value
+        self.updated.append((attrid, value))
+
+
+def test_update_calculated_values():
+    """Test updating all calculated climate attributes."""
+    writer = CalculatedClimateWriter()
+
+    SonoffCalculatedClimateCluster.update_calculated_values(writer)
+
+    attributes = SonoffCalculatedClimateCluster.AttributeDefs
+
+    assert writer._attr_cache[attributes.saturation_vapor_pressure.id] == 2337
+    assert writer._attr_cache[attributes.vapor_pressure_deficit.id] == 1168
+    assert writer._attr_cache[attributes.dew_point.id] == 926
+
+    assert len(writer.updated) == 3
+
+
+def test_update_calculated_values_invalid_measurements():
+    """Test clearing calculated values when measurements are invalid."""
+
+    class InvalidMeasurementsWriter(CalculatedClimateWriter):
+        """Test double with invalid measurements."""
+
+        def _temperature_celsius(self):
+            """Return invalid temperature."""
+            return None
+
+        def _relative_humidity_percent(self):
+            """Return invalid humidity."""
+            return None
+
+    writer = InvalidMeasurementsWriter()
+    attributes = SonoffCalculatedClimateCluster.AttributeDefs
+
+    writer._attr_cache = {
+        attributes.saturation_vapor_pressure.id: 2337,
+        attributes.vapor_pressure_deficit.id: 1168,
+        attributes.dew_point.id: 926,
+    }
+
+    SonoffCalculatedClimateCluster.update_calculated_values(writer)
+
+    assert attributes.saturation_vapor_pressure.id not in writer._attr_cache
+    assert attributes.vapor_pressure_deficit.id not in writer._attr_cache
+    assert attributes.dew_point.id not in writer._attr_cache
+
+    assert writer.updated == []
