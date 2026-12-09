@@ -59,6 +59,19 @@ class ThirdRealityPlugCluster(CustomCluster):
             manufacturer_code=0x1407,
         )
 
+        # disable onoff
+        metering_only_mode: Final = ZCLAttributeDef(
+            id=0x0050,
+            type=t.uint8_t,
+            manufacturer_code=0x1407,
+        )
+        # overload protection
+        overload_protection: Final = ZCLAttributeDef(
+            id=0x0060,
+            type=t.uint8_t,
+            manufacturer_code=0x1407,
+        )
+
 
 class ThirdRealityPlugClusterGen2(CustomCluster):
     """Third Reality's plug private cluster."""
@@ -142,6 +155,12 @@ class ThirdRealityPlugClusterGen3(CustomCluster):
         # disable onoff
         metering_only_mode: Final = ZCLAttributeDef(
             id=0x0050,
+            type=t.uint8_t,
+            manufacturer_code=0x1407,
+        )
+        # overload protection
+        overload_protection: Final = ZCLAttributeDef(
+            id=0x0060,
             type=t.uint8_t,
             manufacturer_code=0x1407,
         )
@@ -283,6 +302,13 @@ class ThirdRealityPlugClusterGen3(CustomCluster):
         translation_key="metering_only_mode",
         fallback_name="Metering only mode",
     )
+    .switch(
+        cluster_id=ThirdRealityPlugClusterGen3.cluster_id,
+        attribute_name=ThirdRealityPlugClusterGen3.AttributeDefs.overload_protection.name,
+        unique_id_suffix="overload_protection",
+        translation_key="overload_protection",
+        fallback_name="Enable overload protection",
+    )
     .number(
         attribute_name=BasicClusterWithLedGen3.AttributeDefs.red_led_brightness.name,
         cluster_id=BasicClusterWithLedGen3.cluster_id,
@@ -304,19 +330,6 @@ class ThirdRealityPlugClusterGen3(CustomCluster):
     .replaces(ThirdRealityPlugCluster, endpoint_id=1)
     .replaces(ThirdRealityPlugCluster, endpoint_id=2)
     .replaces(BasicClusterWithLedGen3)
-    # Each outlet is a child device: ep1 is the left outlet, ep2 the right one
-    .child_device(
-        "left",
-        endpoint_id=1,
-        translation_key="left",
-        fallback_name="Left",
-    )
-    .child_device(
-        "right",
-        endpoint_id=2,
-        translation_key="right",
-        fallback_name="Right",
-    )
     # The reset/countdown entities existed before the cluster attributes were
     # renamed; their unique_id_suffix is pinned to the old attribute names
     # (distinguished per outlet by endpoint_id) to avoid orphaning existing
@@ -327,8 +340,8 @@ class ThirdRealityPlugClusterGen3(CustomCluster):
         cluster_id=ThirdRealityPlugCluster.cluster_id,
         unique_id_suffix="reset_summation_delivered",
         endpoint_id=1,
-        translation_key="reset_total_energy",
-        fallback_name="Reset total energy",
+        translation_key="reset_total_energy_left",
+        fallback_name="Reset left total energy",  # ep1 is left
     )
     .write_attr_button(
         attribute_name=ThirdRealityPlugCluster.AttributeDefs.reset_total_energy.name,
@@ -336,8 +349,24 @@ class ThirdRealityPlugClusterGen3(CustomCluster):
         cluster_id=ThirdRealityPlugCluster.cluster_id,
         unique_id_suffix="reset_summation_delivered",
         endpoint_id=2,
-        translation_key="reset_total_energy",
-        fallback_name="Reset total energy",
+        translation_key="reset_total_energy_right",
+        fallback_name="Reset right total energy",  # ep2 is right
+    )
+    .switch(
+        cluster_id=ThirdRealityPlugCluster.cluster_id,
+        attribute_name=ThirdRealityPlugCluster.AttributeDefs.metering_only_mode.name,
+        unique_id_suffix="metering_only_mode",
+        endpoint_id=1,
+        translation_key="metering_only_mode",
+        fallback_name="Metering only mode",
+    )
+    .switch(
+        cluster_id=ThirdRealityPlugCluster.cluster_id,
+        attribute_name=ThirdRealityPlugCluster.AttributeDefs.metering_only_mode.name,
+        unique_id_suffix="metering_only_mode",
+        endpoint_id=2,
+        translation_key="metering_only_mode",
+        fallback_name="Metering only mode",
     )
     .number(
         attribute_name=ThirdRealityPlugCluster.AttributeDefs.countdown_to_turn_off.name,
@@ -349,8 +378,8 @@ class ThirdRealityPlugClusterGen3(CustomCluster):
         mode="box",
         unit=UnitOfTime.SECONDS,
         device_class=NumberDeviceClass.DURATION,
-        translation_key="countdown_to_turn_off",
-        fallback_name="Countdown to turn off",
+        translation_key="countdown_to_turn_off_left",
+        fallback_name="Countdown to turn off left",
     )
     .number(
         attribute_name=ThirdRealityPlugCluster.AttributeDefs.countdown_to_turn_off.name,
@@ -362,8 +391,8 @@ class ThirdRealityPlugClusterGen3(CustomCluster):
         mode="box",
         unit=UnitOfTime.SECONDS,
         device_class=NumberDeviceClass.DURATION,
-        translation_key="countdown_to_turn_off",
-        fallback_name="Countdown to turn off",
+        translation_key="countdown_to_turn_off_right",
+        fallback_name="Countdown to turn off right",
     )
     .number(
         attribute_name=ThirdRealityPlugCluster.AttributeDefs.countdown_to_turn_on.name,
@@ -375,8 +404,8 @@ class ThirdRealityPlugClusterGen3(CustomCluster):
         mode="box",
         unit=UnitOfTime.SECONDS,
         device_class=NumberDeviceClass.DURATION,
-        translation_key="countdown_to_turn_on",
-        fallback_name="Countdown to turn on",
+        translation_key="countdown_to_turn_on_left",
+        fallback_name="Countdown to turn on left",
     )
     .number(
         attribute_name=ThirdRealityPlugCluster.AttributeDefs.countdown_to_turn_on.name,
@@ -388,8 +417,8 @@ class ThirdRealityPlugClusterGen3(CustomCluster):
         mode="box",
         unit=UnitOfTime.SECONDS,
         device_class=NumberDeviceClass.DURATION,
-        translation_key="countdown_to_turn_on",
-        fallback_name="Countdown to turn on",
+        translation_key="countdown_to_turn_on_right",
+        fallback_name="Countdown to turn on right",
     )
     .number(
         attribute_name=BasicClusterWithLedGen3.AttributeDefs.red_led_brightness.name,
@@ -403,26 +432,22 @@ class ThirdRealityPlugClusterGen3(CustomCluster):
         translation_key="red_led_brightness",
         fallback_name="Red LED brightness",
     )
+    .switch(
+        cluster_id=ThirdRealityPlugCluster.cluster_id,
+        attribute_name=ThirdRealityPlugCluster.AttributeDefs.overload_protection.name,
+        unique_id_suffix="overload_protection",
+        endpoint_id=1,
+        translation_key="overload_protection",
+        fallback_name="Enable overload protection",
+    )
     .add_to_registry()
 )
 (
     QuirkBuilder("Third Reality, Inc", "3RWP01073Z")
+    .applies_to("Third Reality, Inc", "3RWP2073Z")
     .replaces(ThirdRealityPlugCluster, endpoint_id=1)
     .replaces(ThirdRealityPlugCluster, endpoint_id=2)
     .replaces(BasicClusterWithLedGen3)
-    # Each outlet is a child device: ep1 is the bottom outlet, ep2 the top one
-    .child_device(
-        "bottom",
-        endpoint_id=1,
-        translation_key="bottom",
-        fallback_name="Bottom",
-    )
-    .child_device(
-        "top",
-        endpoint_id=2,
-        translation_key="top",
-        fallback_name="Top",
-    )
     # The reset/countdown entities existed before the cluster attributes were
     # renamed; their unique_id_suffix is pinned to the old attribute names
     # (distinguished per outlet by endpoint_id) to avoid orphaning existing
@@ -433,8 +458,8 @@ class ThirdRealityPlugClusterGen3(CustomCluster):
         cluster_id=ThirdRealityPlugCluster.cluster_id,
         unique_id_suffix="reset_summation_delivered",
         endpoint_id=1,
-        translation_key="reset_total_energy",
-        fallback_name="Reset total energy",
+        translation_key="reset_total_energy_bottom",
+        fallback_name="Reset bottom total energy",  # ep1 is bottom
     )
     .write_attr_button(
         attribute_name=ThirdRealityPlugCluster.AttributeDefs.reset_total_energy.name,
@@ -442,8 +467,24 @@ class ThirdRealityPlugClusterGen3(CustomCluster):
         cluster_id=ThirdRealityPlugCluster.cluster_id,
         unique_id_suffix="reset_summation_delivered",
         endpoint_id=2,
-        translation_key="reset_total_energy",
-        fallback_name="Reset total energy",
+        translation_key="reset_total_energy_top",
+        fallback_name="Reset top total energy",  # ep2 is top
+    )
+    .switch(
+        cluster_id=ThirdRealityPlugCluster.cluster_id,
+        attribute_name=ThirdRealityPlugCluster.AttributeDefs.metering_only_mode.name,
+        unique_id_suffix="metering_only_mode",
+        endpoint_id=1,
+        translation_key="metering_only_mode",
+        fallback_name="Metering only mode",
+    )
+    .switch(
+        cluster_id=ThirdRealityPlugCluster.cluster_id,
+        attribute_name=ThirdRealityPlugCluster.AttributeDefs.metering_only_mode.name,
+        unique_id_suffix="metering_only_mode",
+        endpoint_id=2,
+        translation_key="metering_only_mode",
+        fallback_name="Metering only mode",
     )
     .number(
         attribute_name=ThirdRealityPlugCluster.AttributeDefs.countdown_to_turn_off.name,
@@ -455,8 +496,8 @@ class ThirdRealityPlugClusterGen3(CustomCluster):
         mode="box",
         unit=UnitOfTime.SECONDS,
         device_class=NumberDeviceClass.DURATION,
-        translation_key="countdown_to_turn_off",
-        fallback_name="Countdown to turn off",
+        translation_key="countdown_to_turn_off_bottom",
+        fallback_name="Countdown to turn off bottom",
     )
     .number(
         attribute_name=ThirdRealityPlugCluster.AttributeDefs.countdown_to_turn_off.name,
@@ -468,8 +509,8 @@ class ThirdRealityPlugClusterGen3(CustomCluster):
         mode="box",
         unit=UnitOfTime.SECONDS,
         device_class=NumberDeviceClass.DURATION,
-        translation_key="countdown_to_turn_off",
-        fallback_name="Countdown to turn off",
+        translation_key="countdown_to_turn_off_top",
+        fallback_name="Countdown to turn off top",
     )
     .number(
         attribute_name=ThirdRealityPlugCluster.AttributeDefs.countdown_to_turn_on.name,
@@ -481,8 +522,8 @@ class ThirdRealityPlugClusterGen3(CustomCluster):
         mode="box",
         unit=UnitOfTime.SECONDS,
         device_class=NumberDeviceClass.DURATION,
-        translation_key="countdown_to_turn_on",
-        fallback_name="Countdown to turn on",
+        translation_key="countdown_to_turn_on_bottom",
+        fallback_name="Countdown to turn on bottom",
     )
     .number(
         attribute_name=ThirdRealityPlugCluster.AttributeDefs.countdown_to_turn_on.name,
@@ -494,8 +535,8 @@ class ThirdRealityPlugClusterGen3(CustomCluster):
         mode="box",
         unit=UnitOfTime.SECONDS,
         device_class=NumberDeviceClass.DURATION,
-        translation_key="countdown_to_turn_on",
-        fallback_name="Countdown to turn on",
+        translation_key="countdown_to_turn_on_top",
+        fallback_name="Countdown to turn on top",
     )
     .number(
         attribute_name=BasicClusterWithLedGen3.AttributeDefs.red_led_brightness.name,
@@ -508,6 +549,14 @@ class ThirdRealityPlugClusterGen3(CustomCluster):
         unit=PERCENTAGE,
         translation_key="red_led_brightness",
         fallback_name="Red LED brightness",
+    )
+    .switch(
+        cluster_id=ThirdRealityPlugCluster.cluster_id,
+        attribute_name=ThirdRealityPlugCluster.AttributeDefs.overload_protection.name,
+        unique_id_suffix="overload_protection",
+        endpoint_id=1,
+        translation_key="overload_protection",
+        fallback_name="Enable overload protection",
     )
     .add_to_registry()
 )
