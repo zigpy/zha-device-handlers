@@ -1,3 +1,4 @@
+
 """Tests for the SONOFF SNZB-02M quirk."""
 
 from types import SimpleNamespace
@@ -256,6 +257,7 @@ class AttributeWriter:
     """Small test double for calculated attribute updates."""
 
     def __init__(self):
+        """Initialize the test double."""
         self._attr_cache = {}
         self.updated = []
 
