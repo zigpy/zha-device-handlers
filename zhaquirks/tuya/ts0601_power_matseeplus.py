@@ -723,6 +723,7 @@ pj_1203a_base_quirk = (
 (
     pj_1203a_base_quirk.clone()
     .applies_to("_TZE284_81yrt3lo", "TS0601")
+    .applies_to("_TZE28C1000000_81yrt3lo", "TS0601")
     .add_to_registry(replacement_cluster=TuyaMatSeePlusManufCluster)
 )
 

@@ -149,6 +149,17 @@ async def test_ts0601_power_converter(zigpy_device_from_v2_quirk, msg, expected_
             500,  # Expected power B (positive for forward)
             1500,  # Expected total
         ),
+        # Forward flow for both CTs - _TZE28C1000000 model
+        (
+            "_TZE28C1000000_81yrt3lo",
+            b"\x09\x1f\x02\x00\x04\x65\x02\x00\x04\x00\x00\x03\xe8",  # DP 101: power_a = 1000
+            b"\x09\x11\x02\x00\x87\x66\x04\x00\x01\x00",  # DP 102: energy_flow_a = 0 (Forward)
+            b"\x09\x1f\x02\x00\x04\x69\x02\x00\x04\x00\x00\x01\xf4",  # DP 105: power_b = 500
+            b"\x09\x11\x02\x00\x87\x68\x04\x00\x01\x00",  # DP 104: energy_flow_b = 0 (Forward)
+            1000,  # Expected power A (positive for forward)
+            500,  # Expected power B (positive for forward)
+            1500,  # Expected total
+        ),
     ],
 )
 async def test_matseeplus_power_reporting(
