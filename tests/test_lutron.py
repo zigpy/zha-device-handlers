@@ -3,6 +3,8 @@
 from unittest import mock
 
 import pytest
+from zigpy.profiles import zha
+import zigpy.types as t
 from zigpy.zcl import ClusterType
 from zigpy.zcl.clusters.general import (
     Basic,
@@ -15,6 +17,7 @@ from zigpy.zcl.clusters.general import (
 )
 from zigpy.zcl.clusters.lightlink import LightLink
 
+from tests.common import ButtonEventRecorder
 from zhaquirks.const import (
     CLUSTER_ID,
     COMMAND,
@@ -38,6 +41,13 @@ from zhaquirks.philips import PhilipsRemoteCluster
 # 0x00000c12. Manufacturer code 0x100B, command 0x00, server -> client.
 AURORA_PRESS = bytes.fromhex("1d0b1030000100003000210000")
 AURORA_SHORT_RELEASE = bytes.fromhex("1d0b1031000100003002210100")
+# A 2.6 s hold, from the arguments of the same unit's zha_events (TSN made up):
+# hold at 1.2 s, repeated at 2.0 s, long release at 2.6 s.
+AURORA_HOLD = bytes.fromhex("1d0b1032000100003001210c00")
+AURORA_HOLD_REPEAT = bytes.fromhex("1d0b1033000100003001211400")
+AURORA_LONG_RELEASE = bytes.fromhex("1d0b1034000100003003211a00")
+# A 1.0 s press: long release without a hold before it (same source).
+AURORA_MEDIUM_RELEASE = bytes.fromhex("1d0b1035000100003003210a00")
 # Dial frames, in the order the device sent them (TSN 0x29, 0x2a, 0x2b, 0x2f).
 # Each carries an adjusted amount and a cumulative counter:
 #   CW_FAST    phase 2, adjusted  112, counter  704
@@ -132,7 +142,7 @@ def test_aurora_quirk_applies(aurora):
 
 
 def test_aurora_knob_short_press(aurora):
-    """A press + short release becomes knob_press and knob_short_release."""
+    """A press + short release is sent as it arrives, then as a resolved press."""
     cluster, listener = aurora
     _feed(cluster, AURORA_PRESS)
     _feed(cluster, AURORA_SHORT_RELEASE)
@@ -140,8 +150,13 @@ def test_aurora_knob_short_press(aurora):
         queue.fire()
 
     actions = [call.args[0] for call in listener.zha_send_event.call_args_list]
-    assert actions == ["knob_press", "knob_short_release"]
-    press_args = listener.zha_send_event.call_args_list[0].args[1]
+    assert actions == [
+        "knob_initial_press",
+        "knob_press_release",
+        "knob_press",
+        "knob_short_release",
+    ]
+    press_args = listener.zha_send_event.call_args_list[2].args[1]
     assert press_args["button"] == "knob"
     assert press_args["press_type"] == "press"
 
@@ -160,7 +175,83 @@ def test_aurora_knob_double_press(aurora):
         queue.fire()
 
     actions = [call.args[0] for call in listener.zha_send_event.call_args_list]
-    assert actions == ["knob_double_press"]
+    assert actions == [
+        "knob_initial_press",
+        "knob_press_release",
+        "knob_initial_press",
+        "knob_press_release",
+        "knob_double_press",
+    ]
+
+
+def test_aurora_knob_hold(aurora):
+    """A hold and its long release are sent as they arrive."""
+    cluster, listener = aurora
+    for frame in (AURORA_PRESS, AURORA_HOLD, AURORA_HOLD_REPEAT, AURORA_LONG_RELEASE):
+        _feed(cluster, frame)
+
+    actions = [call.args[0] for call in listener.zha_send_event.call_args_list]
+    assert actions == [
+        "knob_initial_press",
+        "knob_hold",
+        "knob_hold",
+        "knob_long_release",
+    ]
+
+
+async def test_aurora_knob_button_event_entity(zigpy_device_from_v2_quirk):
+    """The knob gets one button event entity; the dial doesn't fire it."""
+    device = zigpy_device_from_v2_quirk(
+        LUTRON, AURORA_MODEL, cluster_ids=AURORA_CLUSTERS
+    )
+    # ZHA only relays the events of endpoints with a ZHA or ZLL profile
+    device.endpoints[1].profile_id = zha.PROFILE_ID
+    recorder = await ButtonEventRecorder.create(device)
+    assert recorder.event_types() == {
+        "button": ["press_start", "press_end", "long_press_start", "long_press_end"]
+    }
+    entity = recorder.entities["button"]
+    assert entity.translation_key == "button"
+    assert entity.cluster is device.endpoints[1].philips_remote_cluster
+
+    for tsn, frame in enumerate(
+        (
+            AURORA_PRESS,
+            AURORA_SHORT_RELEASE,
+            AURORA_PRESS,
+            AURORA_HOLD,
+            AURORA_HOLD_REPEAT,
+            AURORA_LONG_RELEASE,
+            AURORA_PRESS,
+            AURORA_MEDIUM_RELEASE,
+            AURORA_DIAL_CW_FAST,
+            AURORA_DIAL_CW_SLOW,
+        ),
+        start=0x60,
+    ):
+        # A fresh sequence number each, as zigpy drops repeated frames
+        frame = frame[:3] + bytes([tsn]) + frame[4:]
+        device.packet_received(
+            t.ZigbeePacket(
+                src_ep=1,
+                dst_ep=1,
+                tsn=tsn,
+                profile_id=zha.PROFILE_ID,
+                cluster_id=AuroraRemoteCluster.cluster_id,
+                data=t.SerializableBytes(frame),
+            )
+        )
+
+    assert recorder.pop() == [
+        ("button", "press_start"),
+        ("button", "press_end"),
+        ("button", "press_start"),
+        ("button", "long_press_start"),
+        ("button", "long_press_end"),
+        # Released between the short press and hold thresholds
+        ("button", "press_start"),
+        ("button", "long_press_end"),
+    ]
 
 
 def _dial_events(listener) -> list[tuple[str, dict]]:

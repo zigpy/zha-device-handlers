@@ -14,7 +14,9 @@ Frame layout of command 0x00 (server -> client), little endian:
   0x29 | counter int16 | ...`` (23 bytes)
 
 The button frames are handled by :class:`PhilipsRemoteCluster` unchanged
-(press, hold, short/long release, multi-press).
+(press, hold, short/long release, multi-press), and the knob gets the same
+button event entity as the buttons of other Philips remotes. The dial's
+rotation stays a ``zha_event`` with device triggers.
 
 Dial frames carry two amounts. ``adjusted`` (the slot the Philips schema
 calls ``param5``) is not a plain delta: on the first frame of a twist
@@ -35,7 +37,7 @@ import logging
 from typing import Any
 
 import zigpy.types as t
-from zigpy.zcl import foundation
+from zigpy.zcl import ClusterType, foundation
 from zigpy.zcl.clusters.general import LevelControl
 
 from zhaquirks.builder import QuirkBuilder
@@ -189,11 +191,29 @@ DIAL_TRIGGERS = {
     },
 }
 
+KNOB_BUTTON_NAMING = {
+    "unique_id_suffix": "button",
+    "translation_key": "button",
+    "fallback_name": "Button",
+}
+
+# Pressing the knob reports like a Philips remote button: press, short release,
+# repeated hold and long release. The press queue's derived events are not used.
+(KNOB_BUTTON_EVENT,) = AuroraRemoteCluster.generate_button_event_entities(
+    endpoint_id=1, names={1: KNOB_BUTTON_NAMING}
+)
+
 (
     QuirkBuilder(LUTRON, AURORA_MODEL)
     .replaces(AuroraRemoteCluster)
     .device_automation_triggers(
         AuroraRemoteCluster.generate_device_automation_triggers(DIAL_TRIGGERS)
+    )
+    .button_event(
+        events=KNOB_BUTTON_EVENT.events,
+        cluster_id=AuroraRemoteCluster.cluster_id,
+        cluster_type=ClusterType.Server,
+        **KNOB_BUTTON_NAMING,
     )
     .add_to_registry()
 )
