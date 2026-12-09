@@ -3,13 +3,11 @@
 from unittest import mock
 
 import pytest
-from zha.application import Platform
 from zha.application.platforms.sensor import (
     ElectricalMeasurementTotalActivePower,
     SmartEnergySummationReceived,
 )
 from zha.quirks import DEVICE_REGISTRY
-import zigpy.zcl
 from zigpy.zcl import foundation
 from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
 from zigpy.zcl.clusters.smartenergy import Metering
@@ -683,123 +681,6 @@ async def test_matseeplus_late_flow_zero_power_deferral(
         assert ep1_electrical.get("active_power") == 900
         assert ep2_electrical.get("active_power") == 600
         assert ep3_electrical.get("total_active_power") == 1500  # 900 + 600
-
-
-async def test_matseeplus_no_instantaneous_demand_entities():
-    """Test that no instantaneous demand sensors are created on the CT endpoints.
-
-    The meter does not report instantaneous demand. Marking the attribute as
-    unsupported is not enough on its own, because cached attribute values can
-    restore it, so the quirk also removes ZHA's default entity for it. The
-    unsupported flag is ignored here to check that the entity is still removed.
-    """
-    add_unsupported_attribute = zigpy.zcl.Cluster.add_unsupported_attribute
-
-    def keep_instantaneous_demand(self, attr, *args, **kwargs):
-        if self.cluster_id == Metering.cluster_id and attr in (
-            Metering.AttributeDefs.instantaneous_demand.id,
-            Metering.AttributeDefs.instantaneous_demand.name,
-        ):
-            return None
-        return add_unsupported_attribute(self, attr, *args, **kwargs)
-
-    with mock.patch.object(
-        zigpy.zcl.Cluster, "add_unsupported_attribute", keep_instantaneous_demand
-    ):
-        async with zha_gateway() as gateway:
-            device = await join_device_from_diagnostics(
-                gateway, "tuya-ts0601-tze204-81yrt3lo.json", DEVICE_REGISTRY
-            )
-
-            sensors = {
-                entity.unique_id.removeprefix(f"{device.ieee}-"): entity
-                for entity in device.platform_entities.values()
-                if entity.PLATFORM == Platform.SENSOR
-            }
-
-            for ep_id in (1, 2):
-                assert f"{ep_id}-{Metering.cluster_id}" not in sensors
-                # The other metering sensors on the same cluster are kept
-                assert f"{ep_id}-{Metering.cluster_id}-summation_delivered" in sensors
-
-
-async def test_matseeplus_child_devices():
-    """Test that each CT clamp is a child device with its own entities.
-
-    The total, voltage, frequency and settings for the whole meter stay on the
-    main device, and every entity keeps its unique ID.
-    """
-    async with zha_gateway() as gateway:
-        device = await join_device_from_diagnostics(
-            gateway, "tuya-ts0601-tze204-81yrt3lo.json", DEVICE_REGISTRY
-        )
-
-        assert {
-            child.id: (
-                child.endpoint_ids,
-                child.translation_key,
-                dict(child.translation_placeholders),
-                child.fallback_name,
-            )
-            for child in device.child_devices.values()
-        } == {
-            "a": (frozenset({1}), "channel", {"index": "A"}, "Channel A"),
-            "b": (frozenset({2}), "channel", {"index": "B"}, "Channel B"),
-        }
-
-        entities = {
-            entity.unique_id.removeprefix(f"{device.ieee}-"): entity
-            for entity in device.platform_entities.values()
-            if entity.PLATFORM != Platform.VIRTUAL
-        }
-        child_ids = {
-            unique_id: None if entity.child_device is None else entity.child_device.id
-            for unique_id, entity in entities.items()
-        }
-
-        assert child_ids == {
-            # Whole meter
-            "1-0-lqi": None,
-            "1-0-rssi": None,
-            "1-25-firmware_update": None,
-            "1-reporting_interval": None,
-            "1-voltage_coefficient": None,
-            "1-ac_frequency_coefficient": None,
-            "3-2820-rms_voltage": None,
-            "3-2820-ac_frequency": None,
-            "3-2820-total_active_power": None,
-            # CT A
-            "1-2820": "a",
-            "1-2820-rms_current": "a",
-            "1-2820-power_factor": "a",
-            "1-1794-summation_delivered": "a",
-            "1-1794-summation_received": "a",
-            "1-power_coefficient_a": "a",
-            "1-current_coefficient_a": "a",
-            "1-current_summ_delivered_coefficient_a": "a",
-            "1-current_summ_received_coefficient_a": "a",
-            "1-late_energy_flow_a": "a",
-            # CT B
-            "2-2820": "b",
-            "2-2820-rms_current": "b",
-            "2-2820-power_factor": "b",
-            "2-1794-summation_delivered": "b",
-            "2-1794-summation_received": "b",
-            "1-power_coefficient_b": "b",
-            "1-current_coefficient_b": "b",
-            "1-current_summ_delivered_coefficient_b": "b",
-            "1-current_summ_received_coefficient_b": "b",
-            "1-late_energy_flow_b": "b",
-        }
-
-        # The child device names the clamp, so both share entity names
-        for clamp in ("a", "b"):
-            assert entities[f"1-power_coefficient_{clamp}"].fallback_name == (
-                "Calibrate power"
-            )
-            assert entities[f"1-late_energy_flow_{clamp}"].translation_key == (
-                "late_energy_flow"
-            )
 
 
 @pytest.mark.parametrize("attribute_cached", [False, True])

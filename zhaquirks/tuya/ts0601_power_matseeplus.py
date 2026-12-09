@@ -731,23 +731,13 @@ pj_1203a_base_quirk = (
 (
     pj_1203a_base_quirk.clone()
     .applies_to("_TZE204_81yrt3lo", "TS0601")
-    .switch(
-        MatSeePlusLocalConfig.AttributeDefs.late_energy_flow_a.name,
-        MatSeePlusLocalConfig.cluster_id,
-        entity_type=EntityType.DIAGNOSTIC,
-        child_device_id=CHILD_DEVICE_CT_A,
-        translation_key="late_energy_flow",
-        fallback_name="Late energy flow",
-        initially_disabled=False,
+    .change_entity_metadata(
+        unique_id_suffix=MatSeePlusLocalConfig.AttributeDefs.late_energy_flow_a.name,
+        new_entity_registry_enabled_default=True,
     )
-    .switch(
-        MatSeePlusLocalConfig.AttributeDefs.late_energy_flow_b.name,
-        MatSeePlusLocalConfig.cluster_id,
-        entity_type=EntityType.DIAGNOSTIC,
-        child_device_id=CHILD_DEVICE_CT_B,
-        translation_key="late_energy_flow",
-        fallback_name="Late energy flow",
-        initially_disabled=False,
+    .change_entity_metadata(
+        unique_id_suffix=MatSeePlusLocalConfig.AttributeDefs.late_energy_flow_b.name,
+        new_entity_registry_enabled_default=True,
     )
     .add_to_registry(replacement_cluster=TuyaMatSeePlusManufCluster)
 )
