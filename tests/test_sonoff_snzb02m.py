@@ -1,9 +1,12 @@
+
 """Tests for the SONOFF SNZB-02M quirk."""
 
 from types import SimpleNamespace
 
 import pytest
 
+from zhaquirks.clusters import CustomCluster
+from zhaquirks.sonoff import snzb02m
 from zhaquirks.sonoff.snzb02m import (
     INVALID_HUMIDITY_VALUE,
     INVALID_TEMPERATURE_VALUES,
@@ -75,7 +78,9 @@ def test_calculate_saturation_vapor_pressure(temperature, expected):
 def test_calculate_saturation_vapor_pressure_invalid(temperature):
     """Test invalid temperatures for saturation vapor pressure."""
     assert (
-        SonoffCalculatedClimateCluster.calculate_saturation_vapor_pressure(temperature)
+        SonoffCalculatedClimateCluster.calculate_saturation_vapor_pressure(
+            temperature
+        )
         is None
     )
 
@@ -404,7 +409,6 @@ def test_update_calculated_values():
     assert writer._attr_cache[attributes.saturation_vapor_pressure.id] == 2337
     assert writer._attr_cache[attributes.vapor_pressure_deficit.id] == 1168
     assert writer._attr_cache[attributes.dew_point.id] == 926
-
     assert len(writer.updated) == 3
 
 
@@ -436,12 +440,7 @@ def test_update_calculated_values_invalid_measurements():
     assert attributes.saturation_vapor_pressure.id not in writer._attr_cache
     assert attributes.vapor_pressure_deficit.id not in writer._attr_cache
     assert attributes.dew_point.id not in writer._attr_cache
-
     assert writer.updated == []
-
-
-from zhaquirks.clusters import CustomCluster
-from zhaquirks.sonoff import snzb02m
 
 
 def test_manufacturer_specific_property():
@@ -452,16 +451,15 @@ def test_manufacturer_specific_property():
 
 
 @pytest.mark.parametrize(
-    ("cluster_class", "cluster_name"),
+    "cluster_class",
     [
-        (snzb02m.SonoffTemperatureCluster, "temperature"),
-        (snzb02m.SonoffRelativeHumidityCluster, "humidity"),
+        snzb02m.SonoffTemperatureCluster,
+        snzb02m.SonoffRelativeHumidityCluster,
     ],
 )
 def test_measurement_cluster_refreshes_calculated_values(
     monkeypatch,
     cluster_class,
-    cluster_name,
 ):
     """Test measurement updates refresh calculated climate values."""
     updates = []
@@ -486,16 +484,15 @@ def test_measurement_cluster_refreshes_calculated_values(
 
 
 @pytest.mark.parametrize(
-    ("cluster_class", "cluster_name"),
+    "cluster_class",
     [
-        (snzb02m.SonoffTemperatureCluster, "temperature"),
-        (snzb02m.SonoffRelativeHumidityCluster, "humidity"),
+        snzb02m.SonoffTemperatureCluster,
+        snzb02m.SonoffRelativeHumidityCluster,
     ],
 )
 def test_measurement_cluster_without_calculated_cluster(
     monkeypatch,
     cluster_class,
-    cluster_name,
 ):
     """Test measurement updates when calculated cluster is absent."""
     updates = []
@@ -514,16 +511,15 @@ def test_measurement_cluster_without_calculated_cluster(
 
 
 @pytest.mark.parametrize(
-    ("cluster_class", "cluster_name"),
+    "cluster_class",
     [
-        (snzb02m.SonoffTemperatureCluster, "temperature"),
-        (snzb02m.SonoffRelativeHumidityCluster, "humidity"),
+        snzb02m.SonoffTemperatureCluster,
+        snzb02m.SonoffRelativeHumidityCluster,
     ],
 )
 def test_measurement_cluster_ignores_other_attributes(
     monkeypatch,
     cluster_class,
-    cluster_name,
 ):
     """Test unrelated attributes do not refresh calculated values."""
     updates = []
@@ -549,7 +545,10 @@ def test_measurement_cluster_ignores_other_attributes(
 
 def test_calculate_dew_point_zero_denominator():
     """Test dew point calculation with zero denominator."""
-    assert SonoffCalculatedClimateCluster.calculate_dew_point(-243.12, 50.0) is None
+    assert (
+        SonoffCalculatedClimateCluster.calculate_dew_point(-243.12, 50.0)
+        is None
+    )
 
 
 def test_calculate_dew_point_value_error(monkeypatch):
