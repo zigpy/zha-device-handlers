@@ -438,3 +438,142 @@ def test_update_calculated_values_invalid_measurements():
     assert attributes.dew_point.id not in writer._attr_cache
 
     assert writer.updated == []
+
+import zhaquirks.sonoff.snzb02m as snzb02m
+from zhaquirks.clusters import CustomCluster
+
+
+def test_manufacturer_specific_property():
+    """Test SONOFF attributes are not manufacturer-specific."""
+    cluster = object.__new__(CustomSonoffCluster)
+
+    assert cluster._is_manuf_specific is False
+
+
+@pytest.mark.parametrize(
+    ("cluster_class", "cluster_name"),
+    [
+        (snzb02m.SonoffTemperatureCluster, "temperature"),
+        (snzb02m.SonoffRelativeHumidityCluster, "humidity"),
+    ],
+)
+def test_measurement_cluster_refreshes_calculated_values(
+    monkeypatch,
+    cluster_class,
+    cluster_name,
+):
+    """Test measurement updates refresh calculated climate values."""
+    updates = []
+    refreshes = []
+
+    def fake_update_attribute(self, attrid, value):
+        updates.append((attrid, value))
+
+    monkeypatch.setattr(CustomCluster, "_update_attribute", fake_update_attribute)
+
+    cluster = object.__new__(cluster_class)
+    cluster.endpoint = SimpleNamespace(
+        sonoff_calculated_climate=SimpleNamespace(
+            update_calculated_values=lambda: refreshes.append(True)
+        )
+    )
+
+    cluster._update_attribute(cluster.AttributeDefs.measured_value.id, 2000)
+
+    assert updates == [(cluster.AttributeDefs.measured_value.id, 2000)]
+    assert refreshes == [True]
+
+
+@pytest.mark.parametrize(
+    ("cluster_class", "cluster_name"),
+    [
+        (snzb02m.SonoffTemperatureCluster, "temperature"),
+        (snzb02m.SonoffRelativeHumidityCluster, "humidity"),
+    ],
+)
+def test_measurement_cluster_without_calculated_cluster(
+    monkeypatch,
+    cluster_class,
+    cluster_name,
+):
+    """Test measurement updates when calculated cluster is absent."""
+    updates = []
+
+    def fake_update_attribute(self, attrid, value):
+        updates.append((attrid, value))
+
+    monkeypatch.setattr(CustomCluster, "_update_attribute", fake_update_attribute)
+
+    cluster = object.__new__(cluster_class)
+    cluster.endpoint = SimpleNamespace()
+
+    cluster._update_attribute(cluster.AttributeDefs.measured_value.id, 2000)
+
+    assert updates == [(cluster.AttributeDefs.measured_value.id, 2000)]
+
+
+@pytest.mark.parametrize(
+    ("cluster_class", "cluster_name"),
+    [
+        (snzb02m.SonoffTemperatureCluster, "temperature"),
+        (snzb02m.SonoffRelativeHumidityCluster, "humidity"),
+    ],
+)
+def test_measurement_cluster_ignores_other_attributes(
+    monkeypatch,
+    cluster_class,
+    cluster_name,
+):
+    """Test unrelated attributes do not refresh calculated values."""
+    updates = []
+    refreshes = []
+
+    def fake_update_attribute(self, attrid, value):
+        updates.append((attrid, value))
+
+    monkeypatch.setattr(CustomCluster, "_update_attribute", fake_update_attribute)
+
+    cluster = object.__new__(cluster_class)
+    cluster.endpoint = SimpleNamespace(
+        sonoff_calculated_climate=SimpleNamespace(
+            update_calculated_values=lambda: refreshes.append(True)
+        )
+    )
+
+    cluster._update_attribute(0x1234, 2000)
+
+    assert updates == [(0x1234, 2000)]
+    assert refreshes == []
+
+
+def test_calculate_dew_point_zero_denominator():
+    """Test dew point calculation with zero denominator."""
+    assert (
+        SonoffCalculatedClimateCluster.calculate_dew_point(-243.12, 50.0)
+        is None
+    )
+
+
+def test_calculate_dew_point_value_error(monkeypatch):
+    """Test dew point calculation handles math errors."""
+
+    def raise_value_error(_value):
+        raise ValueError("Invalid logarithm")
+
+    monkeypatch.setattr(snzb02m.math, "log", raise_value_error)
+
+    assert (
+        SonoffCalculatedClimateCluster.calculate_dew_point(20.0, 50.0)
+        is None
+    )
+
+
+def test_calculate_vapor_pressure_deficit_negative_svp():
+    """Test negative saturation vapor pressure is rejected."""
+    assert (
+        SonoffCalculatedClimateCluster.calculate_vapor_pressure_deficit(
+            -10.0,
+            50.0,
+        )
+        is None
+    )
