@@ -1,4 +1,3 @@
-
 """Tests for the SONOFF SNZB-02M quirk."""
 
 from types import SimpleNamespace
@@ -76,9 +75,7 @@ def test_calculate_saturation_vapor_pressure(temperature, expected):
 def test_calculate_saturation_vapor_pressure_invalid(temperature):
     """Test invalid temperatures for saturation vapor pressure."""
     assert (
-        SonoffCalculatedClimateCluster.calculate_saturation_vapor_pressure(
-            temperature
-        )
+        SonoffCalculatedClimateCluster.calculate_saturation_vapor_pressure(temperature)
         is None
     )
 
@@ -140,10 +137,7 @@ def test_calculate_vapor_pressure_deficit_invalid(svp, humidity):
 )
 def test_temperature_value_is_valid(value, expected):
     """Test validation of raw temperature values."""
-    assert (
-        SonoffCalculatedClimateCluster._temperature_value_is_valid(value)
-        is expected
-    )
+    assert SonoffCalculatedClimateCluster._temperature_value_is_valid(value) is expected
 
 
 @pytest.mark.parametrize(
@@ -161,10 +155,7 @@ def test_temperature_value_is_valid(value, expected):
 )
 def test_humidity_value_is_valid(value, expected):
     """Test validation of raw humidity values."""
-    assert (
-        SonoffCalculatedClimateCluster._humidity_value_is_valid(value)
-        is expected
-    )
+    assert SonoffCalculatedClimateCluster._humidity_value_is_valid(value) is expected
 
 
 def test_temperature_celsius():
@@ -251,20 +242,14 @@ def test_relative_humidity_percent_invalid(raw_value):
         ),
     )
 
-    assert (
-        SonoffCalculatedClimateCluster._relative_humidity_percent(instance)
-        is None
-    )
+    assert SonoffCalculatedClimateCluster._relative_humidity_percent(instance) is None
 
 
 def test_relative_humidity_percent_missing_cluster():
     """Test missing humidity cluster."""
     instance = SimpleNamespace(endpoint=SimpleNamespace())
 
-    assert (
-        SonoffCalculatedClimateCluster._relative_humidity_percent(instance)
-        is None
-    )
+    assert SonoffCalculatedClimateCluster._relative_humidity_percent(instance) is None
 
 
 class AttributeWriter:
