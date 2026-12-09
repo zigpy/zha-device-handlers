@@ -1,4 +1,3 @@
-
 """SONOFF SNZB-02M - Zigbee Temperature, Humidity and Pressure Sensor."""
 
 import math
@@ -221,9 +220,7 @@ class SonoffCalculatedClimateCluster(LocalDataCluster):
             if denominator == 0:
                 return None
 
-            result = 6.112 * math.exp(
-                (17.67 * temperature) / denominator
-            )
+            result = 6.112 * math.exp((17.67 * temperature) / denominator)
 
             if not math.isfinite(result) or result < 0:
                 return None
