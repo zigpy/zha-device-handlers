@@ -1,3 +1,4 @@
+
 """Tests for the SONOFF SNZB-02M quirk."""
 
 from types import SimpleNamespace
@@ -371,6 +372,9 @@ class CalculatedClimateWriter:
     )
     calculate_dew_point = staticmethod(
         SonoffCalculatedClimateCluster.calculate_dew_point
+    )
+    _update_scaled_attribute = (
+        SonoffCalculatedClimateCluster._update_scaled_attribute
     )
 
     def __init__(self):
