@@ -1,21 +1,23 @@
+
 """SONOFF SNZB-02M - Zigbee Temperature, Humidity and Pressure Sensor."""
 
 import math
 
-from zigpy.quirks import CustomCluster
-from zigpy.quirks.v2 import (
-    NumberDeviceClass,
-    QuirkBuilder,
-    SensorDeviceClass,
-    SensorStateClass,
-)
-from zigpy.quirks.v2.homeassistant import PERCENTAGE, UnitOfPressure, UnitOfTemperature
 import zigpy.types as t
 from zigpy.zcl import ClusterType
 from zigpy.zcl.clusters.measurement import RelativeHumidity, TemperatureMeasurement
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
+from zigpy.quirks.v2.homeassistant import PERCENTAGE, UnitOfPressure, UnitOfTemperature
 
+from zha.application.platforms.number.device_class import NumberDeviceClass
+from zha.application.platforms.sensor.device_class import (
+    SensorDeviceClass,
+    SensorStateClass,
+)
 from zhaquirks import LocalDataCluster
+from zhaquirks.builder import QuirkBuilder
+from zhaquirks.clusters import CustomCluster
+
 
 MEASURED_VALUE_ATTR = 0x0000
 INVALID_TEMPERATURE_VALUES = (0x8000, -32768)
@@ -24,7 +26,7 @@ SCALE = 100
 
 
 class CustomSonoffCluster(CustomCluster):
-    """Custom Sonoff cluster."""
+    """Custom Sonoff configuration cluster."""
 
     cluster_id = 0xFC11
 
@@ -61,23 +63,29 @@ class SonoffTemperatureCluster(CustomCluster, TemperatureMeasurement):
         """Update temperature and refresh calculated values."""
         super()._update_attribute(attrid, value)
 
-        if attrid == self.AttributeDefs.measured_value.id and hasattr(
-            self.endpoint,
-            SonoffCalculatedClimateCluster.ep_attribute,
+        if (
+            attrid == self.AttributeDefs.measured_value.id
+            and hasattr(
+                self.endpoint,
+                SonoffCalculatedClimateCluster.ep_attribute,
+            )
         ):
             self.endpoint.sonoff_calculated_climate.update_calculated_values()
 
 
 class SonoffRelativeHumidityCluster(CustomCluster, RelativeHumidity):
-    """Relative humidity cluster that refreshes calculated climate values."""
+    """Humidity cluster that refreshes calculated climate values."""
 
     def _update_attribute(self, attrid, value):
         """Update humidity and refresh calculated values."""
         super()._update_attribute(attrid, value)
 
-        if attrid == self.AttributeDefs.measured_value.id and hasattr(
-            self.endpoint,
-            SonoffCalculatedClimateCluster.ep_attribute,
+        if (
+            attrid == self.AttributeDefs.measured_value.id
+            and hasattr(
+                self.endpoint,
+                SonoffCalculatedClimateCluster.ep_attribute,
+            )
         ):
             self.endpoint.sonoff_calculated_climate.update_calculated_values()
 
@@ -108,21 +116,12 @@ class SonoffCalculatedClimateCluster(LocalDataCluster):
 
     @classmethod
     def calculate_dew_point(cls, temperature, humidity):
-        """Calculate dew point using the Magnus formula.
-
-        Args:
-            temperature: Temperature in Celsius.
-            humidity: Relative humidity in percent (0-100).
-
-        Returns:
-            Dew point in Celsius, or None if input is invalid.
-
-        """
+        """Calculate dew point using the Magnus formula."""
         if temperature is None or humidity is None:
             return None
 
         # Dew point requires humidity > 0 because log(0) is undefined.
-        if humidity <= 0 or humidity > 100:
+        if not 0 < humidity <= 100:
             return None
 
         a = 17.62
@@ -131,26 +130,25 @@ class SonoffCalculatedClimateCluster(LocalDataCluster):
         try:
             ln_rh = math.log(humidity / 100.0)
             alpha = ln_rh + (a * temperature) / (b + temperature)
-            return (b * alpha) / (a - alpha)
+            result = (b * alpha) / (a - alpha)
         except (ValueError, ZeroDivisionError, OverflowError):
             return None
 
+        if not math.isfinite(result):
+            return None
+
+        return result
+
     @classmethod
     def calculate_saturation_vapor_pressure(cls, temperature):
-        """Calculate saturation vapor pressure using the Magnus formula.
-
-        Args:
-            temperature: Temperature in Celsius.
-
-        Returns:
-            Saturation vapor pressure in hPa, or None if input is invalid.
-
-        """
-        if temperature is None:
+        """Calculate saturation vapor pressure in hPa."""
+        if temperature is None or not math.isfinite(temperature):
             return None
 
         try:
-            result = 6.112 * math.exp((17.62 * temperature) / (temperature + 243.12))
+            result = 6.112 * math.exp(
+                (17.62 * temperature) / (temperature + 243.12)
+            )
         except (ValueError, ZeroDivisionError, OverflowError):
             return None
 
@@ -165,23 +163,14 @@ class SonoffCalculatedClimateCluster(LocalDataCluster):
         saturation_vapor_pressure,
         humidity,
     ):
-        """Calculate vapor pressure deficit.
-
-        Args:
-            saturation_vapor_pressure: Saturation vapor pressure in hPa.
-            humidity: Relative humidity in percent (0-100).
-
-        Returns:
-            Vapor pressure deficit in hPa, or None if input is invalid.
-
-        """
+        """Calculate vapor pressure deficit in hPa."""
         if saturation_vapor_pressure is None or humidity is None:
             return None
 
         if not math.isfinite(saturation_vapor_pressure):
             return None
 
-        if not 0 <= humidity <= 100:
+        if not math.isfinite(humidity) or not 0 <= humidity <= 100:
             return None
 
         result = saturation_vapor_pressure * (1 - humidity / 100.0)
@@ -200,37 +189,35 @@ class SonoffCalculatedClimateCluster(LocalDataCluster):
             temperature
         )
 
-        if saturation_vapor_pressure is not None:
-            self._update_scaled_attribute(
-                self.AttributeDefs.saturation_vapor_pressure.id,
-                saturation_vapor_pressure,
-                signed=False,
-            )
+        self._set_calculated_attribute(
+            self.AttributeDefs.saturation_vapor_pressure.id,
+            saturation_vapor_pressure,
+            signed=False,
+        )
 
         vapor_pressure_deficit = self.calculate_vapor_pressure_deficit(
             saturation_vapor_pressure,
             humidity,
         )
 
-        if vapor_pressure_deficit is not None:
-            self._update_scaled_attribute(
-                self.AttributeDefs.vapor_pressure_deficit.id,
-                vapor_pressure_deficit,
-                signed=False,
-            )
+        self._set_calculated_attribute(
+            self.AttributeDefs.vapor_pressure_deficit.id,
+            vapor_pressure_deficit,
+            signed=False,
+        )
 
         dew_point = self.calculate_dew_point(temperature, humidity)
 
-        if dew_point is not None:
-            self._update_scaled_attribute(
-                self.AttributeDefs.dew_point.id,
-                dew_point,
-                signed=True,
-            )
+        self._set_calculated_attribute(
+            self.AttributeDefs.dew_point.id,
+            dew_point,
+            signed=True,
+        )
 
-    def _update_scaled_attribute(self, attrid, value, signed=False):
-        """Store a calculated value scaled by 100."""
+    def _set_calculated_attribute(self, attrid, value, signed=False):
+        """Update a calculated attribute or invalidate its cached value."""
         if value is None or not math.isfinite(value):
+            self._attr_cache.pop(attrid, None)
             return
 
         scaled_value = round(value * SCALE)
@@ -238,8 +225,10 @@ class SonoffCalculatedClimateCluster(LocalDataCluster):
         if signed:
             # Avoid the signed int16 invalid value (-32768).
             if not -32768 < scaled_value <= 32767:
+                self._attr_cache.pop(attrid, None)
                 return
         elif not 0 <= scaled_value <= 65535:
+            self._attr_cache.pop(attrid, None)
             return
 
         self._update_attribute(attrid, scaled_value)
@@ -249,26 +238,35 @@ class SonoffCalculatedClimateCluster(LocalDataCluster):
         if not hasattr(self.endpoint, "temperature"):
             return None
 
-        value = self.endpoint.temperature._attr_cache.get(MEASURED_VALUE_ATTR)
+        value = self.endpoint.temperature._attr_cache.get(
+            MEASURED_VALUE_ATTR
+        )
 
         if value is None or value in INVALID_TEMPERATURE_VALUES:
             return None
 
-        return value / SCALE
+        temperature = value / SCALE
+
+        if not math.isfinite(temperature):
+            return None
+
+        return temperature
 
     def _relative_humidity_percent(self):
         """Return cached relative humidity as a percentage."""
         if not hasattr(self.endpoint, "humidity"):
             return None
 
-        value = self.endpoint.humidity._attr_cache.get(MEASURED_VALUE_ATTR)
+        value = self.endpoint.humidity._attr_cache.get(
+            MEASURED_VALUE_ATTR
+        )
 
         if value is None or value == INVALID_HUMIDITY_VALUE:
             return None
 
         humidity = value / SCALE
 
-        if not 0 <= humidity <= 100:
+        if not math.isfinite(humidity) or not 0 <= humidity <= 100:
             return None
 
         return humidity
