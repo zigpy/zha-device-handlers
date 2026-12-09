@@ -391,6 +391,7 @@ class CalculatedClimateWriter:
         self._attr_cache[attrid] = value
         self.updated.append((attrid, value))
 
+
 def test_update_calculated_values():
     """Test updating all calculated climate attributes."""
     writer = CalculatedClimateWriter()
