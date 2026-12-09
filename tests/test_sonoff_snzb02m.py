@@ -1,4 +1,3 @@
-
 """Tests for the SONOFF SNZB-02M quirk."""
 
 from types import SimpleNamespace
