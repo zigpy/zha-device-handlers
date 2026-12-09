@@ -1,0 +1,392 @@
+
+"""Tests for the SONOFF SNZB-02M quirk."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from zhaquirks.sonoff.snzb02m import (
+    INVALID_HUMIDITY_VALUE,
+    INVALID_TEMPERATURE_VALUES,
+    MAX_INT16,
+    MAX_UINT16,
+    MEASURED_VALUE_ATTR,
+    MIN_INT16,
+    SCALE,
+    CustomSonoffCluster,
+    SonoffCalculatedClimateCluster,
+)
+
+
+@pytest.mark.parametrize(
+    ("temperature", "humidity", "expected"),
+    [
+        (20.0, 50.0, 9.26),
+        (25.0, 100.0, 25.0),
+        (0.0, 100.0, 0.0),
+        (20.0, 0.0, None),
+        (20.0, 101.0, None),
+        (20.0, -1.0, None),
+        (None, 50.0, None),
+        (20.0, None, None),
+        (20.0, float("nan"), None),
+        (float("inf"), 50.0, None),
+    ],
+)
+def test_calculate_dew_point(temperature, humidity, expected):
+    """Test dew point calculation and invalid inputs."""
+    result = SonoffCalculatedClimateCluster.calculate_dew_point(
+        temperature,
+        humidity,
+    )
+
+    if expected is None:
+        assert result is None
+    else:
+        assert result == pytest.approx(expected, abs=0.02)
+
+
+@pytest.mark.parametrize(
+    ("temperature", "expected"),
+    [
+        (0.0, 6.112),
+        (20.0, 23.369),
+        (25.0, 31.674),
+        (-10.0, 2.861),
+    ],
+)
+def test_calculate_saturation_vapor_pressure(temperature, expected):
+    """Test saturation vapor pressure in hPa."""
+    result = (
+        SonoffCalculatedClimateCluster.calculate_saturation_vapor_pressure(
+            temperature
+        )
+    )
+
+    assert result == pytest.approx(expected, abs=0.02)
+
+
+@pytest.mark.parametrize(
+    "temperature",
+    [
+        None,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        -243.12,
+    ],
+)
+def test_calculate_saturation_vapor_pressure_invalid(temperature):
+    """Test invalid temperatures for saturation vapor pressure."""
+    assert (
+        SonoffCalculatedClimateCluster.calculate_saturation_vapor_pressure(
+            temperature
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    ("svp", "humidity", "expected"),
+    [
+        (23.369, 50.0, 11.6845),
+        (31.674, 0.0, 31.674),
+        (31.674, 100.0, 0.0),
+        (10.0, 25.0, 7.5),
+        (10.0, 75.0, 2.5),
+    ],
+)
+def test_calculate_vapor_pressure_deficit(svp, humidity, expected):
+    """Test VPD calculation in hPa."""
+    result = (
+        SonoffCalculatedClimateCluster.calculate_vapor_pressure_deficit(
+            svp,
+            humidity,
+        )
+    )
+
+    assert result == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("svp", "humidity"),
+    [
+        (None, 50.0),
+        (10.0, None),
+        (float("nan"), 50.0),
+        (float("inf"), 50.0),
+        (10.0, -1.0),
+        (10.0, 101.0),
+    ],
+)
+def test_calculate_vapor_pressure_deficit_invalid(svp, humidity):
+    """Test invalid inputs for VPD."""
+    assert (
+        SonoffCalculatedClimateCluster.calculate_vapor_pressure_deficit(
+            svp,
+            humidity,
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, False),
+        (0, True),
+        (200, True),
+        (-200, True),
+        (MIN_INT16, False),
+        (MAX_INT16, True),
+        (0x8000, False),
+        (INVALID_TEMPERATURE_VALUES[0], False),
+    ],
+)
+def test_temperature_value_is_valid(value, expected):
+    """Test validation of raw temperature values."""
+    assert (
+        SonoffCalculatedClimateCluster._temperature_value_is_valid(value)
+        is expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, False),
+        (0, True),
+        (1, True),
+        (5000, True),
+        (10000, True),
+        (10001, True),
+        (INVALID_HUMIDITY_VALUE, False),
+        (-1, False),
+    ],
+)
+def test_humidity_value_is_valid(value, expected):
+    """Test validation of raw humidity values."""
+    assert (
+        SonoffCalculatedClimateCluster._humidity_value_is_valid(value)
+        is expected
+    )
+
+
+def test_temperature_celsius():
+    """Test conversion of cached temperature to Celsius."""
+    endpoint = SimpleNamespace(
+        temperature=SimpleNamespace(
+            _attr_cache={MEASURED_VALUE_ATTR: 2150}
+        )
+    )
+    instance = SimpleNamespace(
+        endpoint=endpoint,
+        _temperature_value_is_valid=(
+            SonoffCalculatedClimateCluster._temperature_value_is_valid
+        ),
+    )
+
+    result = SonoffCalculatedClimateCluster._temperature_celsius(instance)
+
+    assert result == pytest.approx(21.5)
+
+
+@pytest.mark.parametrize(
+    "raw_value",
+    [
+        None,
+        -32768,
+        0x8000,
+    ],
+)
+def test_temperature_celsius_invalid(raw_value):
+    """Test invalid cached temperature values."""
+    endpoint = SimpleNamespace(
+        temperature=SimpleNamespace(
+            _attr_cache={MEASURED_VALUE_ATTR: raw_value}
+        )
+    )
+    instance = SimpleNamespace(
+        endpoint=endpoint,
+        _temperature_value_is_valid=(
+            SonoffCalculatedClimateCluster._temperature_value_is_valid
+        ),
+    )
+
+    assert (
+        SonoffCalculatedClimateCluster._temperature_celsius(instance)
+        is None
+    )
+
+
+def test_temperature_celsius_missing_cluster():
+    """Test missing temperature cluster."""
+    instance = SimpleNamespace(endpoint=SimpleNamespace())
+
+    assert (
+        SonoffCalculatedClimateCluster._temperature_celsius(instance)
+        is None
+    )
+
+
+def test_relative_humidity_percent():
+    """Test conversion of cached humidity to percent."""
+    endpoint = SimpleNamespace(
+        humidity=SimpleNamespace(
+            _attr_cache={MEASURED_VALUE_ATTR: 6575}
+        )
+    )
+    instance = SimpleNamespace(
+        endpoint=endpoint,
+        _humidity_value_is_valid=(
+            SonoffCalculatedClimateCluster._humidity_value_is_valid
+        ),
+    )
+
+    result = (
+        SonoffCalculatedClimateCluster._relative_humidity_percent(instance)
+    )
+
+    assert result == pytest.approx(65.75)
+
+
+@pytest.mark.parametrize(
+    "raw_value",
+    [
+        None,
+        INVALID_HUMIDITY_VALUE,
+        10001,
+    ],
+)
+def test_relative_humidity_percent_invalid(raw_value):
+    """Test invalid cached humidity values."""
+    endpoint = SimpleNamespace(
+        humidity=SimpleNamespace(
+            _attr_cache={MEASURED_VALUE_ATTR: raw_value}
+        )
+    )
+    instance = SimpleNamespace(
+        endpoint=endpoint,
+        _humidity_value_is_valid=(
+            SonoffCalculatedClimateCluster._humidity_value_is_valid
+        ),
+    )
+
+    assert (
+        SonoffCalculatedClimateCluster._relative_humidity_percent(instance)
+        is None
+    )
+
+
+def test_relative_humidity_percent_missing_cluster():
+    """Test missing humidity cluster."""
+    instance = SimpleNamespace(endpoint=SimpleNamespace())
+
+    assert (
+        SonoffCalculatedClimateCluster._relative_humidity_percent(instance)
+        is None
+    )
+
+
+class AttributeWriter:
+    """Small test double for calculated attribute updates."""
+
+    def __init__(self):
+        self._attr_cache = {}
+        self.updated = []
+
+    def _update_attribute(self, attrid, value):
+        self._attr_cache[attrid] = value
+        self.updated.append((attrid, value))
+
+
+@pytest.mark.parametrize(
+    ("value", "signed", "expected"),
+    [
+        (1.25, False, 125),
+        (6.66, False, 666),
+        (0.0, False, 0),
+        (1.25, True, 125),
+        (-1.25, True, -125),
+        (327.67, True, 32767),
+        (-327.67, True, -32767),
+        (655.35, False, 65535),
+    ],
+)
+def test_update_scaled_attribute(value, signed, expected):
+    """Test scaling and storing calculated attributes."""
+    writer = AttributeWriter()
+    attrid = 0x0001
+
+    SonoffCalculatedClimateCluster._update_scaled_attribute(
+        writer,
+        attrid,
+        value,
+        signed=signed,
+    )
+
+    assert writer._attr_cache[attrid] == expected
+    assert writer.updated == [(attrid, expected)]
+
+
+@pytest.mark.parametrize(
+    ("value", "signed"),
+    [
+        (None, False),
+        (float("nan"), False),
+        (float("inf"), False),
+        (float("-inf"), False),
+        (-0.01, False),
+        (655.36, False),
+        (-327.68, True),
+        (327.68, True),
+    ],
+)
+def test_update_scaled_attribute_out_of_range(value, signed):
+    """Test that invalid scaled values are rejected and cache is cleared."""
+    writer = AttributeWriter()
+    attrid = 0x0001
+    writer._attr_cache[attrid] = 123
+
+    SonoffCalculatedClimateCluster._update_scaled_attribute(
+        writer,
+        attrid,
+        value,
+        signed=signed,
+    )
+
+    assert attrid not in writer._attr_cache
+    assert writer.updated == []
+
+
+def test_compensation_attribute_ids():
+    """Verify all three SONOFF compensation attributes remain available."""
+    attributes = CustomSonoffCluster.AttributeDefs
+
+    assert attributes.temperature_compensation.id == 0x2003
+    assert attributes.relative_humidity_compensation.id == 0x2004
+    assert attributes.pressure_compensation.id == 0x2007
+
+
+def test_compensation_cluster_id():
+    """Verify SONOFF configuration cluster ID."""
+    assert CustomSonoffCluster.cluster_id == 0xFC11
+
+
+def test_calculated_cluster_id():
+    """Verify calculated climate cluster ID."""
+    assert SonoffCalculatedClimateCluster.cluster_id == 0xFC12
+
+
+def test_calculated_attribute_ids():
+    """Verify calculated climate attribute IDs."""
+    attributes = SonoffCalculatedClimateCluster.AttributeDefs
+
+    assert attributes.dew_point.id == 0x0000
+    assert attributes.saturation_vapor_pressure.id == 0x0001
+    assert attributes.vapor_pressure_deficit.id == 0x0002
+
+
+def test_temperature_scale():
+    """Verify raw measurements use centi-units."""
+    assert SCALE == 100
