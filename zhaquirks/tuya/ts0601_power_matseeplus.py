@@ -372,10 +372,7 @@ class TuyaMatSeePlusManufCluster(TuyaMCUCluster):
 pj_1203a_base_quirk = (
     TuyaQuirkBuilder()
     .tuya_enchantment()
-    # Each CT clamp is a sub device, named after the A and B labels on the meter,
-    # so its readings and settings are told apart from the other clamp's. The
-    # total, voltage and frequency describe the whole meter and stay on the main
-    # device.
+    # One sub device per CT clamp
     .child_device(
         CHILD_DEVICE_CT_A,
         endpoint_id=ENDPOINT_ID_CT_A,
@@ -397,9 +394,7 @@ pj_1203a_base_quirk = (
     .adds(MatSeePlusElectricalMeasurementTotal, endpoint_id=ENDPOINT_ID_TOTAL)
     .adds(MatSeePlusMetering)
     .adds(MatSeePlusMetering, endpoint_id=ENDPOINT_ID_CT_B)
-    # The meter does not report instantaneous demand, so remove ZHA's default
-    # sensor for it rather than rely on the attribute being unsupported, which
-    # cached attribute values can override
+    # Not reported by the meter
     .removes_entity(
         EntityFilter(
             endpoint_id=ENDPOINT_ID_CT_A,
@@ -412,11 +407,7 @@ pj_1203a_base_quirk = (
             translation_key="instantaneous_demand",
         ),
     )
-    # ZHA only creates the summation received and total power sensors once the
-    # meter has reported them, which leaves them missing until the next restart
-    # after pairing. Create them up front instead, with ZHA's own unique IDs so
-    # existing entities are kept, and drop the default ones so they are not
-    # created twice.
+    # Always create, ZHA skips these until the meter reports
     .adds_entity(
         SmartEnergySummationReceived,
         endpoint_id=ENDPOINT_ID_CT_A,
@@ -438,6 +429,7 @@ pj_1203a_base_quirk = (
         force_create=True,
         unique_id_suffix=f"{ElectricalMeasurement.cluster_id}-total_active_power",
     )
+    # Remove ZHA's defaults to avoid duplicates
     .removes_entity(
         EntityFilter(
             entity_cls=SmartEnergySummationReceived, function=_is_default_entity
