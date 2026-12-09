@@ -58,14 +58,8 @@ class MatSeePlusLocalConfig(LocalDataCluster):
     class AttributeDefs(BaseAttributeDefs):
         """Configuration attributes."""
 
-        late_energy_flow_a = ZCLAttributeDef(
+        late_energy_flow = ZCLAttributeDef(
             id=0x5010,
-            type=t.Bool,
-            access="rw",
-            manufacturer_code=None,
-        )
-        late_energy_flow_b = ZCLAttributeDef(
-            id=0x5011,
             type=t.Bool,
             access="rw",
             manufacturer_code=None,
@@ -86,11 +80,8 @@ class MatSeePlusElectricalMeasurement(TuyaZBElectricalMeasurement, TuyaLocalClus
     This is optional and defaults to off because some use cases only have energy flowing in a single direction.
     """
 
-    # Map Endpoint ID to the corresponding late energy flow config attribute
-    _EP_LATE_FLOW_CONFIG_ATTR: dict[int, str] = {
-        ENDPOINT_ID_CT_A: MatSeePlusLocalConfig.AttributeDefs.late_energy_flow_a.name,
-        ENDPOINT_ID_CT_B: MatSeePlusLocalConfig.AttributeDefs.late_energy_flow_b.name,
-    }
+    # Endpoints of the CT clamps, whose values are delayed when late energy flow is on
+    _CT_ENDPOINT_IDS: Final = (ENDPOINT_ID_CT_A, ENDPOINT_ID_CT_B)
 
     _CONSTANT_ATTRIBUTES: dict[int, Any] = {
         **TuyaZBElectricalMeasurement._CONSTANT_ATTRIBUTES,
@@ -130,8 +121,11 @@ class MatSeePlusElectricalMeasurement(TuyaZBElectricalMeasurement, TuyaLocalClus
             return value
         held_value = self._held_values.pop(attr_name, None)
 
-        config_attr = self._EP_LATE_FLOW_CONFIG_ATTR.get(self.endpoint.endpoint_id)
-        if not bool(self.endpoint.device.endpoints[1].local_config.get(config_attr)):
+        if not bool(
+            self.endpoint.device.endpoints[1].local_config.get(
+                MatSeePlusLocalConfig.AttributeDefs.late_energy_flow.name
+            )
+        ):
             return value
 
         self._held_values[attr_name] = value
@@ -139,7 +133,7 @@ class MatSeePlusElectricalMeasurement(TuyaZBElectricalMeasurement, TuyaLocalClus
 
     def update_attribute(self, attr_name: str, value):
         """Update the cluster attribute."""
-        if self.endpoint.endpoint_id in self._EP_LATE_FLOW_CONFIG_ATTR:
+        if self.endpoint.endpoint_id in self._CT_ENDPOINT_IDS:
             value = self._late_energy_flow_delay_handler(attr_name, value)
             if value is None:
                 return
@@ -337,7 +331,7 @@ class TuyaMatSeePlusManufCluster(TuyaMCUCluster):
                     power_attr=self.POWER_A,
                     energy_flow_attr=self.ENERGY_FLOW_A,
                     late_energy_flow=self.endpoint.local_config.get(
-                        MatSeePlusLocalConfig.AttributeDefs.late_energy_flow_a.name
+                        MatSeePlusLocalConfig.AttributeDefs.late_energy_flow.name
                     ),
                     current_power=self._power_a,
                     deferred_power=self._deferred_power_a,
@@ -355,7 +349,7 @@ class TuyaMatSeePlusManufCluster(TuyaMCUCluster):
                     power_attr=self.POWER_B,
                     energy_flow_attr=self.ENERGY_FLOW_B,
                     late_energy_flow=self.endpoint.local_config.get(
-                        MatSeePlusLocalConfig.AttributeDefs.late_energy_flow_b.name
+                        MatSeePlusLocalConfig.AttributeDefs.late_energy_flow.name
                     ),
                     current_power=self._power_b,
                     deferred_power=self._deferred_power_b,
@@ -535,19 +529,10 @@ pj_1203a_base_quirk = (
     )
     # Local configuration attributes
     .switch(
-        MatSeePlusLocalConfig.AttributeDefs.late_energy_flow_a.name,
+        MatSeePlusLocalConfig.AttributeDefs.late_energy_flow.name,
         MatSeePlusLocalConfig.cluster_id,
         entity_type=EntityType.DIAGNOSTIC,
-        child_device_id=CHILD_DEVICE_CT_A,
-        translation_key="late_energy_flow",
-        fallback_name="Late energy flow",
-        initially_disabled=True,
-    )
-    .switch(
-        MatSeePlusLocalConfig.AttributeDefs.late_energy_flow_b.name,
-        MatSeePlusLocalConfig.cluster_id,
-        entity_type=EntityType.DIAGNOSTIC,
-        child_device_id=CHILD_DEVICE_CT_B,
+        child_device_id=None,
         translation_key="late_energy_flow",
         fallback_name="Late energy flow",
         initially_disabled=True,
@@ -732,11 +717,7 @@ pj_1203a_base_quirk = (
     pj_1203a_base_quirk.clone()
     .applies_to("_TZE204_81yrt3lo", "TS0601")
     .change_entity_metadata(
-        unique_id_suffix=MatSeePlusLocalConfig.AttributeDefs.late_energy_flow_a.name,
-        new_entity_registry_enabled_default=True,
-    )
-    .change_entity_metadata(
-        unique_id_suffix=MatSeePlusLocalConfig.AttributeDefs.late_energy_flow_b.name,
+        unique_id_suffix=MatSeePlusLocalConfig.AttributeDefs.late_energy_flow.name,
         new_entity_registry_enabled_default=True,
     )
     .add_to_registry(replacement_cluster=TuyaMatSeePlusManufCluster)

@@ -340,27 +340,15 @@ async def test_matseeplus_unsupported_attributes(zigpy_device_from_v2_quirk):
     )
 
 
-@pytest.mark.parametrize(
-    "late_flow_a,late_flow_b",
-    [
-        (False, False),  # Both late flow disabled (default behavior)
-        (True, False),  # Only A late flow enabled
-        (False, True),  # Only B late flow enabled
-        (True, True),  # Both late flow enabled
-    ],
-)
-async def test_matseeplus_power_signing(
-    zigpy_device_from_v2_quirk, late_flow_a, late_flow_b
-):
+@pytest.mark.parametrize("late_flow", [False, True])
+async def test_matseeplus_power_signing(zigpy_device_from_v2_quirk, late_flow):
     """Test power sign application (positive/negative based on energy flow) with and without late flow mitigation."""
     quirked = zigpy_device_from_v2_quirk("_TZE204_81yrt3lo", "TS0601")
     ep = quirked.endpoints[1]
 
     # Set mitigation settings
     local_config = ep.local_config
-    await local_config.write_attributes(
-        {"late_energy_flow_a": late_flow_a, "late_energy_flow_b": late_flow_b}
-    )
+    await local_config.write_attributes({"late_energy_flow": late_flow})
 
     tuya_manufacturer = ep.tuya_manufacturer
     ep1_electrical = quirked.endpoints[1].electrical_measurement
@@ -395,7 +383,7 @@ async def test_matseeplus_power_signing(
 
     # With mitigation enabled, power_a is stored but not reported yet (waits for next interval's flow)
     # Without mitigation, power_a uses current flow and reports immediately
-    if late_flow_a:
+    if late_flow:
         assert ep1_electrical.get("active_power") is None
     else:
         assert ep1_electrical.get("active_power") == 800
@@ -406,7 +394,7 @@ async def test_matseeplus_power_signing(
 
     # With mitigation enabled, receiving energy_flow_b triggers reporting of stored power_b (from mid-sequence startup)
     # Without mitigation, energy_flow_b doesn't trigger power_b reporting
-    if late_flow_b:
+    if late_flow:
         assert ep2_electrical.get("active_power") == -600
     else:
         assert ep2_electrical.get("active_power") is None
@@ -421,18 +409,11 @@ async def test_matseeplus_power_signing(
     assert ep2_electrical.get("active_power") == -600
 
     # Total calculation
-    # With late_flow_b=True, receiving energy_flow_b processes the mid-sequence power_b and sets report_interval_b=1
-    # So total can be calculated when report_interval_a=1 and report_interval_b=1
-    if late_flow_a and late_flow_b:
-        # Both deferred to next interval: report_interval_a=2, report_interval_b=2
-        assert ep3_electrical.get("total_active_power") is None
-    elif late_flow_a:
-        # A deferred (report_interval_a=2), B reported (report_interval_b=1), intervals don't match
+    if late_flow:
+        # A is deferred to the next interval, so A and B are not yet in the same interval
         assert ep3_electrical.get("total_active_power") is None
     else:
-        # A reported (report_interval_a=1)
-        # If late_flow_b=True: B reported via energy_flow_b (report_interval_b=1), total=800+(-600)=200
-        # If late_flow_b=False: B reported via second power_b (report_interval_b=1), total=800+(-600)=200
+        # A and B are both reported in interval 1, total=800+(-600)=200
         assert ep3_electrical.get("total_active_power") == 200
 
     # Interval 2: Flow messages process powers from interval 1 (flow sent because interval 2 power ≠ 0)
@@ -464,9 +445,9 @@ async def test_matseeplus_power_signing(
     assert ep3_electrical.get("total_active_power") == 200  # 800 + (-600)
 
 
-@pytest.mark.parametrize("late_flow_a,late_flow_b", [(True, True), (False, False)])
+@pytest.mark.parametrize("late_flow", [False, True])
 async def test_matseeplus_late_flow_non_power_attribute_delay(
-    zigpy_device_from_v2_quirk, late_flow_a, late_flow_b
+    zigpy_device_from_v2_quirk, late_flow
 ):
     """Test that non-power attributes are delayed when late flow mitigation is enabled."""
     quirked = zigpy_device_from_v2_quirk("_TZE204_81yrt3lo", "TS0601")
@@ -474,9 +455,7 @@ async def test_matseeplus_late_flow_non_power_attribute_delay(
 
     # Set mitigation settings
     local_config = ep.local_config
-    await local_config.write_attributes(
-        {"late_energy_flow_a": late_flow_a, "late_energy_flow_b": late_flow_b}
-    )
+    await local_config.write_attributes({"late_energy_flow": late_flow})
 
     tuya_manufacturer = ep.tuya_manufacturer
     ep1_electrical = quirked.endpoints[1].electrical_measurement
@@ -494,7 +473,7 @@ async def test_matseeplus_late_flow_non_power_attribute_delay(
         b"\x09\x1f\x02\x00\x04\x71\x02\x00\x04\x00\x00\x03\xe8"
     )  # DP 113: rms_current CT A = 1000
 
-    if late_flow_a:
+    if late_flow:
         # Current is held
         assert ep1_electrical.get("rms_current") is None
 
@@ -514,7 +493,7 @@ async def test_matseeplus_late_flow_non_power_attribute_delay(
         b"\x09\x1f\x02\x00\x04\x72\x02\x00\x04\x00\x00\x0b\xb8"
     )  # DP 114: rms_current CT B = 3000
 
-    if late_flow_b:
+    if late_flow:
         # Current is held
         assert ep2_electrical.get("rms_current") is None
 
@@ -538,17 +517,9 @@ async def test_matseeplus_late_flow_non_power_attribute_delay(
     assert ep3_electrical.get("rms_voltage") == 2300
 
 
-@pytest.mark.parametrize(
-    "late_flow_a,late_flow_b",
-    [
-        (False, False),  # Both late flow disabled (default behavior)
-        (True, False),  # Only A late flow enabled
-        (False, True),  # Only B late flow enabled
-        (True, True),  # Both late flow enabled
-    ],
-)
+@pytest.mark.parametrize("late_flow", [False, True])
 async def test_matseeplus_late_flow_zero_power_deferral(
-    zigpy_device_from_v2_quirk, late_flow_a, late_flow_b
+    zigpy_device_from_v2_quirk, late_flow
 ):
     """Test zero power deferral when device omits flow DP.
 
@@ -561,9 +532,7 @@ async def test_matseeplus_late_flow_zero_power_deferral(
 
     # Set mitigation settings
     local_config = ep.local_config
-    await local_config.write_attributes(
-        {"late_energy_flow_a": late_flow_a, "late_energy_flow_b": late_flow_b}
-    )
+    await local_config.write_attributes({"late_energy_flow": late_flow})
 
     tuya_manufacturer = ep.tuya_manufacturer
     ep1_electrical = quirked.endpoints[1].electrical_measurement
@@ -612,7 +581,7 @@ async def test_matseeplus_late_flow_zero_power_deferral(
     )  # power_a = 0 (no flow_a)
 
     # Check channel A behavior
-    if late_flow_a:
+    if late_flow:
         # Sign previous power (800), deferred zero to interval 4
         assert ep1_electrical.get("active_power") == 800
         assert (
@@ -630,16 +599,14 @@ async def test_matseeplus_late_flow_zero_power_deferral(
     )  # power_b = 0 (no flow_b)
 
     # Check channel B behavior and total
-    if late_flow_b:
+    if late_flow:
         # Sign previous power (-600), deferred zero to interval 4
         assert ep2_electrical.get("active_power") == -600
-        expected_total = 200 if late_flow_a else -600  # 800+(-600) or 0+(-600)
-        assert ep3_electrical.get("total_active_power") == expected_total
+        assert ep3_electrical.get("total_active_power") == 200  # 800 + (-600)
     else:
         # Zero reported immediately
         assert ep2_electrical.get("active_power") == 0
-        expected_total = 800 if late_flow_a else 0  # 800+0 or 0+0
-        assert ep3_electrical.get("total_active_power") == expected_total
+        assert ep3_electrical.get("total_active_power") == 0  # 0 + 0
 
     # Interval 4: Non-zero power returns, flow DPs sent for interval 3
     send_dp_message(
@@ -661,21 +628,11 @@ async def test_matseeplus_late_flow_zero_power_deferral(
     )  # power_b = 600
 
     # Verify final state at interval 4
-    if late_flow_a and late_flow_b:
+    if late_flow:
         # Both deferred to interval 5
         assert ep1_electrical.get("active_power") == 0
         assert ep2_electrical.get("active_power") == 0
         assert ep3_electrical.get("total_active_power") == 0  # 0 + 0
-    elif late_flow_a:
-        # A deferred, B reported
-        assert ep1_electrical.get("active_power") == 0
-        assert ep2_electrical.get("active_power") == 600
-        assert ep3_electrical.get("total_active_power") == 600  # 0 + 600
-    elif late_flow_b:
-        # A reported, B deferred
-        assert ep1_electrical.get("active_power") == 900
-        assert ep2_electrical.get("active_power") == 0
-        assert ep3_electrical.get("total_active_power") == 900  # 900 + 0
     else:
         # Both reported immediately
         assert ep1_electrical.get("active_power") == 900
