@@ -2821,6 +2821,15 @@ async def test_xiaomi_e1_roller_commands_2(
             # confirm the AnalogOutput write did not update the current WindowCovering position
             assert len(window_covering_listener.attribute_updates) == 0
 
+        # with keyword arguments, as ZHA sends a command with parameters
+        analog_cluster._write_attributes.reset_mock()
+        await window_covering_cluster.go_to_lift_percentage(percentage_lift_value=value)
+        assert analog_cluster._write_attributes.call_count == 1
+        assert (
+            analog_cluster._write_attributes.call_args[0][0][0].value.value
+            == 100 - value
+        )
+
     # confirm non-mapped commands return status UNSUP_CLUSTER_COMMAND
     _, status = await window_covering_cluster.go_to_tilt_percentage(value)
     assert status == foundation.Status.UNSUP_CLUSTER_COMMAND
