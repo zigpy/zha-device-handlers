@@ -57,6 +57,7 @@ class MagnetT1(XiaomiCustomDevice):
                     BasicCluster,
                     XiaomiPowerConfiguration,
                     Identify.cluster_id,
+                    IasZone.cluster_id,
                     XiaomiAqaraE1Cluster,
                 ],
                 OUTPUT_CLUSTERS: [
