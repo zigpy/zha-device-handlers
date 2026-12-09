@@ -634,6 +634,7 @@ class BoschUserInterfaceCluster(CustomCluster, UserInterface):
         step=0.1,
         multiplier=0.01,
         device_class=NumberDeviceClass.TEMPERATURE,
+        unit=UnitOfTemperature.CELSIUS,
         translation_key="remote_temperature",
         fallback_name="Remote temperature",
     )
