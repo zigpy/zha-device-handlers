@@ -256,3 +256,18 @@ async def test_icon2_room_status_refresh(zigpy_device_from_v2_quirk):
         await wait_for_zigpy_tasks()
         assert read_mock.mock_calls == [mock.call([room_status.name])]
         assert zone.get(room_status.name) == DanfossRoomStatusCode.Battery_Low
+
+
+async def test_icon2_unsupported_attribute_not_refreshed(zigpy_device_from_v2_quirk):
+    """An attribute the controller doesn't support isn't read again."""
+    device = _icon2(zigpy_device_from_v2_quirk)
+    zone = device.endpoints[1].thermostat
+    output_status = DanfossIcon2ThermostatCluster.AttributeDefs.output_status.id
+    room_status = DanfossIcon2ThermostatCluster.AttributeDefs.room_status_code
+
+    zone.add_unsupported_attribute(room_status.id)
+    with mock.patch.object(zone, "read_attributes") as read_mock:
+        zone.update_attribute(output_status, DanfossOutputStatus.Inactive)
+        await wait_for_zigpy_tasks()
+
+    assert read_mock.call_count == 0

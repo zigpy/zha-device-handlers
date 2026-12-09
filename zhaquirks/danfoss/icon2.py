@@ -132,6 +132,9 @@ class RefreshingCluster(CustomCluster):
 
     def refresh_attribute(self, attribute: ZCLAttributeDef) -> None:
         """Read the attribute if it is missing or older than the max age."""
+        if self.is_attribute_unsupported(attribute):
+            return
+
         now = time.monotonic()
         updated = self._refresh_updated.get(attribute.id)
         read = self._refresh_read.get(attribute.id)
