@@ -67,8 +67,19 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         power_outage_memory: Final = ZCLAttributeDef(
             id=0x0201, type=types.Bool, manufacturer_code=0x115F
         )
+        # Turns the plug off when the load stays below 2 W for 20 minutes
+        auto_off: Final = ZCLAttributeDef(
+            id=0x0202, type=types.Bool, manufacturer_code=0x115F
+        )
+        led_disabled_night: Final = ZCLAttributeDef(
+            id=0x0203, type=types.Bool, manufacturer_code=0x115F
+        )
         consumer_connected: Final = ZCLAttributeDef(
             id=0x0207, type=types.Bool, manufacturer_code=0x115F
+        )
+        # Maximum allowed load in W, the plug turns off when it is exceeded
+        overload_protection: Final = ZCLAttributeDef(
+            id=0x020B, type=types.Single, manufacturer_code=0x115F
         )
 
     # This only exists on older firmware versions. Newer versions always have the behavior as if this was set to true
