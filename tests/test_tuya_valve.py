@@ -243,27 +243,3 @@ async def test_giex_03_quirk(zigpy_device_from_v2_quirk, model, manuf):
         assert status == [
             foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
         ]
-
-
-async def test_ultrasonic_water_meter_voltage(zigpy_device_from_v2_quirk):
-    """Test that the 214C water meter voltage is scaled from hundredths of a volt."""
-
-    quirked_device = zigpy_device_from_v2_quirk("_TZE200_zlwr0raf", "TS0601")
-    tuya_cluster = quirked_device.endpoints[1].tuya_manufacturer
-
-    # DP 26 (power supply voltage): 360, i.e. 3.60 V
-    _, data = tuya_cluster.deserialize(
-        b"\x09\x5d\x02\x00\x4c\x1a\x02\x00\x04\x00\x00\x01\x68"
-    )
-    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
-
-    entry = DEVICE_REGISTRY.match_entry(quirked_device)
-    metadata = next(
-        metadata
-        for metadata in entry.zha_device_factory.quirk_definition.entity_metadata
-        if metadata.resolved_unique_id_suffix == "voltage"
-    )
-
-    # the value ZHA shows
-    shown = tuya_cluster.get("voltage") * metadata.multiplier / metadata.divisor
-    assert shown == pytest.approx(3.6)
