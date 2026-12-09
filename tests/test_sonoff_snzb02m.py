@@ -1,3 +1,4 @@
+
 """Tests for the SONOFF SNZB-02M quirk."""
 
 from types import SimpleNamespace
@@ -139,7 +140,10 @@ def test_calculate_vapor_pressure_deficit_invalid(svp, humidity):
 )
 def test_temperature_value_is_valid(value, expected):
     """Test validation of raw temperature values."""
-    assert SonoffCalculatedClimateCluster._temperature_value_is_valid(value) is expected
+    assert (
+        SonoffCalculatedClimateCluster._temperature_value_is_valid(value)
+        is expected
+    )
 
 
 @pytest.mark.parametrize(
@@ -157,7 +161,10 @@ def test_temperature_value_is_valid(value, expected):
 )
 def test_humidity_value_is_valid(value, expected):
     """Test validation of raw humidity values."""
-    assert SonoffCalculatedClimateCluster._humidity_value_is_valid(value) is expected
+    assert (
+        SonoffCalculatedClimateCluster._humidity_value_is_valid(value)
+        is expected
+    )
 
 
 def test_temperature_celsius():
@@ -244,7 +251,9 @@ def test_relative_humidity_percent_invalid(raw_value):
         ),
     )
 
-    assert SonoffCalculatedClimateCluster._relative_humidity_percent(instance) is None
+    assert (
+        SonoffCalculatedClimateCluster._relative_humidity_percent(instance) is None
+    )
 
 
 def test_relative_humidity_percent_missing_cluster():
@@ -468,10 +477,14 @@ def test_measurement_cluster_refreshes_calculated_values(
     monkeypatch.setattr(CustomCluster, "_update_attribute", fake_update_attribute)
 
     cluster = object.__new__(cluster_class)
-    cluster.endpoint = SimpleNamespace(
-        sonoff_calculated_climate=SimpleNamespace(
-            update_calculated_values=lambda: refreshes.append(True)
-        )
+    object.__setattr__(
+        cluster,
+        "_endpoint",
+        SimpleNamespace(
+            sonoff_calculated_climate=SimpleNamespace(
+                update_calculated_values=lambda: refreshes.append(True)
+            )
+        ),
     )
 
     cluster._update_attribute(cluster.AttributeDefs.measured_value.id, 2000)
@@ -491,7 +504,7 @@ def test_measurement_cluster_without_calculated_cluster(
     monkeypatch,
     cluster_class,
 ):
-    """Test measurement updates when calculated cluster is absent."""
+    """Test measurement updates when calculated climate cluster is absent."""
     updates = []
 
     def fake_update_attribute(self, attrid, value):
@@ -500,7 +513,7 @@ def test_measurement_cluster_without_calculated_cluster(
     monkeypatch.setattr(CustomCluster, "_update_attribute", fake_update_attribute)
 
     cluster = object.__new__(cluster_class)
-    cluster.endpoint = SimpleNamespace()
+    object.__setattr__(cluster, "_endpoint", SimpleNamespace())
 
     cluster._update_attribute(cluster.AttributeDefs.measured_value.id, 2000)
 
@@ -528,10 +541,14 @@ def test_measurement_cluster_ignores_other_attributes(
     monkeypatch.setattr(CustomCluster, "_update_attribute", fake_update_attribute)
 
     cluster = object.__new__(cluster_class)
-    cluster.endpoint = SimpleNamespace(
-        sonoff_calculated_climate=SimpleNamespace(
-            update_calculated_values=lambda: refreshes.append(True)
-        )
+    object.__setattr__(
+        cluster,
+        "_endpoint",
+        SimpleNamespace(
+            sonoff_calculated_climate=SimpleNamespace(
+                update_calculated_values=lambda: refreshes.append(True)
+            )
+        ),
     )
 
     cluster._update_attribute(0x1234, 2000)
