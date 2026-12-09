@@ -439,8 +439,9 @@ def test_update_calculated_values_invalid_measurements():
 
     assert writer.updated == []
 
-import zhaquirks.sonoff.snzb02m as snzb02m
+
 from zhaquirks.clusters import CustomCluster
+from zhaquirks.sonoff import snzb02m
 
 
 def test_manufacturer_specific_property():
@@ -548,10 +549,7 @@ def test_measurement_cluster_ignores_other_attributes(
 
 def test_calculate_dew_point_zero_denominator():
     """Test dew point calculation with zero denominator."""
-    assert (
-        SonoffCalculatedClimateCluster.calculate_dew_point(-243.12, 50.0)
-        is None
-    )
+    assert SonoffCalculatedClimateCluster.calculate_dew_point(-243.12, 50.0) is None
 
 
 def test_calculate_dew_point_value_error(monkeypatch):
@@ -562,10 +560,7 @@ def test_calculate_dew_point_value_error(monkeypatch):
 
     monkeypatch.setattr(snzb02m.math, "log", raise_value_error)
 
-    assert (
-        SonoffCalculatedClimateCluster.calculate_dew_point(20.0, 50.0)
-        is None
-    )
+    assert SonoffCalculatedClimateCluster.calculate_dew_point(20.0, 50.0) is None
 
 
 def test_calculate_vapor_pressure_deficit_negative_svp():
