@@ -10,6 +10,7 @@ a zone is heating. Danfoss reports this in the manufacturer specific
 ``output_status`` attribute instead. This quirk:
 
 - adds the Danfoss attributes to the Thermostat cluster of every zone,
+- groups each zone's entities in a child device,
 - exposes ``output_status`` as a running binary sensor per zone, plus the room
   thermostat's battery and a problem sensor from ``room_status_code``. The
   room status is not reported, so a zone reads it when its output status is
@@ -330,7 +331,16 @@ builder = (
 
 for zone in ZONE_ENDPOINTS:
     builder = (
-        builder.binary_sensor(
+        # Each zone is a child device, so its climate entity and sensors are
+        # grouped. ZHA only creates the child devices that get entities.
+        builder.child_device(
+            str(zone),
+            endpoint_id=zone,
+            translation_key="zone",
+            translation_placeholders={"index": str(zone)},
+            fallback_name=f"Zone {zone}",
+        )
+        .binary_sensor(
             attribute_name=DanfossIcon2ThermostatCluster.AttributeDefs.output_status.name,
             cluster_id=DanfossIcon2ThermostatCluster.cluster_id,
             endpoint_id=zone,
@@ -364,6 +374,8 @@ for zone in ZONE_ENDPOINTS:
             device_class=SensorDeviceClass.BATTERY,
             state_class=SensorStateClass.MEASUREMENT,
             unit=PERCENTAGE,
+            # PowerConfiguration is a device-level cluster
+            child_device_id=str(zone),
             fallback_name="Battery",
         )
     )
