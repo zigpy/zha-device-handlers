@@ -363,6 +363,16 @@ class CalculatedClimateWriter:
 
     AttributeDefs = SonoffCalculatedClimateCluster.AttributeDefs
 
+    calculate_saturation_vapor_pressure = staticmethod(
+        SonoffCalculatedClimateCluster.calculate_saturation_vapor_pressure
+    )
+    calculate_vapor_pressure_deficit = staticmethod(
+        SonoffCalculatedClimateCluster.calculate_vapor_pressure_deficit
+    )
+    calculate_dew_point = staticmethod(
+        SonoffCalculatedClimateCluster.calculate_dew_point
+    )
+
     def __init__(self):
         """Initialize the test double."""
         self._attr_cache = {}
@@ -380,7 +390,6 @@ class CalculatedClimateWriter:
         """Store an updated attribute."""
         self._attr_cache[attrid] = value
         self.updated.append((attrid, value))
-
 
 def test_update_calculated_values():
     """Test updating all calculated climate attributes."""
