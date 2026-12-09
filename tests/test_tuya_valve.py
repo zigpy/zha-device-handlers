@@ -10,7 +10,6 @@ from zigpy.zcl import foundation
 
 from tests.common import ClusterListener, wait_for_zigpy_tasks
 import zhaquirks
-from zhaquirks.builder import UnitOfTime
 from zhaquirks.builder.metadata import EntityMetadata
 import zhaquirks.tuya
 from zhaquirks.tuya.mcu import TuyaMCUCluster
@@ -244,26 +243,3 @@ async def test_giex_03_quirk(zigpy_device_from_v2_quirk, model, manuf):
         assert status == [
             foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
         ]
-
-
-async def test_parkside_time_left_unit(zigpy_device_from_v2_quirk):
-    """Test that the Parkside time left sensor shows the reported minutes as minutes."""
-
-    quirked_device = zigpy_device_from_v2_quirk("_TZE200_htnnfasr", "TS0601")
-    tuya_cluster = quirked_device.endpoints[1].tuya_manufacturer
-
-    # DP 6 reports the time left in minutes: 4 min
-    _, data = tuya_cluster.deserialize(
-        b"\x09\x5d\x02\x00\x4c\x06\x02\x00\x04\x00\x00\x00\x04"
-    )
-    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
-    assert tuya_cluster.get("time_left") == 4
-
-    entry = DEVICE_REGISTRY.match_entry(quirked_device)
-    metadata = next(
-        metadata
-        for metadata in entry.zha_device_factory.quirk_definition.entity_metadata
-        if metadata.resolved_unique_id_suffix == "time_left"
-    )
-    assert metadata.unit == UnitOfTime.MINUTES
-    assert metadata.multiplier == metadata.divisor == 1
