@@ -4,7 +4,7 @@ import asyncio
 from unittest import mock
 
 import pytest
-from zigpy.zcl import AttributeUnsupportedEvent, ClusterType
+from zigpy.zcl import ClusterType
 from zigpy.zcl.clusters.general import Basic, Identify
 from zigpy.zcl.clusters.homeautomation import Diagnostic
 from zigpy.zcl.clusters.hvac import Thermostat, UserInterface
@@ -14,12 +14,14 @@ from tests.common import wait_for_zigpy_tasks
 import zhaquirks
 from zhaquirks.danfoss.icon2 import (
     CONTROLLER_ENDPOINT,
-    SYSTEM_STATUS_WATER_MAX_AGE,
-    SYSTEM_STATUS_WATER_RETRY,
+    REFRESH_MAX_AGE,
+    REFRESH_RETRY,
     DanfossIcon2DiagnosticCluster,
     DanfossIcon2ThermostatCluster,
     DanfossOutputStatus,
+    DanfossRoomStatusCode,
     DanfossSystemStatusWater,
+    RefreshingCluster,
 )
 
 zhaquirks.setup()
@@ -48,13 +50,13 @@ def _icon2(zigpy_device_from_v2_quirk, model="0x0210", zones=(1, 2, 3, 4, 5)):
     return zigpy_device_from_v2_quirk("Danfoss", model, cluster_ids=cluster_ids)
 
 
-def _no_reads(device):
-    """Answer reads of the controller's Diagnostic cluster without a value."""
-    return mock.patch.object(
-        device.endpoints[CONTROLLER_ENDPOINT].diagnostic,
-        "read_attributes",
-        mock.AsyncMock(return_value=({}, {})),
-    )
+@pytest.fixture(autouse=True)
+def no_reads():
+    """Answer reads of unreported attributes without a value."""
+    with mock.patch.object(
+        RefreshingCluster, "read_attributes", mock.AsyncMock(return_value=({}, {}))
+    ):
+        yield
 
 
 @pytest.mark.parametrize(
@@ -71,43 +73,16 @@ async def test_icon2_running_state_from_output_status(
     device = _icon2(zigpy_device_from_v2_quirk)
     thermostat = device.endpoints[3].thermostat
 
-    with _no_reads(device):
-        thermostat.update_attribute(
-            DanfossIcon2ThermostatCluster.AttributeDefs.output_status.id,
-            output_status,
-        )
-        await wait_for_zigpy_tasks()
+    thermostat.update_attribute(
+        DanfossIcon2ThermostatCluster.AttributeDefs.output_status.id,
+        output_status,
+    )
+    await wait_for_zigpy_tasks()
 
     assert thermostat.get("output_status") == output_status
     assert thermostat.get("running_state") == running_state
     # Other zones are not affected
     assert device.endpoints[2].thermostat.get("running_state") is None
-
-
-async def test_icon2_running_state_kept_when_unsupported(zigpy_device_from_v2_quirk):
-    """An unsupported read of running_state keeps the derived value."""
-    device = _icon2(zigpy_device_from_v2_quirk)
-    thermostat = device.endpoints[1].thermostat
-
-    with _no_reads(device):
-        thermostat.update_attribute(
-            DanfossIcon2ThermostatCluster.AttributeDefs.output_status.id,
-            DanfossOutputStatus.Active,
-        )
-        await wait_for_zigpy_tasks()
-    thermostat._on_attribute_unsupported(
-        AttributeUnsupportedEvent(
-            device_ieee=str(device.ieee),
-            endpoint_id=1,
-            cluster_type=ClusterType.Server,
-            cluster_id=Thermostat.cluster_id,
-            attribute_name="running_state",
-            attribute_id=Thermostat.AttributeDefs.running_state.id,
-            manufacturer_code=None,
-        )
-    )
-
-    assert thermostat.get("running_state") == Thermostat.RunningState.Heat_State_On
 
 
 async def test_icon2_running_state_cooling(zigpy_device_from_v2_quirk):
@@ -127,7 +102,10 @@ async def test_icon2_running_state_cooling(zigpy_device_from_v2_quirk):
     assert zone2.get("running_state") == Thermostat.RunningState.Idle
 
     # Switching to hot water updates the zones that are already active
-    diagnostic.update_attribute(water, DanfossSystemStatusWater.Hot_Water_Flow)
+    diagnostic.update_attribute(
+        DanfossIcon2DiagnosticCluster.AttributeDefs.system_status_water,
+        DanfossSystemStatusWater.Hot_Water_Flow,
+    )
     assert zone1.get("running_state") == Thermostat.RunningState.Heat_State_On
     assert zone2.get("running_state") == Thermostat.RunningState.Idle
 
@@ -194,7 +172,7 @@ async def test_icon2_system_status_water_refresh(zigpy_device_from_v2_quirk):
         ) as read_mock,
         mock.patch(
             "zhaquirks.danfoss.icon2.time.monotonic",
-            return_value=1000.0 + SYSTEM_STATUS_WATER_MAX_AGE,
+            return_value=1000.0 + REFRESH_MAX_AGE,
         ),
     ):
         # An outdated value is read again
@@ -223,11 +201,11 @@ async def test_icon2_system_status_water_retry(zigpy_device_from_v2_quirk):
         assert read_mock.call_count == 1
 
         # Not retried right away
-        await activate(1000.0 + SYSTEM_STATUS_WATER_RETRY - 1)
+        await activate(1000.0 + REFRESH_RETRY - 1)
         assert read_mock.call_count == 1
 
         # But well before the max age of a value
-        await activate(1000.0 + SYSTEM_STATUS_WATER_RETRY)
+        await activate(1000.0 + REFRESH_RETRY)
         assert read_mock.call_count == 2
         assert zone.get("running_state") == Thermostat.RunningState.Heat_State_On
 
@@ -248,25 +226,33 @@ async def test_icon2_without_controller_endpoint(zigpy_device_from_v2_quirk):
     assert thermostat.get("running_state") == Thermostat.RunningState.Heat_State_On
 
 
-async def test_icon2_other_attribute_unsupported(zigpy_device_from_v2_quirk):
-    """Other unsupported attributes are still marked unsupported."""
+async def test_icon2_room_status_refresh(zigpy_device_from_v2_quirk):
+    """A zone reads its room status on an output status report when it's old."""
     device = _icon2(zigpy_device_from_v2_quirk)
-    diagnostic = device.endpoints[CONTROLLER_ENDPOINT].diagnostic
-    thermostat = device.endpoints[1].thermostat
-    water = DanfossIcon2DiagnosticCluster.AttributeDefs.system_status_water
-    floor_mode = DanfossIcon2ThermostatCluster.AttributeDefs.room_floor_sensor_mode
+    zone = device.endpoints[1].thermostat
+    output_status = DanfossIcon2ThermostatCluster.AttributeDefs.output_status.id
+    room_status = DanfossIcon2ThermostatCluster.AttributeDefs.room_status_code
 
-    diagnostic.update_attribute(water, DanfossSystemStatusWater.Hot_Water_Flow)
-    thermostat._on_attribute_unsupported(
-        AttributeUnsupportedEvent(
-            device_ieee=str(device.ieee),
-            endpoint_id=1,
-            cluster_type=ClusterType.Server,
-            cluster_id=Thermostat.cluster_id,
-            attribute_name=floor_mode.name,
-            attribute_id=floor_mode.id,
-            manufacturer_code=floor_mode.manufacturer_code,
-        )
-    )
+    async def read_attributes(attributes, *args, **kwargs):
+        zone.update_attribute(room_status.id, DanfossRoomStatusCode.Battery_Low)
+        return {room_status.id: DanfossRoomStatusCode.Battery_Low}, {}
 
-    assert thermostat.is_attribute_unsupported(floor_mode)
+    def report(now: float) -> None:
+        with mock.patch("zhaquirks.danfoss.icon2.time.monotonic", return_value=now):
+            zone.update_attribute(output_status, DanfossOutputStatus.Inactive)
+
+    with mock.patch.object(
+        zone, "read_attributes", side_effect=read_attributes
+    ) as read_mock:
+        # The value read on startup is fresh
+        with mock.patch("zhaquirks.danfoss.icon2.time.monotonic", return_value=1000.0):
+            zone.update_attribute(room_status.id, DanfossRoomStatusCode.No_Error)
+        report(1000.0 + REFRESH_MAX_AGE - 1)
+        await wait_for_zigpy_tasks()
+        assert read_mock.call_count == 0
+
+        # An outdated value is read again on the next report
+        report(1000.0 + REFRESH_MAX_AGE)
+        await wait_for_zigpy_tasks()
+        assert read_mock.mock_calls == [mock.call([room_status.name])]
+        assert zone.get(room_status.name) == DanfossRoomStatusCode.Battery_Low

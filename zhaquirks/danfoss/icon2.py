@@ -11,13 +11,15 @@ a zone is heating. Danfoss reports this in the manufacturer specific
 
 - adds the Danfoss attributes to the Thermostat cluster of every zone,
 - exposes ``output_status`` as a running binary sensor per zone, plus the room
-  thermostat's battery and a problem sensor from ``room_status_code``,
+  thermostat's battery and a problem sensor from ``room_status_code``. The
+  room status is not reported, so a zone reads it when its output status is
+  reported and the cached value is older than an hour,
 - derives ``running_state`` from ``output_status`` so the climate entities get
   an HVAC action (heating / cooling / idle), also from the attribute cache
   after a restart. Cooling is used when the controller reports cool water flow
-  (``system_status_water`` on endpoint 232). That attribute is not reported, so
-  it is read when a zone becomes active and the cached value is missing or
-  older than an hour,
+  (``system_status_water`` on endpoint 232). That attribute is not reported
+  either, so it is read when a zone becomes active and the cached value is
+  missing or older than an hour,
 - adds the controller's diagnostic attributes on endpoint 232 (not exposed as
   entities: the controller has little room for attribute reporting, and the
   heat supply request stayed inactive while zones were heating).
@@ -31,7 +33,6 @@ import time
 from typing import Any, Final
 
 import zigpy.types as t
-from zigpy.zcl import AttributeUnsupportedEvent
 from zigpy.zcl.clusters.general import PowerConfiguration
 from zigpy.zcl.clusters.homeautomation import Diagnostic
 from zigpy.zcl.clusters.hvac import Thermostat
@@ -46,7 +47,8 @@ from zhaquirks.builder import (
     SensorDeviceClass,
     SensorStateClass,
 )
-from zhaquirks.danfoss.thermostat import DANFOSS, CustomizedStandardCluster
+from zhaquirks.clusters import CustomCluster
+from zhaquirks.danfoss.thermostat import DANFOSS
 
 DANFOSS_MANUFACTURER_CODE = 0x1246
 
@@ -59,10 +61,13 @@ MAX_ZONES = 15
 ZONE_ENDPOINTS = tuple(range(1, MAX_ZONES + 1))
 CONTROLLER_ENDPOINT = 232
 
-# The water flow direction only changes with a heating/cooling changeover
-SYSTEM_STATUS_WATER_MAX_AGE = 3600
+# Attributes that aren't reported (the controller has little room for attribute
+# reporting) are read again when their cached value is older than this. The
+# water flow direction only changes with a heating/cooling changeover, and a
+# room fault doesn't need to show up within minutes.
+REFRESH_MAX_AGE = 3600
 # Wait between reads while the controller hasn't answered
-SYSTEM_STATUS_WATER_RETRY = 300
+REFRESH_RETRY = 300
 
 
 class DanfossOutputStatus(t.enum8):
@@ -115,7 +120,41 @@ class DanfossMultimasterRole(t.enum8):
     Slave_2 = 0x03
 
 
-class DanfossIcon2ThermostatCluster(CustomizedStandardCluster, Thermostat):
+class RefreshingCluster(CustomCluster):
+    """Cluster that reads unreported attributes again when they get old."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize the refresh times."""
+        super().__init__(*args, **kwargs)
+        self._refresh_updated: dict[int, float] = {}
+        self._refresh_read: dict[int, float] = {}
+
+    def refresh_attribute(self, attribute: ZCLAttributeDef) -> None:
+        """Read the attribute if it is missing or older than the max age."""
+        now = time.monotonic()
+        updated = self._refresh_updated.get(attribute.id)
+        read = self._refresh_read.get(attribute.id)
+        if (updated is not None and now - updated < REFRESH_MAX_AGE) or (
+            read is not None and now - read < REFRESH_RETRY
+        ):
+            return
+
+        # Limits the reads while one is pending or the device doesn't answer
+        self._refresh_read[attribute.id] = now
+        self.create_catching_task(self.read_attributes([attribute.name]))
+
+    def _update_attribute(
+        self, attrid: int | t.uint16_t | ZCLAttributeDef, value: Any
+    ) -> None:
+        """Remember when an attribute was last received."""
+        super()._update_attribute(attrid, value)
+
+        if isinstance(attrid, ZCLAttributeDef):
+            attrid = attrid.id
+        self._refresh_updated[attrid] = time.monotonic()
+
+
+class DanfossIcon2ThermostatCluster(RefreshingCluster, Thermostat):
     """Thermostat cluster of an Icon2 zone."""
 
     class AttributeDefs(Thermostat.AttributeDefs):
@@ -163,6 +202,7 @@ class DanfossIcon2ThermostatCluster(CustomizedStandardCluster, Thermostat):
 
         if attrid == self.AttributeDefs.output_status.id:
             self.update_running_state()
+            self.refresh_attribute(self.AttributeDefs.room_status_code)
 
     def get(self, key: int | str, default: Any | None = None) -> Any:
         """Return running_state derived from the cached output status.
@@ -214,16 +254,12 @@ class DanfossIcon2ThermostatCluster(CustomizedStandardCluster, Thermostat):
         if running_state != Thermostat.RunningState.Idle:
             diagnostic = self._controller_diagnostic()
             if diagnostic is not None:
-                diagnostic.refresh_system_status_water()
-
-    def _on_attribute_unsupported(self, event: AttributeUnsupportedEvent) -> None:
-        """Keep the derived running_state when the device rejects reading it."""
-        if event.attribute_id == Thermostat.AttributeDefs.running_state.id:
-            return
-        super()._on_attribute_unsupported(event)
+                diagnostic.refresh_attribute(
+                    diagnostic.AttributeDefs.system_status_water
+                )
 
 
-class DanfossIcon2DiagnosticCluster(CustomizedStandardCluster, Diagnostic):
+class DanfossIcon2DiagnosticCluster(RefreshingCluster, Diagnostic):
     """Diagnostic cluster of the Icon2 main controller."""
 
     class AttributeDefs(Diagnostic.AttributeDefs):
@@ -254,33 +290,12 @@ class DanfossIcon2DiagnosticCluster(CustomizedStandardCluster, Diagnostic):
             manufacturer_code=DANFOSS_MANUFACTURER_CODE,
         )
 
-    _system_status_water_updated: float | None = None
-    _system_status_water_read: float | None = None
-
     @property
     def cooling(self) -> bool:
         """Return True if the controller reports cool water flow."""
         return (
             self.get(self.AttributeDefs.system_status_water.name)
             == DanfossSystemStatusWater.Cool_Water_Flow
-        )
-
-    def refresh_system_status_water(self) -> None:
-        """Read the water flow if it is missing or older than the max age."""
-        now = time.monotonic()
-        if (
-            self._system_status_water_updated is not None
-            and now - self._system_status_water_updated < SYSTEM_STATUS_WATER_MAX_AGE
-        ) or (
-            self._system_status_water_read is not None
-            and now - self._system_status_water_read < SYSTEM_STATUS_WATER_RETRY
-        ):
-            return
-
-        # Limits the reads while one is pending or the device doesn't answer
-        self._system_status_water_read = now
-        self.create_catching_task(
-            self.read_attributes([self.AttributeDefs.system_status_water.name])
         )
 
     def _update_attribute(
@@ -293,7 +308,6 @@ class DanfossIcon2DiagnosticCluster(CustomizedStandardCluster, Diagnostic):
             attrid = attrid.id
 
         if attrid == self.AttributeDefs.system_status_water.id:
-            self._system_status_water_updated = time.monotonic()
             for endpoint in self.endpoint.device.non_zdo_endpoints:
                 thermostat = endpoint.in_clusters.get(Thermostat.cluster_id)
                 if isinstance(thermostat, DanfossIcon2ThermostatCluster):
@@ -317,8 +331,8 @@ builder = (
 for zone in ZONE_ENDPOINTS:
     builder = (
         builder.binary_sensor(
-            DanfossIcon2ThermostatCluster.AttributeDefs.output_status.name,
-            DanfossIcon2ThermostatCluster.cluster_id,
+            attribute_name=DanfossIcon2ThermostatCluster.AttributeDefs.output_status.name,
+            cluster_id=DanfossIcon2ThermostatCluster.cluster_id,
             endpoint_id=zone,
             entity_type=EntityType.STANDARD,
             device_class=BinarySensorDeviceClass.RUNNING,
@@ -328,28 +342,28 @@ for zone in ZONE_ENDPOINTS:
             fallback_name="Running",
         )
         .binary_sensor(
-            DanfossIcon2ThermostatCluster.AttributeDefs.room_status_code.name,
-            DanfossIcon2ThermostatCluster.cluster_id,
+            attribute_name=DanfossIcon2ThermostatCluster.AttributeDefs.room_status_code.name,
+            cluster_id=DanfossIcon2ThermostatCluster.cluster_id,
             endpoint_id=zone,
             entity_type=EntityType.DIAGNOSTIC,
             device_class=BinarySensorDeviceClass.PROBLEM,
-            # Not reported, the controller has little room for reporting
+            # Not reported, so read on startup and refreshed by the zone
             attribute_initialized_from_cache=False,
             attribute_converter=lambda value: value != DanfossRoomStatusCode.No_Error,
             fallback_name="Problem",
         )
-        # ZHA only adds battery sensors to battery powered devices
+        # ZHA only adds battery entities to battery powered devices, but its
+        # battery cluster config still binds PowerConfiguration, reads the
+        # battery on startup and configures reporting
         .sensor(
-            PowerConfiguration.AttributeDefs.battery_percentage_remaining.name,
-            PowerConfiguration.cluster_id,
+            attribute_name=PowerConfiguration.AttributeDefs.battery_percentage_remaining.name,
+            cluster_id=PowerConfiguration.cluster_id,
             endpoint_id=zone,
             entity_type=EntityType.DIAGNOSTIC,
             divisor=2,
             device_class=SensorDeviceClass.BATTERY,
             state_class=SensorStateClass.MEASUREMENT,
             unit=PERCENTAGE,
-            # Not reported either, so read it on startup
-            attribute_initialized_from_cache=False,
             fallback_name="Battery",
         )
     )
