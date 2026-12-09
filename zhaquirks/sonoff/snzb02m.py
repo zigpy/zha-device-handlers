@@ -1,23 +1,21 @@
-
 """SONOFF SNZB-02M - Zigbee Temperature, Humidity and Pressure Sensor."""
 
 import math
-
-import zigpy.types as t
-from zigpy.zcl import ClusterType
-from zigpy.zcl.clusters.measurement import RelativeHumidity, TemperatureMeasurement
-from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
-from zigpy.quirks.v2.homeassistant import PERCENTAGE, UnitOfPressure, UnitOfTemperature
 
 from zha.application.platforms.number.device_class import NumberDeviceClass
 from zha.application.platforms.sensor.device_class import (
     SensorDeviceClass,
     SensorStateClass,
 )
+from zigpy.quirks.v2.homeassistant import PERCENTAGE, UnitOfPressure, UnitOfTemperature
+import zigpy.types as t
+from zigpy.zcl import ClusterType
+from zigpy.zcl.clusters.measurement import RelativeHumidity, TemperatureMeasurement
+from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
+
 from zhaquirks import LocalDataCluster
 from zhaquirks.builder import QuirkBuilder
 from zhaquirks.clusters import CustomCluster
-
 
 MEASURED_VALUE_ATTR = 0x0000
 INVALID_TEMPERATURE_VALUES = (0x8000, -32768)
@@ -63,12 +61,9 @@ class SonoffTemperatureCluster(CustomCluster, TemperatureMeasurement):
         """Update temperature and refresh calculated values."""
         super()._update_attribute(attrid, value)
 
-        if (
-            attrid == self.AttributeDefs.measured_value.id
-            and hasattr(
-                self.endpoint,
-                SonoffCalculatedClimateCluster.ep_attribute,
-            )
+        if attrid == self.AttributeDefs.measured_value.id and hasattr(
+            self.endpoint,
+            SonoffCalculatedClimateCluster.ep_attribute,
         ):
             self.endpoint.sonoff_calculated_climate.update_calculated_values()
 
@@ -80,12 +75,9 @@ class SonoffRelativeHumidityCluster(CustomCluster, RelativeHumidity):
         """Update humidity and refresh calculated values."""
         super()._update_attribute(attrid, value)
 
-        if (
-            attrid == self.AttributeDefs.measured_value.id
-            and hasattr(
-                self.endpoint,
-                SonoffCalculatedClimateCluster.ep_attribute,
-            )
+        if attrid == self.AttributeDefs.measured_value.id and hasattr(
+            self.endpoint,
+            SonoffCalculatedClimateCluster.ep_attribute,
         ):
             self.endpoint.sonoff_calculated_climate.update_calculated_values()
 
@@ -146,9 +138,7 @@ class SonoffCalculatedClimateCluster(LocalDataCluster):
             return None
 
         try:
-            result = 6.112 * math.exp(
-                (17.62 * temperature) / (temperature + 243.12)
-            )
+            result = 6.112 * math.exp((17.62 * temperature) / (temperature + 243.12))
         except (ValueError, ZeroDivisionError, OverflowError):
             return None
 
@@ -238,9 +228,7 @@ class SonoffCalculatedClimateCluster(LocalDataCluster):
         if not hasattr(self.endpoint, "temperature"):
             return None
 
-        value = self.endpoint.temperature._attr_cache.get(
-            MEASURED_VALUE_ATTR
-        )
+        value = self.endpoint.temperature._attr_cache.get(MEASURED_VALUE_ATTR)
 
         if value is None or value in INVALID_TEMPERATURE_VALUES:
             return None
@@ -257,9 +245,7 @@ class SonoffCalculatedClimateCluster(LocalDataCluster):
         if not hasattr(self.endpoint, "humidity"):
             return None
 
-        value = self.endpoint.humidity._attr_cache.get(
-            MEASURED_VALUE_ATTR
-        )
+        value = self.endpoint.humidity._attr_cache.get(MEASURED_VALUE_ATTR)
 
         if value is None or value == INVALID_HUMIDITY_VALUE:
             return None
