@@ -4,9 +4,14 @@ from __future__ import annotations
 
 from typing import Any, Final
 
+from zha.application.platforms import PlatformEntity
+from zha.application.platforms.sensor import (
+    ElectricalMeasurementTotalActivePower,
+    SmartEnergySummationReceived,
+)
 from zha.units import PERCENTAGE, UnitOfTime
 import zigpy.types as t
-from zigpy.zcl.clusters.homeautomation import MeasurementType
+from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement, MeasurementType
 from zigpy.zcl.clusters.smartenergy import Metering
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
@@ -26,6 +31,11 @@ ENDPOINT_ID_TOTAL = 3
 
 CHILD_DEVICE_CT_A = "a"
 CHILD_DEVICE_CT_B = "b"
+
+
+def _is_default_entity(entity: PlatformEntity) -> bool:
+    """Return whether ZHA created the entity, rather than the quirk forcing it."""
+    return not entity.force_create
 
 
 class TuyaEnergyFlow(t.enum8):
@@ -406,6 +416,41 @@ pj_1203a_base_quirk = (
             endpoint_id=ENDPOINT_ID_CT_B,
             cluster_id=Metering.cluster_id,
             translation_key="instantaneous_demand",
+        ),
+    )
+    # ZHA only creates the summation received and total power sensors once the
+    # meter has reported them, which leaves them missing until the next restart
+    # after pairing. Create them up front instead, with ZHA's own unique IDs so
+    # existing entities are kept, and drop the default ones so they are not
+    # created twice.
+    .adds_entity(
+        SmartEnergySummationReceived,
+        endpoint_id=ENDPOINT_ID_CT_A,
+        cluster_id=Metering.cluster_id,
+        force_create=True,
+        unique_id_suffix=f"{Metering.cluster_id}-summation_received",
+    )
+    .adds_entity(
+        SmartEnergySummationReceived,
+        endpoint_id=ENDPOINT_ID_CT_B,
+        cluster_id=Metering.cluster_id,
+        force_create=True,
+        unique_id_suffix=f"{Metering.cluster_id}-summation_received",
+    )
+    .adds_entity(
+        ElectricalMeasurementTotalActivePower,
+        endpoint_id=ENDPOINT_ID_TOTAL,
+        cluster_id=ElectricalMeasurement.cluster_id,
+        force_create=True,
+        unique_id_suffix=f"{ElectricalMeasurement.cluster_id}-total_active_power",
+    )
+    .removes_entity(
+        EntityFilter(
+            entity_cls=SmartEnergySummationReceived, function=_is_default_entity
+        ),
+        EntityFilter(
+            entity_cls=ElectricalMeasurementTotalActivePower,
+            function=_is_default_entity,
         ),
     )
     .adds(MatSeePlusLocalConfig)

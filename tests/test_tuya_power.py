@@ -4,6 +4,10 @@ from unittest import mock
 
 import pytest
 from zha.application import Platform
+from zha.application.platforms.sensor import (
+    ElectricalMeasurementTotalActivePower,
+    SmartEnergySummationReceived,
+)
 from zha.quirks import DEVICE_REGISTRY
 import zigpy.zcl
 from zigpy.zcl import foundation
@@ -752,11 +756,13 @@ async def test_matseeplus_child_devices():
             "1-ac_frequency_coefficient": None,
             "3-2820-rms_voltage": None,
             "3-2820-ac_frequency": None,
+            "3-2820-total_active_power": None,
             # CT A
             "1-2820": "a",
             "1-2820-rms_current": "a",
             "1-2820-power_factor": "a",
             "1-1794-summation_delivered": "a",
+            "1-1794-summation_received": "a",
             "1-power_coefficient_a": "a",
             "1-current_coefficient_a": "a",
             "1-current_summ_delivered_coefficient_a": "a",
@@ -767,6 +773,7 @@ async def test_matseeplus_child_devices():
             "2-2820-rms_current": "b",
             "2-2820-power_factor": "b",
             "2-1794-summation_delivered": "b",
+            "2-1794-summation_received": "b",
             "1-power_coefficient_b": "b",
             "1-current_coefficient_b": "b",
             "1-current_summ_delivered_coefficient_b": "b",
@@ -782,3 +789,49 @@ async def test_matseeplus_child_devices():
             assert entities[f"1-late_energy_flow_{clamp}"].translation_key == (
                 "late_energy_flow"
             )
+
+
+@pytest.mark.parametrize("attribute_cached", [False, True])
+async def test_matseeplus_forced_entities(attribute_cached):
+    """Test that summation received and total power are created once each.
+
+    ZHA only creates these sensors once the meter has reported them, so the quirk
+    creates them itself with ZHA's unique IDs. When the values are cached, ZHA
+    would create its own as well, which the quirk removes.
+    """
+    forced_classes = (
+        SmartEnergySummationReceived,
+        ElectricalMeasurementTotalActivePower,
+    )
+
+    with (
+        mock.patch.object(
+            SmartEnergySummationReceived,
+            "_skip_creation_if_no_attr_cache",
+            not attribute_cached,
+        ),
+        mock.patch.object(
+            ElectricalMeasurementTotalActivePower,
+            "_skip_creation_if_no_attr_cache",
+            not attribute_cached,
+        ),
+    ):
+        async with zha_gateway() as gateway:
+            device = await join_device_from_diagnostics(
+                gateway, "tuya-ts0601-tze204-81yrt3lo.json", DEVICE_REGISTRY
+            )
+
+            entities = [
+                entity
+                for entity in device.platform_entities.values()
+                if type(entity) in forced_classes
+            ]
+
+            assert sorted(
+                entity.unique_id.removeprefix(f"{device.ieee}-") for entity in entities
+            ) == [
+                f"1-{Metering.cluster_id}-summation_received",
+                f"2-{Metering.cluster_id}-summation_received",
+                f"3-{ElectricalMeasurement.cluster_id}-total_active_power",
+            ]
+            assert all(entity.force_create for entity in entities)
