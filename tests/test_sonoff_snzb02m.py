@@ -1,4 +1,3 @@
-
 """Tests for the SONOFF SNZB-02M quirk."""
 
 from types import SimpleNamespace
@@ -78,9 +77,7 @@ def test_calculate_saturation_vapor_pressure(temperature, expected):
 def test_calculate_saturation_vapor_pressure_invalid(temperature):
     """Test invalid temperatures for saturation vapor pressure."""
     assert (
-        SonoffCalculatedClimateCluster.calculate_saturation_vapor_pressure(
-            temperature
-        )
+        SonoffCalculatedClimateCluster.calculate_saturation_vapor_pressure(temperature)
         is None
     )
 
@@ -545,10 +542,7 @@ def test_measurement_cluster_ignores_other_attributes(
 
 def test_calculate_dew_point_zero_denominator():
     """Test dew point calculation with zero denominator."""
-    assert (
-        SonoffCalculatedClimateCluster.calculate_dew_point(-243.12, 50.0)
-        is None
-    )
+    assert SonoffCalculatedClimateCluster.calculate_dew_point(-243.12, 50.0) is None
 
 
 def test_calculate_dew_point_value_error(monkeypatch):
