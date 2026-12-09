@@ -1,6 +1,9 @@
 """Xiaomi aqara magic cube device."""
 
+from typing import Final
+
 from zigpy.profiles import zha
+import zigpy.types as t
 from zigpy.zcl.clusters.general import (
     AnalogInput,
     Groups,
@@ -11,6 +14,7 @@ from zigpy.zcl.clusters.general import (
     PowerConfiguration,
     Scenes,
 )
+from zigpy.zcl.foundation import ZCLAttributeDef
 
 from zhaquirks import CustomCluster
 from zhaquirks.const import (
@@ -33,6 +37,7 @@ from zhaquirks.xiaomi import (
     LUMI,
     BasicCluster,
     DeviceTemperatureCluster,
+    XiaomiAqaraE1Cluster,
     XiaomiCustomDevice,
     XiaomiPowerConfiguration,
 )
@@ -86,6 +91,17 @@ SLIDE_5_VALUE = 260  # aqara facing me 90 left
 SLIDE_6_VALUE = 261  # aqara facing me upright
 
 SLIDE_VALUE = 261
+
+# Cube T1 Pro (lumi.remote.cagl02)
+FLIP_TO_SIDE = "flip_to_side"
+FLIPPED_TO_SIDE = "device_flipped_to_side"
+HELD = "device_held"
+HOLD = "hold"
+INACTIVE = "device_inactive"
+INACTIVITY = "inactivity"
+SIDE_UP = "side_up"
+THREW = "device_thrown"
+THROW = "throw"
 STATUS_TYPE_ATTR = 0x0055  # decimal = 85
 XIAOMI_ANALOG = 0x5F03  # decimal = 24323 ? analog input
 XIAOMI_ANALOG_REPLACEMENT = 0x6F03
@@ -208,6 +224,73 @@ class AnalogInputCluster(CustomCluster, AnalogInput):
                     self._current_state[STATUS_TYPE_ATTR],
                     {RELATIVE_DEGREES: value},
                 )
+
+
+class CubeT1ProMultistateInputCluster(CustomCluster, MultistateInput):
+    """Multistate input cluster with the Cube T1 Pro value encoding."""
+
+    def _update_attribute(self, attrid, value):
+        super()._update_attribute(attrid, value)
+        if attrid != STATUS_TYPE_ATTR:
+            return
+
+        event_args = {VALUE: value}
+        if value == 0:
+            action = SHAKE
+        elif value == 1:
+            action = THROW
+        elif value == 2:
+            action = INACTIVITY
+        elif value == 4:
+            action = HOLD
+        elif value >= 1024:  # scene mode
+            action = FLIP_TO_SIDE
+            event_args[ACTIVATED_FACE] = value - 1023
+        elif value >= 512:
+            action = KNOCK
+            event_args[ACTIVATED_FACE] = value - 511
+        elif value >= 256:
+            action = SLIDE
+            event_args[ACTIVATED_FACE] = value - 255
+        elif value >= 128:
+            action = FLIP
+            event_args[FLIP_DEGREES] = 180
+            event_args[ACTIVATED_FACE] = value - 127
+        elif value >= 64:
+            action = FLIP
+            event_args[FLIP_DEGREES] = 90
+            event_args[DEACTIVATED_FACE] = (value - 64) // 8 + 1
+            event_args[ACTIVATED_FACE] = value % 8 + 1
+        else:
+            return
+
+        self.listener_event(ZHA_SEND_EVENT, action, event_args)
+        # show something in the sensor in HA
+        super()._update_attribute(0, action)
+
+
+class CubeT1ProOppleCluster(XiaomiAqaraE1Cluster):
+    """Aqara manufacturer cluster of the Cube T1 Pro."""
+
+    class AttributeDefs(XiaomiAqaraE1Cluster.AttributeDefs):
+        """Attribute definitions."""
+
+        # 0 = action mode, 1 = scene mode. The cube only accepts the write while
+        # it is awake (press the LINK button once or throw it before writing).
+        operation_mode: Final = ZCLAttributeDef(
+            id=0x0148, type=t.uint8_t, is_manufacturer_specific=True
+        )
+        # scene mode: reported with the face that is now on top (0-5)
+        side_up: Final = ZCLAttributeDef(
+            id=0x0149, type=t.uint8_t, is_manufacturer_specific=True
+        )
+
+    def _update_attribute(self, attrid, value):
+        super()._update_attribute(attrid, value)
+        if attrid == self.AttributeDefs.side_up.id:
+            self.listener_event(
+                ZHA_SEND_EVENT, SIDE_UP, {VALUE: value, ACTIVATED_FACE: value + 1}
+            )
 
 
 class CubeAQGL01(XiaomiCustomDevice):
@@ -417,6 +500,7 @@ class CubeCAGL02(XiaomiCustomDevice):
                     Identify.cluster_id,
                     Ota.cluster_id,
                     MultistateInput.cluster_id,
+                    CubeT1ProOppleCluster,
                 ],
                 OUTPUT_CLUSTERS: [
                     BasicCluster.cluster_id,
@@ -426,7 +510,10 @@ class CubeCAGL02(XiaomiCustomDevice):
             },
             2: {
                 DEVICE_TYPE: XIAOMI_SENSORS_REPLACEMENT,
-                INPUT_CLUSTERS: [MultistateInputCluster],
+                INPUT_CLUSTERS: [
+                    CubeT1ProMultistateInputCluster,
+                    CubeT1ProOppleCluster,
+                ],
                 OUTPUT_CLUSTERS: [
                     MultistateInput.cluster_id,
                 ],
@@ -441,4 +528,24 @@ class CubeCAGL02(XiaomiCustomDevice):
         },
     }
 
-    device_automation_triggers = CubeAQGL01.device_automation_triggers
+    device_automation_triggers = {
+        **CubeAQGL01.device_automation_triggers,
+        (THREW, FACE_ANY): {COMMAND: THROW},
+        (HELD, FACE_ANY): {COMMAND: HOLD},
+        (INACTIVE, FACE_ANY): {COMMAND: INACTIVITY},
+        **{
+            (SIDE_UP, face): {COMMAND: SIDE_UP, ARGS: {ACTIVATED_FACE: number}}
+            for number, face in enumerate(
+                (FACE_1, FACE_2, FACE_3, FACE_4, FACE_5, FACE_6), start=1
+            )
+        },
+        **{
+            (FLIPPED_TO_SIDE, face): {
+                COMMAND: FLIP_TO_SIDE,
+                ARGS: {ACTIVATED_FACE: number},
+            }
+            for number, face in enumerate(
+                (FACE_1, FACE_2, FACE_3, FACE_4, FACE_5, FACE_6), start=1
+            )
+        },
+    }
