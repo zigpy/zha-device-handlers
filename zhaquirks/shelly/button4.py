@@ -1,7 +1,7 @@
-"""Shelly BLU RC Button 4 ZB (SBBT-104CUS) four button remote.
+"""Shelly BLU RC Button 4 ZB (SBBT-104CUS) and BLU Wall Switch 4 ZB four button remotes.
 
-The remote sends plain Zigbee commands from its client clusters (Shelly API docs,
-BLU RC Button 4 ZB):
+The remote and the wall switch send plain Zigbee commands from their client clusters
+(Shelly API docs, BLU RC Button 4 ZB and BLU Wall Switch 4 ZB):
 
 * Toggle mode: a single click on button k sends OnOff toggle from endpoint k.
 * On/Off mode (default): buttons 1 and 2 send OnOff on and off from endpoint 1,
@@ -82,7 +82,8 @@ for _button, _subtype in BUTTONS.items():
 
 builder = (
     QuirkBuilder("Shelly", "BLU RC Button 4 ZB")
-    .friendly_name(manufacturer="Shelly", model="BLU RC Button 4 ZB")
+    .applies_to("Shelly", "BLU Wall Switch 4 ZB")
+    .applies_to("Shelly", "BLU Wall Switch 4 ZB DK")
     .device_automation_triggers(TRIGGERS)
 )
 
