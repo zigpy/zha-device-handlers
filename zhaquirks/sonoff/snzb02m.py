@@ -39,11 +39,6 @@ class CustomSonoffCluster(CustomCluster):
             manufacturer_code=None,
         )
 
-    @property
-    def _is_manuf_specific(self):
-        """SONOFF attributes are not manufacturer-specific ZCL attributes."""
-        return False
-
 
 (
     QuirkBuilder("SONOFF", "SNZB-02M")
