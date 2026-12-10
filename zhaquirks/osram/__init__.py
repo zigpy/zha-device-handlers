@@ -1,15 +1,22 @@
 """Osram quirks elements."""
-from zigpy.quirks import CustomCluster
+
+from zigpy.zcl.foundation import BaseCommandDefs, ZCLCommandDef
+
+from zhaquirks.clusters import CustomCluster
+
+OSRAM = "OSRAM"
 
 
 class OsramLightCluster(CustomCluster):
     """OsramLightCluster."""
 
     cluster_id = 0xFC0F
-    name = 'OsramLight'
-    ep_attribute = 'osram_light'
-    attributes = {}
-    server_commands = {
-        0x0001: ('save_defaults', (), False)
-    }
-    client_commands = {}
+    ep_attribute = "osram_light"
+    name = "OsramLight"
+
+    class ServerCommandDefs(BaseCommandDefs):
+        """Osram light cluster server command definitions."""
+
+        save_defaults = ZCLCommandDef(
+            id=0x0001, schema={}, is_manufacturer_specific=True
+        )

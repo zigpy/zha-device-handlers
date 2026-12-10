@@ -1,15 +1,30 @@
 """Smart vent quirk."""
+
 from zigpy.profiles import zha
 from zigpy.zcl.clusters.general import (
-    Basic, Identify, Groups, Scenes, OnOff, LevelControl, Ota, PollControl
+    Basic,
+    Groups,
+    Identify,
+    LevelControl,
+    OnOff,
+    Ota,
+    PollControl,
+    Scenes,
 )
-from zigpy.zcl.clusters.measurement import (
-    TemperatureMeasurement, PressureMeasurement
-)
-from zigpy.quirks import CustomDevice
-from .. import DoublingPowerConfigurationCluster
+from zigpy.zcl.clusters.homeautomation import Diagnostic
+from zigpy.zcl.clusters.measurement import PressureMeasurement, TemperatureMeasurement
 
-DIAGNOSTICS_CLUSTER_ID = 0x0B05  # decimal = 2821
+from zhaquirks import DoublingPowerConfigurationCluster
+from zhaquirks.const import (
+    DEVICE_TYPE,
+    ENDPOINTS,
+    INPUT_CLUSTERS,
+    MODELS_INFO,
+    OUTPUT_CLUSTERS,
+    PROFILE_ID,
+)
+from zhaquirks.legacy import CustomDevice
+
 KEEN1_CLUSTER_ID = 0xFC01  # decimal = 64513
 KEEN2_CLUSTER_ID = 0xFC02  # decimal = 64514
 
@@ -23,14 +38,24 @@ class KeenHomeSmartVent(CustomDevice):
         # input_clusters=[
         #   0, 1, 3, 4, 5, 6, 8, 32, 1026, 1027, 2821, 64513, 64514]
         # output_clusters=[25]>
-        'models_info': [
-            ('Keen Home Inc', 'SV02-612-MP-1.3')
+        MODELS_INFO: [
+            ("Keen Home Inc", "SV01-410-MP-1.0"),
+            ("Keen Home Inc", "SV01-410-MP-1.1"),
+            ("Keen Home Inc", "SV01-410-MP-1.4"),
+            ("Keen Home Inc", "SV01-410-MP-1.5"),
+            ("Keen Home Inc", "SV02-410-MP-1.2"),
+            ("Keen Home Inc", "SV02-410-MP-1.3"),
+            ("Keen Home Inc", "SV01-412-MP-1.0"),
+            ("Keen Home Inc", "SV01-610-MP-1.0"),
+            ("Keen Home Inc", "SV02-610-MP-1.3"),
+            ("Keen Home Inc", "SV01-612-MP-1.0"),
+            ("Keen Home Inc", "SV02-612-MP-1.3"),
         ],
-        'endpoints': {
+        ENDPOINTS: {
             1: {
-                'profile_id': zha.PROFILE_ID,
-                'device_type': zha.DeviceType.LEVEL_CONTROLLABLE_OUTPUT,
-                'input_clusters': [
+                PROFILE_ID: zha.PROFILE_ID,
+                DEVICE_TYPE: zha.DeviceType.LEVEL_CONTROLLABLE_OUTPUT,
+                INPUT_CLUSTERS: [
                     Basic.cluster_id,
                     DoublingPowerConfigurationCluster.cluster_id,
                     Identify.cluster_id,
@@ -41,22 +66,20 @@ class KeenHomeSmartVent(CustomDevice):
                     PollControl.cluster_id,
                     TemperatureMeasurement.cluster_id,
                     PressureMeasurement.cluster_id,
-                    DIAGNOSTICS_CLUSTER_ID,
+                    Diagnostic.cluster_id,
                     KEEN1_CLUSTER_ID,
-                    KEEN2_CLUSTER_ID
+                    KEEN2_CLUSTER_ID,
                 ],
-                'output_clusters': [
-                    Ota.cluster_id
-                ],
-            },
-        }
+                OUTPUT_CLUSTERS: [Ota.cluster_id],
+            }
+        },
     }
 
     replacement = {
-        'endpoints': {
+        ENDPOINTS: {
             1: {
-                'profile_id': zha.PROFILE_ID,
-                'input_clusters': [
+                PROFILE_ID: zha.PROFILE_ID,
+                INPUT_CLUSTERS: [
                     Basic.cluster_id,
                     DoublingPowerConfigurationCluster,
                     Identify.cluster_id,
@@ -67,13 +90,11 @@ class KeenHomeSmartVent(CustomDevice):
                     PollControl.cluster_id,
                     TemperatureMeasurement.cluster_id,
                     PressureMeasurement.cluster_id,
-                    DIAGNOSTICS_CLUSTER_ID,
+                    Diagnostic.cluster_id,
                     KEEN1_CLUSTER_ID,
-                    KEEN2_CLUSTER_ID
+                    KEEN2_CLUSTER_ID,
                 ],
-                'output_clusters': [
-                    Ota.cluster_id
-                ],
+                OUTPUT_CLUSTERS: [Ota.cluster_id],
             }
-        },
+        }
     }

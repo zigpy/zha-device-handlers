@@ -1,20 +1,38 @@
 """Xiaomi aqara leak sensor device."""
-from zigpy import quirks
+
 from zigpy.profiles import zha
-from zigpy.quirks.xiaomi import AqaraWaterSensor
 from zigpy.zcl.clusters.general import Identify, Ota
 from zigpy.zcl.clusters.security import IasZone
 
+from zhaquirks.clusters import CustomCluster
+from zhaquirks.const import (
+    DEVICE_TYPE,
+    ENDPOINTS,
+    INPUT_CLUSTERS,
+    MODELS_INFO,
+    NODE_DESCRIPTOR,
+    OUTPUT_CLUSTERS,
+    PROFILE_ID,
+    SKIP_CONFIGURATION,
+    ZONE_TYPE,
+)
 from zhaquirks.xiaomi import (
-    BasicCluster, PowerConfigurationCluster, XiaomiCustomDevice
+    LUMI,
+    XIAOMI_NODE_DESC,
+    BasicCluster,
+    DeviceTemperatureCluster,
+    XiaomiPowerConfiguration,
+    XiaomiQuickInitDevice,
 )
 
-#  remove the zigpy version of this device handler
-if AqaraWaterSensor in quirks._DEVICE_REGISTRY:
-    quirks._DEVICE_REGISTRY.remove(AqaraWaterSensor)
+
+class CustomIasZone(CustomCluster, IasZone):
+    """Custom IasZone cluster."""
+
+    _CONSTANT_ATTRIBUTES = {ZONE_TYPE: IasZone.ZoneType.Water_Sensor}
 
 
-class LeakAQ1(XiaomiCustomDevice):
+class LeakAQ1(XiaomiQuickInitDevice):
     """Xiaomi aqara leak sensor device."""
 
     signature = {
@@ -22,37 +40,33 @@ class LeakAQ1(XiaomiCustomDevice):
         #  device_version=1
         #  input_clusters=[0, 3, 1]
         #  output_clusters=[25]>
-        'models_info': [
-            ('LUMI', 'lumi.sensor_wleak.aq1')
-        ],
-        'endpoints': {
+        MODELS_INFO: [(LUMI, "lumi.sensor_wleak.aq1")],
+        NODE_DESCRIPTOR: XIAOMI_NODE_DESC,
+        ENDPOINTS: {
             1: {
-                'profile_id': zha.PROFILE_ID,
-                'device_type': zha.DeviceType.IAS_ZONE,
-                'input_clusters': [
+                PROFILE_ID: zha.PROFILE_ID,
+                DEVICE_TYPE: zha.DeviceType.IAS_ZONE,
+                INPUT_CLUSTERS: [
                     BasicCluster.cluster_id,
                     Identify.cluster_id,
-                    PowerConfigurationCluster.cluster_id,
+                    XiaomiPowerConfiguration.cluster_id,
                 ],
-                'output_clusters': [
-                    Ota.cluster_id
-                ],
-            },
-        }
+                OUTPUT_CLUSTERS: [Ota.cluster_id],
+            }
+        },
     }
-
     replacement = {
-        'endpoints': {
+        SKIP_CONFIGURATION: True,
+        ENDPOINTS: {
             1: {
-                'input_clusters': [
+                INPUT_CLUSTERS: [
                     BasicCluster,
                     Identify.cluster_id,
-                    PowerConfigurationCluster,
-                    IasZone.cluster_id
+                    XiaomiPowerConfiguration,
+                    DeviceTemperatureCluster,
+                    CustomIasZone,
                 ],
-                'output_clusters': [
-                    Ota.cluster_id
-                ],
+                OUTPUT_CLUSTERS: [Ota.cluster_id],
             }
         },
     }

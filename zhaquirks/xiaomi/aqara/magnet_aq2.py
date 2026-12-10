@@ -1,31 +1,38 @@
 """Xiaomi aqara contact sensor device."""
-import logging
 
-from zigpy import quirks
 from zigpy.profiles import zha
-from zigpy.quirks.xiaomi import AqaraOpenCloseSensor
 from zigpy.zcl.clusters.general import Groups, Identify, OnOff
 
+from zhaquirks.const import (
+    DEVICE_TYPE,
+    ENDPOINTS,
+    INPUT_CLUSTERS,
+    MODELS_INFO,
+    NODE_DESCRIPTOR,
+    OUTPUT_CLUSTERS,
+    PROFILE_ID,
+    SKIP_CONFIGURATION,
+    BatterySize,
+)
 from zhaquirks.xiaomi import (
-    BasicCluster, PowerConfigurationCluster, XiaomiCustomDevice
+    LUMI,
+    XIAOMI_NODE_DESC,
+    BasicCluster,
+    DeviceTemperatureCluster,
+    XiaomiPowerConfiguration,
+    XiaomiQuickInitDevice,
 )
 
 OPEN_CLOSE_DEVICE_TYPE = 0x5F01
 XIAOMI_CLUSTER_ID = 0xFFFF
 
-_LOGGER = logging.getLogger(__name__)
 
-#  remove the zigpy version of this device handler
-if AqaraOpenCloseSensor in quirks._DEVICE_REGISTRY:
-    quirks._DEVICE_REGISTRY.remove(AqaraOpenCloseSensor)
-
-
-class MagnetAQ2(XiaomiCustomDevice):
+class MagnetAQ2(XiaomiQuickInitDevice):
     """Xiaomi contact sensor device."""
 
     def __init__(self, *args, **kwargs):
         """Init."""
-        self.battery_size = 11
+        self.battery_size = BatterySize.CR1632
         super().__init__(*args, **kwargs)
 
     signature = {
@@ -33,42 +40,42 @@ class MagnetAQ2(XiaomiCustomDevice):
         #  device_version=1
         #  input_clusters=[0, 3, 65535, 6]
         #  output_clusters=[0, 4, 65535]>
-        'models_info': [
-            ('LUMI', 'lumi.sensor_magnet.aq2')
-        ],
-        'endpoints': {
+        MODELS_INFO: [(LUMI, "lumi.sensor_magnet.aq2")],
+        NODE_DESCRIPTOR: XIAOMI_NODE_DESC,
+        ENDPOINTS: {
             1: {
-                'profile_id': zha.PROFILE_ID,
-                'device_type': OPEN_CLOSE_DEVICE_TYPE,
-                'input_clusters': [
+                PROFILE_ID: zha.PROFILE_ID,
+                DEVICE_TYPE: OPEN_CLOSE_DEVICE_TYPE,
+                INPUT_CLUSTERS: [
                     BasicCluster.cluster_id,
                     Identify.cluster_id,
                     XIAOMI_CLUSTER_ID,
-                    OnOff.cluster_id
+                    OnOff.cluster_id,
                 ],
-                'output_clusters': [
+                OUTPUT_CLUSTERS: [
                     BasicCluster.cluster_id,
                     Groups.cluster_id,
-                    XIAOMI_CLUSTER_ID
+                    XIAOMI_CLUSTER_ID,
                 ],
-            },
-        }
+            }
+        },
     }
-
     replacement = {
-        'endpoints': {
+        SKIP_CONFIGURATION: True,
+        ENDPOINTS: {
             1: {
-                'input_clusters': [
+                INPUT_CLUSTERS: [
                     BasicCluster,
                     Identify.cluster_id,
-                    PowerConfigurationCluster,
-                    XIAOMI_CLUSTER_ID
+                    XiaomiPowerConfiguration,
+                    DeviceTemperatureCluster,
+                    XIAOMI_CLUSTER_ID,
                 ],
-                'output_clusters': [
+                OUTPUT_CLUSTERS: [
                     BasicCluster,
                     Groups.cluster_id,
                     OnOff.cluster_id,
-                    XIAOMI_CLUSTER_ID
+                    XIAOMI_CLUSTER_ID,
                 ],
             }
         },
