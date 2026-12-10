@@ -37,13 +37,13 @@ class CustomSonoffCluster(CustomCluster):
     class AttributeDefs(BaseAttributeDefs):
         """SONOFF configuration attributes."""
 
-        temperature_compensation = ZCLAttributeDef(
+        temperature_offset = ZCLAttributeDef(
             id=0x2003,
             type=t.int16s,
             manufacturer_code=None,
         )
 
-        relative_humidity_compensation = ZCLAttributeDef(
+        humidity_offset = ZCLAttributeDef(
             id=0x2004,
             type=t.int16s,
             manufacturer_code=None,
@@ -321,7 +321,7 @@ class SonoffCalculatedClimateCluster(LocalDataCluster):
     .replaces(SonoffRelativeHumidityCluster)
     .adds(SonoffCalculatedClimateCluster)
     .number(
-        CustomSonoffCluster.AttributeDefs.temperature_compensation.name,
+        CustomSonoffCluster.AttributeDefs.temperature_offset.name,
         CustomSonoffCluster.cluster_id,
         ClusterType.Server,
         1,
@@ -330,12 +330,12 @@ class SonoffCalculatedClimateCluster(LocalDataCluster):
         0.1,
         unit=UnitOfTemperature.CELSIUS,
         multiplier=0.01,
-        translation_key="temperature_compensation",
-        device_class=NumberDeviceClass.TEMPERATURE,
-        fallback_name="Temperature compensation",
+        translation_key="temperature_offset",
+        device_class=NumberDeviceClass.TEMPERATURE_DELTA,
+        fallback_name="Temperature offset",
     )
     .number(
-        CustomSonoffCluster.AttributeDefs.relative_humidity_compensation.name,
+        CustomSonoffCluster.AttributeDefs.humidity_offset.name,
         CustomSonoffCluster.cluster_id,
         ClusterType.Server,
         1,
@@ -344,9 +344,9 @@ class SonoffCalculatedClimateCluster(LocalDataCluster):
         0.1,
         unit=PERCENTAGE,
         multiplier=0.01,
-        translation_key="relative_humidity_compensation",
+        translation_key="humidity_offset",
         device_class=NumberDeviceClass.HUMIDITY,
-        fallback_name="Relative humidity compensation",
+        fallback_name="Humidity offset",
     )
     .number(
         CustomSonoffCluster.AttributeDefs.pressure_compensation.name,
@@ -370,7 +370,7 @@ class SonoffCalculatedClimateCluster(LocalDataCluster):
         unit=UnitOfTemperature.CELSIUS,
         multiplier=0.01,
         translation_key="dew_point",
-        fallback_name="Dew Point",
+        fallback_name="Dew point",
     )
     .sensor(
         attribute_name=(
