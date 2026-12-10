@@ -440,6 +440,30 @@ base_avatto_quirk = (
 )
 
 
+# Avatto ZWT100-WH-3A, "_TZE28C1000000_" module: needs the Tuya read-attr spell to
+# report (tuya_enchantment) and the default TuyaMCUCluster to sync its clock (zigpy#5459)
+(
+    base_avatto_quirk.clone()
+    .applies_to("_TZE28C1000000_aaeaifez", "TS0601")
+    .tuya_enum(
+        dp_id=4,
+        attribute_name="preset_mode",
+        enum_class=PresetModeV02,
+        translation_key="preset_mode",
+        fallback_name="Preset mode",
+    )
+    .tuya_enum(
+        dp_id=104,
+        attribute_name="working_day",
+        enum_class=WorkingDayV02,
+        translation_key="working_day",
+        fallback_name="Working day",
+    )
+    .tuya_enchantment(read_attr_spell=True, data_query_spell=True)
+    .add_to_registry()
+)
+
+
 (
     base_avatto_quirk.clone()
     .applies_to("_TZE200_viy9ihs7", "TS0601")
