@@ -2513,6 +2513,8 @@ async def test_moes_smoke_co_query_failure(moes_smoke_co_cluster, monkeypatch):
     await wait_for_zigpy_tasks()
     assert command.await_count == 2
     assert not cluster._query_pending
+
+
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_trv.ZonnsmartTV01_ZG,))
 async def test_zonnsmart_writes_go_to_own_device(zigpy_device_from_quirk, quirk):
     """Writes on helper clusters are sent to the device they belong to.
