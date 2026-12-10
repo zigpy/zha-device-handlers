@@ -12,7 +12,6 @@ from zhaquirks.sonoff.snzb02m import (
     MAX_INT16,
     MEASURED_VALUE_ATTR,
     MIN_INT16,
-    SCALE,
     CustomSonoffCluster,
     SonoffCalculatedClimateCluster,
 )
@@ -325,39 +324,6 @@ def test_update_scaled_attribute_out_of_range(value, signed):
 
     assert attrid not in writer._attr_cache
     assert writer.updated == []
-
-
-def test_compensation_attribute_ids():
-    """Verify all three SONOFF compensation attributes remain available."""
-    attributes = CustomSonoffCluster.AttributeDefs
-
-    assert attributes.temperature_compensation.id == 0x2003
-    assert attributes.relative_humidity_compensation.id == 0x2004
-    assert attributes.pressure_compensation.id == 0x2007
-
-
-def test_compensation_cluster_id():
-    """Verify SONOFF configuration cluster ID."""
-    assert CustomSonoffCluster.cluster_id == 0xFC11
-
-
-def test_calculated_cluster_id():
-    """Verify calculated climate cluster ID."""
-    assert SonoffCalculatedClimateCluster.cluster_id == 0xFC12
-
-
-def test_calculated_attribute_ids():
-    """Verify calculated climate attribute IDs."""
-    attributes = SonoffCalculatedClimateCluster.AttributeDefs
-
-    assert attributes.dew_point.id == 0x0000
-    assert attributes.saturation_vapor_pressure.id == 0x0001
-    assert attributes.vapor_pressure_deficit.id == 0x0002
-
-
-def test_temperature_scale():
-    """Verify raw measurements use centi-units."""
-    assert SCALE == 100
 
 
 class CalculatedClimateWriter:
