@@ -3,15 +3,16 @@
 from unittest import mock
 
 import pytest
+from zigpy.profiles import zha
 import zigpy.types as t
+from zigpy.zcl.clusters.homeautomation import ApplianceEventAlerts
+from zigpy.zcl.clusters.security import IasZone
 
 from tests.common import ClusterListener
 import zhaquirks
 from zhaquirks.waxman.leaksmart import WAXMANleakSMARTv2, WAXMANleakSMARTv2NOPOLL
 
 zhaquirks.setup()
-
-APPLIANCE_EVENT_ALERTS = 0x0B02
 
 WATER_PRESENT = 0x1281  # alert id 0x81, category danger, present
 WATER_RECOVERED = 0x0281  # alert id 0x81, category danger, recovered
@@ -38,8 +39,8 @@ def _alerts_notification(tsn: int, alerts: list[int], manufacturer: bool) -> byt
 def _send(device, tsn: int, alerts: list[int], manufacturer: bool) -> None:
     device.packet_received(
         t.ZigbeePacket(
-            profile_id=260,
-            cluster_id=APPLIANCE_EVENT_ALERTS,
+            profile_id=zha.PROFILE_ID,
+            cluster_id=ApplianceEventAlerts.cluster_id,
             src_ep=1,
             dst_ep=1,
             data=t.SerializableBytes(_alerts_notification(tsn, alerts, manufacturer)),
@@ -94,7 +95,10 @@ async def test_leaksmart_alerts(
         assert listener.cluster_commands == []
     else:
         assert len(listener.cluster_commands) == 1
-        assert listener.cluster_commands[0][1] == 0  # status_change_notification
+        assert (
+            listener.cluster_commands[0][1]
+            == IasZone.ClientCommandDefs.status_change_notification.id
+        )
         assert bool(listener.cluster_commands[0][2][0]) is wet
 
 
@@ -109,8 +113,8 @@ async def test_leaksmart_ignores_client_to_server_command(
     # cluster specific, client to server, no default response
     device.packet_received(
         t.ZigbeePacket(
-            profile_id=260,
-            cluster_id=APPLIANCE_EVENT_ALERTS,
+            profile_id=zha.PROFILE_ID,
+            cluster_id=ApplianceEventAlerts.cluster_id,
             src_ep=1,
             dst_ep=1,
             data=t.SerializableBytes(bytes([0x11, 0x05, 0x01, 0x01, 0x81, 0x12, 0x00])),
