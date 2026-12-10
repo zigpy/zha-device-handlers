@@ -10,9 +10,10 @@ BLU RC Button 4 ZB):
   endpoint k, with the gesture as the scene ID.
 
 The remote resolves its multi-clicks itself, so its single click is a concluded
-single press. Double and triple long clicks (scenes 12 and 13) and the Level Control
-steps sent while a button is held in On/Off mode have no standard button event type
-and are not exposed.
+single press. As device automation triggers, a single click is a short press in
+Toggle mode and an alternate-mode short press in On/Off mode. Double and triple long
+clicks (scenes 12 and 13) and the Level Control steps sent while a button is held in
+On/Off mode have no standard button event type and are not exposed.
 """
 
 from zigpy.zcl import ClusterType
@@ -20,6 +21,7 @@ from zigpy.zcl.clusters.general import OnOff, Scenes
 
 from zhaquirks.builder import ButtonEvent, ButtonEventType, QuirkBuilder
 from zhaquirks.const import (
+    ALT_SHORT_PRESS,
     BUTTON_1,
     BUTTON_2,
     BUTTON_3,
@@ -72,6 +74,7 @@ for _button, _subtype in BUTTONS.items():
         CLUSTER_ID: OnOff.cluster_id,
         COMMAND: COMMAND_TOGGLE,
     }
+    TRIGGERS[(ALT_SHORT_PRESS, _subtype)] = _on_off_mode_press(_button)
     TRIGGERS[(DOUBLE_PRESS, _subtype)] = _scene_recall(_button, SCENE_DOUBLE_CLICK)
     TRIGGERS[(TRIPLE_PRESS, _subtype)] = _scene_recall(_button, SCENE_TRIPLE_CLICK)
     TRIGGERS[(LONG_PRESS, _subtype)] = _scene_recall(_button, SCENE_LONG_CLICK)
@@ -94,7 +97,7 @@ for _button, _subtype in BUTTONS.items():
             # On/Off mode
             ButtonEvent(
                 event_type=ButtonEventType.SINGLE_PRESS,
-                event_data=_on_off_mode_press(_button),
+                trigger=(ALT_SHORT_PRESS, _subtype),
             ),
             ButtonEvent(
                 event_type=ButtonEventType.MULTI_PRESS,
