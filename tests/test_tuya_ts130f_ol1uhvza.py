@@ -5,6 +5,7 @@ from unittest import mock
 
 import pytest
 from zha.quirks import DEVICE_REGISTRY
+from zigpy.exceptions import ZigbeeException
 from zigpy.zcl import foundation
 from zigpy.zcl.clusters.closures import WindowCovering
 from zigpy.zcl.clusters.general import Ota
@@ -13,6 +14,7 @@ from zhaquirks.tuya import ts130f_ol1uhvza
 from zhaquirks.tuya.ts130f import (
     ATTR_CURRENT_POSITION_LIFT_PERCENTAGE,
     CMD_GO_TO_LIFT_PERCENTAGE,
+    TuyaCoveringCluster,
     TuyaTS130FTOGP,
 )
 from zhaquirks.tuya.ts130f_ol1uhvza import CALIBRATION_TIME, MOVING_STATE, MotorState
@@ -203,6 +205,58 @@ async def test_travel_time_is_read_once_when_it_is_not_cached(cover_cluster):
     await asyncio.sleep(0)
 
     cover_cluster.read_attributes.assert_awaited_once_with([CALIBRATION_TIME])
+
+
+@pytest.mark.parametrize("error", [TimeoutError, ZigbeeException])
+async def test_failed_travel_time_read_is_retried_on_next_movement(
+    cover_cluster, error
+):
+    """A failed travel time read must not stop later movements from retrying."""
+    cover_cluster.read_attributes = mock.AsyncMock(
+        side_effect=[error("no answer"), ({}, {})]
+    )
+
+    _report(cover_cluster, motor=MotorState.CLOSING, position=50)
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert cover_cluster.read_attributes.await_count == 1
+
+    _report(cover_cluster, motor=MotorState.OPENING, position=45)
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert cover_cluster.read_attributes.await_count == 2
+
+    # The retry succeeded, so a third movement does not read again.
+    _report(cover_cluster, motor=MotorState.CLOSING, position=40)
+    await asyncio.sleep(0)
+    assert cover_cluster.read_attributes.await_count == 2
+
+
+async def test_keyword_target_is_handled_like_a_positional_one(cover_cluster):
+    """Cluster command service calls pass the target as a keyword."""
+    command = CMD_GO_TO_LIFT_PERCENTAGE
+    response = (command, foundation.Status.SUCCESS)
+    with mock.patch.object(
+        TuyaCoveringCluster, "command", new=mock.AsyncMock(return_value=response)
+    ) as send:
+        first, second = await asyncio.gather(
+            cover_cluster.command(command, percentage_lift_value=80),
+            cover_cluster.command(command, percentage_lift_value=80),
+        )
+        assert first == second == response
+        # The same target as a positional value shares the same transmission.
+        assert await cover_cluster.command(command, 80) == response
+        send.assert_awaited_once()
+        assert send.await_args.kwargs["percentage_lift_value"] == 80
+
+        # Fully open and fully closed targets are always sent.
+        assert await cover_cluster.command(command, percentage_lift_value=100) == (
+            response
+        )
+        assert await cover_cluster.command(command, percentage_lift_value=0) == (
+            response
+        )
+        assert send.await_count == 3
 
 
 async def test_cached_travel_time_is_not_read(cover_cluster):

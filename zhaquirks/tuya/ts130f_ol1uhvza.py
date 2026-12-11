@@ -6,6 +6,7 @@ import logging
 import math
 from typing import Any
 
+from zigpy.exceptions import ZigbeeException
 import zigpy.types as t
 from zigpy.zcl import foundation
 
@@ -60,16 +61,19 @@ class TuyaTS130FOl1uhvzaCoveringCluster(TuyaCoveringCluster):
 
     async def command(self, command_id: int, *args: Any, **kwargs: Any) -> Any:
         """Send a rapidly repeated intermediate target once."""
+        # The target is positional from the cover entity and a keyword when it
+        # comes from a cluster command service call.
+        target = args[0] if args else kwargs.get("percentage_lift_value")
         if (
             command_id != CMD_GO_TO_LIFT_PERCENTAGE
             or not kwargs.get("expect_reply", True)
-            or not 0 < args[0] < 100
+            or target is None
+            or not 0 < target < 100
         ):
             if command_id in MOTOR_COMMANDS or command_id == CMD_GO_TO_LIFT_PERCENTAGE:
                 self._recent_position_command = None
             return await super().command(command_id, *args, **kwargs)
 
-        target = args[0]
         now = asyncio.get_running_loop().time()
         previous = self._recent_position_command
         if previous is not None:
@@ -159,7 +163,15 @@ class TuyaTS130FOl1uhvzaCoveringCluster(TuyaCoveringCluster):
         if self._calibration_time_requested or self.get(CALIBRATION_TIME) is not None:
             return
         self._calibration_time_requested = True
-        self.create_catching_task(self.read_attributes([CALIBRATION_TIME]))
+        self.create_catching_task(self._read_calibration_time())
+
+    async def _read_calibration_time(self) -> None:
+        try:
+            await self.read_attributes([CALIBRATION_TIME])
+        except (TimeoutError, ZigbeeException):
+            # Let the next movement try again.
+            self._calibration_time_requested = False
+            raise
 
     def _max_final_step(self) -> int:
         """Return how far the final position may be from the last report."""
