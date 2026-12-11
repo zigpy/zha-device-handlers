@@ -588,3 +588,26 @@ async def test_tuya_quirk_builder_endpoint_id(device_mock):
 
     assert hasattr(quirked.endpoints[1], "soil_moisture")
     assert not hasattr(quirked.endpoints[2], "soil_moisture")
+
+
+async def test_tuya_quirk_builder_source_module(device_mock):
+    """Test the quirk provenance points at the module defining the quirk."""
+
+    registry = DeviceRegistry()
+
+    (
+        TuyaQuirkBuilder(device_mock.manufacturer, device_mock.model, registry=registry)
+        .tuya_switch(
+            dp_id=1,
+            attribute_name="on_off",
+            translation_key="switch",
+            fallback_name="Test switch",
+        )
+        .skip_configuration()
+        .add_to_registry()
+    )
+
+    entry = registry.match_entry(device_mock)
+    assert entry is not None
+    assert entry.source.module == __name__
+    assert entry.source.file.endswith("test_tuya_builder.py")
