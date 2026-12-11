@@ -22,6 +22,7 @@ from zigpy.zcl.clusters.hvac import Thermostat
 from zigpy.zcl.foundation import ZCLAttributeDef
 
 from zhaquirks import Bus, LocalDataCluster
+from zhaquirks.builder import PERCENTAGE, QuirkBuilder, SensorStateClass
 from zhaquirks.const import (
     DEVICE_TYPE,
     ENDPOINTS,
@@ -30,6 +31,8 @@ from zhaquirks.const import (
     OUTPUT_CLUSTERS,
     PROFILE_ID,
 )
+from zhaquirks.device import CustomZigpyDevice
+from zhaquirks.legacy import signature_matches
 from zhaquirks.tuya import (
     TuyaManufClusterAttributes,
     TuyaPowerConfigurationCluster2AA,
@@ -196,6 +199,7 @@ MOES_FORCE_VALVE_ATTR = 0x046A  # [0] normal [1] open [2] close
 MOES_COMFORT_TEMP_ATTR = 0x026B  # comfort mode temperaure (decidegree)
 MOES_ECO_TEMP_ATTR = 0x026C  # eco mode temperature (decidegree)
 MOES_VALVE_STATE_ATTR = 0x026D  # opening percentage
+MOES_B6_VALVE_STATE_ATTR = 0x0268  # opening percentage
 MOES_BATTERY_LOW_ATTR = 0x016E  # battery low warning
 MOES_WEEK_FORMAT_ATTR = 0x046F  # [0] 5 days [1] 6 days, [2] 7 days
 MOES_AWAY_TEMP_ATTR = 0x0272  # away mode temperature (decidegree)
@@ -360,6 +364,15 @@ class MoesManufCluster(TuyaManufClusterAttributes):
 class MoesManufClusterNew(MoesManufCluster):
     """Manufacturer Specific Cluster for the new _TZE200_b6wax7g0 thermostatic valves."""
 
+    class AttributeDefs(MoesManufCluster.AttributeDefs):
+        """Attribute definitions."""
+
+        valve_state: Final = ZCLAttributeDef(
+            id=MOES_B6_VALVE_STATE_ATTR,
+            type=t.uint32_t,
+            is_manufacturer_specific=True,
+        )
+
     DIRECT_MAPPED_ATTRS = {
         MOES_TEMPERATURE_ATTR: ("local_temperature", lambda value: value * 10),
         MOES_TARGET_TEMP_ATTR: (
@@ -381,13 +394,18 @@ class MoesManufClusterNew(MoesManufCluster):
             "max_heat_setpoint_limit",
             lambda value: value * 100,
         ),
-        MOES_VALVE_STATE_ATTR: ("valve_open_percentage", None),
+        MOES_B6_VALVE_STATE_ATTR: ("valve_open_percentage", None),
         MOES_AWAY_DAYS_ATTR: ("unoccupied_duration_days", None),
         MOES_BOOST_TIME_ATTR: ("boost_duration_seconds", None),
         MOES_MODE_ATTR: ("operation_preset", None),
         MOES_WEEK_FORMAT_ATTR: ("work_days", None),
         MOES_FORCE_VALVE_ATTR: ("valve_force_state", None),
     }
+
+    def _update_attribute(self, attrid, value):
+        super()._update_attribute(attrid, value)
+        if attrid == MOES_B6_VALVE_STATE_ATTR:
+            self.endpoint.device.thermostat_bus.listener_event("state_change", value)
 
 
 class Preset(t.enum8):
@@ -1756,7 +1774,6 @@ class MoesHY368_Type1(TuyaThermostat):
         MODELS_INFO: [
             ("_TZE200_ckud7u2l", "TS0601"),
             ("_TZE200_ywdxldoj", "TS0601"),
-            ("_TZE200_cwnjrr72", "TS0601"),
             ("_TZE200_2atgpdho", "TS0601"),
             ("_TZE200_pvvbommb", "TS0601"),
             ("_TZE200_4eeyebrt", "TS0601"),  # Immax NEO Smart (v1)
@@ -1803,55 +1820,60 @@ class MoesHY368_Type1(TuyaThermostat):
     }
 
 
-# for Moes TRV _TZE200_b6wax7g0
-class MoesHY368_Type1new(TuyaThermostat):
-    """MoesHY368 Thermostatic radiator valve."""
+class MoesHY368Device(CustomZigpyDevice):
+    """MoesHY368 thermostatic radiator valve v2 device."""
 
     def __init__(self, *args, **kwargs):
-        """Init device."""
+        """Initialize device."""
+        self.thermostat_bus = Bus()
+        self.ui_bus = Bus()
+        self.battery_bus = Bus()
         self.window_detection_bus = Bus()
         super().__init__(*args, **kwargs)
 
-    signature = {
-        #  endpoint=1 profile=260 device_type=81 device_version=0 input_clusters=[0, 4, 5, 61184]
-        #  output_clusters=[10, 25]>
-        MODELS_INFO: [
-            ("_TZE200_b6wax7g0", "TS0601"),
-        ],
-        ENDPOINTS: {
-            1: {
-                PROFILE_ID: zha.PROFILE_ID,
-                DEVICE_TYPE: zha.DeviceType.SMART_PLUG,
-                INPUT_CLUSTERS: [
-                    Basic.cluster_id,
-                    Groups.cluster_id,
-                    Scenes.cluster_id,
-                    TuyaManufClusterAttributes.cluster_id,
-                ],
-                OUTPUT_CLUSTERS: [Time.cluster_id, Ota.cluster_id],
-            }
-        },
-    }
 
-    replacement = {
-        ENDPOINTS: {
-            1: {
-                PROFILE_ID: zha.PROFILE_ID,
-                DEVICE_TYPE: zha.DeviceType.THERMOSTAT,
-                INPUT_CLUSTERS: [
-                    Basic.cluster_id,
-                    Groups.cluster_id,
-                    Scenes.cluster_id,
-                    MoesManufClusterNew,
-                    MoesThermostatNew,
-                    MoesUserInterface,
-                    MoesWindowDetection,
-                    TuyaPowerConfigurationCluster2AA,
-                ],
-                OUTPUT_CLUSTERS: [Time.cluster_id, Ota.cluster_id],
-            }
-        }
-    }
+(
+    QuirkBuilder("_TZE200_cwnjrr72", "TS0601")
+    .filter(signature_matches(MoesHY368_Type1.signature))
+    .device_class(MoesHY368Device)
+    .replaces_endpoint(1, device_type=zha.DeviceType.THERMOSTAT)
+    .replaces(MoesManufCluster)
+    .adds(MoesThermostat)
+    .adds(MoesUserInterface)
+    .adds(MoesWindowDetection)
+    .adds(TuyaPowerConfigurationCluster2AA)
+    .sensor(
+        MoesThermostat.AttributeDefs.valve_open_percentage.name,
+        MoesThermostat.cluster_id,
+        state_class=SensorStateClass.MEASUREMENT,
+        unit=PERCENTAGE,
+        translation_key="valve_position",
+        fallback_name="Valve position",
+    )
+    .add_to_registry()
+)
+
+
+(
+    QuirkBuilder("_TZE200_b6wax7g0", "TS0601")
+    .filter(signature_matches(MoesHY368_Type1.signature))
+    .device_class(MoesHY368Device)
+    .replaces_endpoint(1, device_type=zha.DeviceType.THERMOSTAT)
+    .replaces(MoesManufClusterNew)
+    .adds(MoesThermostatNew)
+    .adds(MoesUserInterface)
+    .adds(MoesWindowDetection)
+    .adds(TuyaPowerConfigurationCluster2AA)
+    .sensor(
+        MoesManufClusterNew.AttributeDefs.valve_state.name,
+        MoesManufClusterNew.cluster_id,
+        state_class=SensorStateClass.MEASUREMENT,
+        unit=PERCENTAGE,
+        translation_key="valve_position",
+        fallback_name="Valve position",
+    )
+    .add_to_registry()
+)
 
 
 class MoesHY368_Type2(TuyaThermostat):
