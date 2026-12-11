@@ -60,6 +60,7 @@ BASE_SERVER_CLUSTERS = {
 def _make_emotion_air_device(
     zigpy_device_from_v2_quirk,
     extra_server_clusters: dict[int, ClusterType],
+    firmware_version: int | None = None,
 ):
     """Build a mock eMotion Air device with the specified extra endpoint 1 clusters."""
     cluster_ids = {
@@ -73,6 +74,7 @@ def _make_emotion_air_device(
         manufacturer=LINKNLINK,
         model="eMotion Air",
         cluster_ids=cluster_ids,
+        firmware_version=firmware_version,
     )
 
 
@@ -118,14 +120,41 @@ def test_emotion_air_firmware_variant_matching(zigpy_device_from_v2_quirk) -> No
         (LONG_PRESS, BUTTON): {COMMAND: "hold", ENDPOINT_ID: 1},
     }
 
-    # Fallback: 0xFC01 only
-    dev_btn_only = _make_emotion_air_device(
+    # With explicit firmware versions matching hardware releases
+    dev_old_fw = _make_emotion_air_device(
         zigpy_device_from_v2_quirk,
-        {BUTTON_ACTION_CLUSTER_ID: ClusterType.Server},
+        {AIR_CONFIG_CLUSTER_ID: ClusterType.Server},
+        firmware_version=0x10233001,
     )
-    assert AIR_CONFIG_CLUSTER_ID not in dev_btn_only.endpoints[1].in_clusters
+    assert (
+        type(dev_old_fw.endpoints[1].in_clusters[AIR_CONFIG_CLUSTER_ID])
+        is not AirConfigCluster
+    )
+
+    dev_cfg_fw = _make_emotion_air_device(
+        zigpy_device_from_v2_quirk,
+        {AIR_CONFIG_CLUSTER_ID: ClusterType.Server},
+        firmware_version=0x10253001,
+    )
     assert isinstance(
-        dev_btn_only.endpoints[1].in_clusters[BUTTON_ACTION_CLUSTER_ID],
+        dev_cfg_fw.endpoints[1].in_clusters[AIR_CONFIG_CLUSTER_ID],
+        AirConfigCluster,
+    )
+
+    dev_full_fw = _make_emotion_air_device(
+        zigpy_device_from_v2_quirk,
+        {
+            AIR_CONFIG_CLUSTER_ID: ClusterType.Server,
+            BUTTON_ACTION_CLUSTER_ID: ClusterType.Server,
+        },
+        firmware_version=0x10303001,
+    )
+    assert isinstance(
+        dev_full_fw.endpoints[1].in_clusters[AIR_CONFIG_CLUSTER_ID],
+        AirConfigCluster,
+    )
+    assert isinstance(
+        dev_full_fw.endpoints[1].in_clusters[BUTTON_ACTION_CLUSTER_ID],
         ButtonActionCluster,
     )
 
@@ -179,7 +208,10 @@ def test_button_action_ignores_other_commands(zigpy_device_from_v2_quirk) -> Non
     """Ignore non-0x00 commands on 0xFC01."""
     device = _make_emotion_air_device(
         zigpy_device_from_v2_quirk,
-        {BUTTON_ACTION_CLUSTER_ID: ClusterType.Server},
+        {
+            AIR_CONFIG_CLUSTER_ID: ClusterType.Server,
+            BUTTON_ACTION_CLUSTER_ID: ClusterType.Server,
+        },
     )
     cluster = device.endpoints[1].linknlink_button_action
     listener = ClusterListener(cluster)

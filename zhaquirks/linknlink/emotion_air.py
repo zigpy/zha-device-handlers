@@ -42,6 +42,8 @@ _LOGGER = logging.getLogger(__name__)
 LINKNLINK_MANUFACTURER_CODE = 0x4231
 BUTTON_ACTION_CLUSTER_ID = 0xFC01
 AIR_CONFIG_CLUSTER_ID = 0xFC00
+FW_VERSION_AIR_CONFIG_MIN = 0x10240000
+FW_VERSION_BUTTON_ACTION_MIN = 0x10270000
 
 ACTION_SINGLE = "single"
 ACTION_DOUBLE = "double"
@@ -555,14 +557,6 @@ def _has_air_config_and_button(device: Any) -> bool:
     return AIR_CONFIG_CLUSTER_ID in clusters and BUTTON_ACTION_CLUSTER_ID in clusters
 
 
-def _has_button_only(device: Any) -> bool:
-    """Fallback for firmwares exposing 0xFC01 without 0xFC00."""
-    clusters = _ep1_in_clusters(device)
-    return (
-        BUTTON_ACTION_CLUSTER_ID in clusters and AIR_CONFIG_CLUSTER_ID not in clusters
-    )
-
-
 def _with_air_config(builder: QuirkBuilder) -> QuirkBuilder:
     """Attach the 0xFC00 cluster replacement and its 8 config entities."""
     return (
@@ -683,19 +677,28 @@ def _with_button_action(builder: QuirkBuilder) -> QuirkBuilder:
     )
 
 
-# Match on endpoint 1's reported server clusters so older firmwares never
-# receive non-existent clusters or broken entities:
+# Match on both OTA firmware version ranges and endpoint 1's reported server
+# clusters so older firmwares never receive non-existent clusters or broken
+# entities (while `allow_missing=True` still allows cluster-based matching before
+# `current_file_version` is read):
 #   - < V1.2.4       : neither 0xFC00 nor 0xFC01 -> standard ZHA handling
 #   - V1.2.4..V1.2.6 : 0xFC00 only               -> air config entities only
 #   - >= V1.2.7      : 0xFC00 + 0xFC01           -> air config + button action
 _with_button_action(
     _with_air_config(
-        QuirkBuilder(LINKNLINK, "eMotion Air").filter(_has_air_config_and_button)
+        QuirkBuilder(LINKNLINK, "eMotion Air")
+        .firmware_version_filter(
+            min_version=FW_VERSION_BUTTON_ACTION_MIN, allow_missing=True
+        )
+        .filter(_has_air_config_and_button)
     )
 ).add_to_registry()
 _with_air_config(
-    QuirkBuilder(LINKNLINK, "eMotion Air").filter(_has_air_config_only)
-).add_to_registry()
-_with_button_action(
-    QuirkBuilder(LINKNLINK, "eMotion Air").filter(_has_button_only)
+    QuirkBuilder(LINKNLINK, "eMotion Air")
+    .firmware_version_filter(
+        min_version=FW_VERSION_AIR_CONFIG_MIN,
+        max_version=FW_VERSION_BUTTON_ACTION_MIN,
+        allow_missing=True,
+    )
+    .filter(_has_air_config_only)
 ).add_to_registry()
