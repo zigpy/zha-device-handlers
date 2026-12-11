@@ -3,6 +3,7 @@
 import asyncio
 from enum import IntEnum
 import logging
+import math
 from typing import Any
 
 import zigpy.types as t
@@ -21,13 +22,16 @@ _LOGGER = logging.getLogger(__name__)
 
 FIRMWARE_VERSION = 0x81
 MOVING_STATE = TuyaCoveringCluster.AttributeDefs.tuya_moving_state.id
+CALIBRATION_TIME = TuyaCoveringCluster.AttributeDefs.calibration_time.id
 MOTOR_COMMANDS = (
     TuyaCoveringCluster.ServerCommandDefs.up_open.id,
     TuyaCoveringCluster.ServerCommandDefs.down_close.id,
     TuyaCoveringCluster.ServerCommandDefs.stop.id,
 )
-STOP_SETTLE_SECONDS = 1.0
-MAX_FINAL_STEP = 7
+# The final lift report arrived up to 1.7 s after the idle report on 13 units.
+STOP_SETTLE_SECONDS = 2.0
+# Smallest accepted distance between the last in-motion report and the final one.
+DEFAULT_FINAL_STEP = 7
 DUPLICATE_POSITION_SECONDS = 1.0
 
 
@@ -48,6 +52,7 @@ class TuyaTS130FOl1uhvzaCoveringCluster(TuyaCoveringCluster):
         self._direction: int | None = None
         self._reported_position: int | None = None
         self._idle_position: int | None = None
+        self._calibration_time_requested = False
         self._settle_timer: asyncio.TimerHandle | None = None
         self._recent_position_command: tuple[int, float, asyncio.Task[Any]] | None = (
             None
@@ -116,6 +121,7 @@ class TuyaTS130FOl1uhvzaCoveringCluster(TuyaCoveringCluster):
                 self._settle_timer.cancel()
                 self._settle_timer = None
             self._direction = motor_state
+            self._request_calibration_time()
 
         if self._direction is None:
             return
@@ -134,7 +140,7 @@ class TuyaTS130FOl1uhvzaCoveringCluster(TuyaCoveringCluster):
             change = position - self._reported_position
             if self._direction == MotorState.CLOSING:
                 change = -change
-            if 0 <= change <= MAX_FINAL_STEP:
+            if 0 <= change <= self._max_final_step():
                 plausible_position = position
 
         if self._settle_timer is None:
@@ -147,6 +153,22 @@ class TuyaTS130FOl1uhvzaCoveringCluster(TuyaCoveringCluster):
         elif plausible_position is not None:
             self._reported_position = plausible_position
             self._idle_position = None
+
+    def _request_calibration_time(self) -> None:
+        """Read the travel time once if nothing has cached it yet."""
+        if self._calibration_time_requested or self.get(CALIBRATION_TIME) is not None:
+            return
+        self._calibration_time_requested = True
+        self.create_catching_task(self.read_attributes([CALIBRATION_TIME]))
+
+    def _max_final_step(self) -> int:
+        """Return how far the final position may be from the last report."""
+        travel_time = self.get(CALIBRATION_TIME)
+        if not travel_time:
+            return DEFAULT_FINAL_STEP
+        # The stored travel time is in tenths of a second, so this is the
+        # number of points covered in one second plus one point of rounding.
+        return max(DEFAULT_FINAL_STEP, math.ceil(1000 / travel_time) + 1)
 
     def _save_position_after_stop(self) -> None:
         position = (

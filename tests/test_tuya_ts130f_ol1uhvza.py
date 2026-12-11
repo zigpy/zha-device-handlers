@@ -15,7 +15,7 @@ from zhaquirks.tuya.ts130f import (
     CMD_GO_TO_LIFT_PERCENTAGE,
     TuyaTS130FTOGP,
 )
-from zhaquirks.tuya.ts130f_ol1uhvza import MOVING_STATE, MotorState
+from zhaquirks.tuya.ts130f_ol1uhvza import CALIBRATION_TIME, MOVING_STATE, MotorState
 
 
 @pytest.fixture
@@ -36,6 +36,8 @@ def cover_cluster(zigpy_device_from_quirk):
 def writeback(cover_cluster, monkeypatch):
     """Capture attribute writes and signal when the follow-up read finishes."""
     monkeypatch.setattr(ts130f_ol1uhvza, "STOP_SETTLE_SECONDS", 0.01)
+    # A cached travel time (17 s) keeps the cluster from reading it on movement.
+    cover_cluster.update_attribute(CALIBRATION_TIME, 170)
     written = foundation.WriteAttributesStatusRecord(status=foundation.Status.SUCCESS)
     cover_cluster.write_attributes = mock.AsyncMock(return_value=[[written]])
     complete = asyncio.Event()
@@ -123,6 +125,95 @@ async def test_final_report_wins_over_stale_idle_value_near_open(
     cover_cluster.write_attributes.assert_awaited_once_with(
         {ATTR_CURRENT_POSITION_LIFT_PERCENTAGE: 97}, update_cache=False
     )
+
+
+@pytest.mark.parametrize(
+    ("travel_time", "expected"),
+    [(None, 7), (0, 7), (600, 7), (250, 7), (170, 7), (140, 9), (90, 13)],
+)
+def test_final_step_follows_travel_time(cover_cluster, travel_time, expected):
+    """Faster covers need a wider bound, and the default is the lower limit."""
+    if travel_time is not None:
+        cover_cluster.update_attribute(CALIBRATION_TIME, travel_time)
+
+    assert cover_cluster._max_final_step() == expected
+
+
+async def test_large_final_step_of_fast_cover_is_written(cover_cluster, writeback):
+    """Accept a 12 point last step when the travel time is 9 seconds."""
+    cover_cluster.update_attribute(CALIBRATION_TIME, 90)
+    _report(cover_cluster, motor=MotorState.CLOSING, position=24)
+    _report(cover_cluster, position=12)
+    _report(cover_cluster, motor=MotorState.IDLE, position=35)
+    _report(cover_cluster, position=0)
+    await asyncio.wait_for(writeback.wait(), timeout=2)
+
+    cover_cluster.write_attributes.assert_awaited_once_with(
+        {ATTR_CURRENT_POSITION_LIFT_PERCENTAGE: 0}, update_cache=False
+    )
+
+
+async def test_large_final_step_in_idle_frame_is_written(cover_cluster, writeback):
+    """Accept an 8 point last step carried by the idle frame at 14 seconds."""
+    cover_cluster.update_attribute(CALIBRATION_TIME, 140)
+    _report(cover_cluster, motor=MotorState.OPENING, position=84)
+    _report(cover_cluster, position=92)
+    _report(cover_cluster, motor=MotorState.IDLE, position=100)
+    await asyncio.wait_for(writeback.wait(), timeout=2)
+
+    cover_cluster.write_attributes.assert_awaited_once_with(
+        {ATTR_CURRENT_POSITION_LIFT_PERCENTAGE: 100}, update_cache=False
+    )
+
+
+async def test_stale_idle_value_beyond_bound_is_still_ignored(cover_cluster, writeback):
+    """A stale 35% in the idle frame stays out even with a wide bound."""
+    cover_cluster.update_attribute(CALIBRATION_TIME, 90)
+    _report(cover_cluster, motor=MotorState.CLOSING, position=24)
+    _report(cover_cluster, position=12)
+    _report(cover_cluster, motor=MotorState.IDLE, position=35)
+    await asyncio.wait_for(writeback.wait(), timeout=2)
+
+    cover_cluster.write_attributes.assert_awaited_once_with(
+        {ATTR_CURRENT_POSITION_LIFT_PERCENTAGE: 12}, update_cache=False
+    )
+
+
+async def test_stop_waits_two_seconds_for_the_final_report(cover_cluster):
+    """The final lift report came up to 1.7 s after the idle frame."""
+    cover_cluster.update_attribute(CALIBRATION_TIME, 170)
+    _report(cover_cluster, motor=MotorState.CLOSING, position=30)
+    _report(cover_cluster, motor=MotorState.IDLE)
+
+    timer = cover_cluster._settle_timer
+    assert timer is not None
+    try:
+        assert timer.when() - asyncio.get_running_loop().time() > 1.8
+    finally:
+        timer.cancel()
+
+
+async def test_travel_time_is_read_once_when_it_is_not_cached(cover_cluster):
+    """Read the travel time on the first movement and do not ask again."""
+    cover_cluster.read_attributes = mock.AsyncMock(return_value=({}, {}))
+
+    _report(cover_cluster, motor=MotorState.CLOSING, position=50)
+    _report(cover_cluster, motor=MotorState.OPENING, position=45)
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    cover_cluster.read_attributes.assert_awaited_once_with([CALIBRATION_TIME])
+
+
+async def test_cached_travel_time_is_not_read(cover_cluster):
+    """Do not read the travel time when it is already cached."""
+    cover_cluster.update_attribute(CALIBRATION_TIME, 170)
+    cover_cluster.read_attributes = mock.AsyncMock(return_value=({}, {}))
+
+    _report(cover_cluster, motor=MotorState.CLOSING, position=50)
+    await asyncio.sleep(0)
+
+    cover_cluster.read_attributes.assert_not_awaited()
 
 
 async def test_new_motion_prevents_already_scheduled_write(cover_cluster, writeback):
