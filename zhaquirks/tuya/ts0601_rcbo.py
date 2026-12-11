@@ -164,6 +164,7 @@ class TuyaRCBOOnOff(TuyaOnOff, TuyaAttributesCluster):
         manufacturer: Union[int, t.uint16_t] | None = None,
         expect_reply: bool = True,
         tsn: Union[int, t.uint8_t] | None = None,
+        **kwargs: Any,
     ):
         """Override the default Cluster command."""
 
@@ -191,7 +192,14 @@ class TuyaRCBOOnOff(TuyaOnOff, TuyaAttributesCluster):
                 foundation.GeneralCommand.Default_Response
             ].schema(command_id=command_id, status=foundation.Status.SUCCESS)
 
-        return await super().command(command_id, args, manufacturer, expect_reply, tsn)
+        return await super().command(
+            command_id,
+            *args,
+            manufacturer=manufacturer,
+            expect_reply=expect_reply,
+            tsn=tsn,
+            **kwargs,
+        )
 
 
 class TuyaRCBOElectricalMeasurement(ElectricalMeasurement, TuyaAttributesCluster):
