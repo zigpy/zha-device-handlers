@@ -2356,6 +2356,7 @@ async def test_zonnsmart_writes_go_to_own_device(zigpy_device_from_quirk, quirk)
         m1.assert_called_once()
         m2.assert_not_called()
 
+
 ZCL_TUYA_VALVE_B6_STATE_75 = b"\t2\x01\x03\x04\x68\x02\x00\x04\x00\x00\x00\x4b"
 ZCL_TUYA_VALVE_B6_STATE_0 = b"\t2\x01\x03\x04\x68\x02\x00\x04\x00\x00\x00\x00"
 
