@@ -259,7 +259,8 @@ async def test_repeated_intermediate_position_shares_one_transmission(cover_clus
         first_response, duplicate_response = await asyncio.gather(first, duplicate)
         assert first_response == duplicate_response == response
         assert await cover_cluster.command(command, 80) == response
-        send.assert_awaited_once_with(command, 20)
+        send.assert_awaited_once()
+        assert send.await_args.args == (command, 20)
 
 
 async def test_cancelled_first_caller_keeps_shared_position_transmission(cover_cluster):
@@ -290,7 +291,8 @@ async def test_cancelled_first_caller_keeps_shared_position_transmission(cover_c
         release_response.set()
         duplicate_response, third_response = await asyncio.gather(duplicate, third)
         assert duplicate_response == third_response == response
-        send.assert_awaited_once_with(command, 20)
+        send.assert_awaited_once()
+        assert send.await_args.args == (command, 20)
 
 
 async def test_different_targets_and_stop_reach_device(cover_cluster):
