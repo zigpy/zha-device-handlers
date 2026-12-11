@@ -2150,6 +2150,54 @@ async def test_xiaomi_weather(
 
 
 @pytest.mark.parametrize(
+    "quirk",
+    (
+        zhaquirks.xiaomi.aqara.weather.Weather,
+        zhaquirks.xiaomi.aqara.weather.Weather2,
+        zhaquirks.xiaomi.aqara.sensor_ht_agl02.LumiSensorHtAgl02,
+    ),
+)
+@pytest.mark.parametrize(
+    "value, accepted",
+    (
+        (0, True),
+        (5000, True),
+        (9999, True),
+        (10000, True),  # 100.00 %, the top of the ZCL range
+        (10001, False),
+        (0xFFFF, False),  # invalid / unknown
+    ),
+)
+async def test_xiaomi_humidity_range(zigpy_device_from_quirk, quirk, value, accepted):
+    """Test that humidity readings in the ZCL range, 100 % included, are kept."""
+    device = zigpy_device_from_quirk(quirk)
+    humidity_cluster = device.endpoints[1].humidity
+    humidity_listener = ClusterListener(humidity_cluster)
+    measured_value_id = RelativeHumidity.AttributeDefs.measured_value.id
+
+    humidity_cluster.update_attribute(measured_value_id, value)
+
+    if accepted:
+        assert humidity_listener.attribute_updates == [(measured_value_id, value)]
+    else:
+        assert humidity_listener.attribute_updates == []
+
+
+async def test_xiaomi_weather_humidity_100_from_heartbeat(zigpy_device_from_quirk):
+    """Test that a 100 % humidity reading in the Xiaomi heartbeat is kept."""
+    device = zigpy_device_from_quirk(zhaquirks.xiaomi.aqara.weather.Weather2)
+    humidity_listener = ClusterListener(device.endpoints[1].humidity)
+
+    # Tag 101 (humidity) as uint16 in the 0xFF01 heartbeat
+    heartbeat = bytes([101]) + foundation.TypeValue(0x21, t.uint16_t(10000)).serialize()
+    device.endpoints[1].basic.update_attribute(0xFF01, heartbeat)
+
+    assert humidity_listener.attribute_updates == [
+        (RelativeHumidity.AttributeDefs.measured_value.id, 10000)
+    ]
+
+
+@pytest.mark.parametrize(
     "raw_report, expected_results",
     (
         [
