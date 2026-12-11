@@ -610,3 +610,50 @@ async def test_zbm5_non_key_action_does_not_emit_event(
     )
 
     assert listener.zha_send_event.call_count == 0
+
+
+# Report_Attributes frames captured from a ZBM5-2C-80/86 on firmware v1.1.0
+# (current_file_version 0x00001100) with a detached relay. The device reports
+# key_action (0x0028) as a plain uint8 (0x20), not as an enum8.
+ZBM5_V1_1_0_FW_VERSION = 0x00001100
+ZBM5_DOUBLE_CLICK_REPORT = bytes.fromhex("082b0a28002002")
+ZBM5_LONG_PRESS_REPORT = bytes.fromhex("083a0a28002003")
+
+
+@pytest.mark.parametrize("endpoint_id", [1, 2])
+@pytest.mark.parametrize(
+    ("frame", "press_type", "action"),
+    [
+        (ZBM5_DOUBLE_CLICK_REPORT, DOUBLE_PRESS, SonoffKeyAction.Double_click),
+        (ZBM5_LONG_PRESS_REPORT, LONG_PRESS, SonoffKeyAction.Long_press),
+    ],
+    ids=["double_click", "long_press"],
+)
+async def test_zbm5_key_action_report_replay(
+    zigpy_device_from_v2_quirk, endpoint_id, frame, press_type, action
+) -> None:
+    """Captured v1.1.0 key action reports emit the event the triggers listen for."""
+    device = zigpy_device_from_v2_quirk(
+        "SONOFF",
+        "ZBM5-2C-80/86",
+        cluster_ids=_cluster_ids(2),
+        firmware_version=ZBM5_V1_1_0_FW_VERSION,
+    )
+
+    cluster = device.endpoints[endpoint_id].sonoff_cluster
+    listener = mock.MagicMock()
+    cluster.add_listener(listener)
+
+    hdr, args = cluster.deserialize(frame)
+    assert hdr.command_id == foundation.GeneralCommand.Report_Attributes
+    cluster.handle_message(hdr, args)
+
+    listener.zha_send_event.assert_called_once_with(action.name, {})
+
+    # the emitted event is the one the device automation trigger matches
+    trigger = device.device_automation_triggers[(press_type, BUTTONS[endpoint_id - 1])]
+    assert trigger == {
+        CLUSTER_ID: SonoffCluster.cluster_id,
+        ENDPOINT_ID: endpoint_id,
+        COMMAND: action.name,
+    }
