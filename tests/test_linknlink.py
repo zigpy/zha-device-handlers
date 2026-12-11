@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import struct
+from types import SimpleNamespace
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -45,6 +47,7 @@ from zhaquirks.linknlink.emotion_air import (
     ButtonAction,
     ButtonActionCluster,
     RadarFrequency,
+    _ep1_in_clusters,
 )
 
 BASE_SERVER_CLUSTERS = {
@@ -80,6 +83,8 @@ def _make_emotion_air_device(
 
 def test_emotion_air_firmware_variant_matching(zigpy_device_from_v2_quirk) -> None:
     """Only match proprietary clusters actually exposed by each firmware version."""
+    assert _ep1_in_clusters(SimpleNamespace(endpoints={})) == set()
+
     # < V1.2.4: neither 0xFC00 nor 0xFC01 -> no proprietary clusters attached
     dev_old = _make_emotion_air_device(zigpy_device_from_v2_quirk, {})
     assert AIR_CONFIG_CLUSTER_ID not in dev_old.endpoints[1].in_clusters
@@ -438,3 +443,139 @@ async def test_air_config_write_retries_on_delivery_error(
         pytest.raises(DeliveryError, match="did not receive the configuration"),
     ):
         await cluster.write_attributes({"radar_enable": True})
+
+
+def test_button_action_edge_cases(zigpy_device_from_v2_quirk) -> None:
+    """Handle attribute-style args, bytes action names, empty actions, and legacy handle_message."""
+    device = _make_emotion_air_device(
+        zigpy_device_from_v2_quirk,
+        {
+            AIR_CONFIG_CLUSTER_ID: ClusterType.Server,
+            BUTTON_ACTION_CLUSTER_ID: ClusterType.Server,
+        },
+    )
+    cluster = device.endpoints[1].linknlink_button_action
+    zha_listener = mock.MagicMock()
+    cluster.add_listener(zha_listener)
+
+    hdr = foundation.ZCLHeader.cluster(
+        tsn=3,
+        command_id=0x00,
+        manufacturer=LINKNLINK_MANUFACTURER_CODE,
+        direction=foundation.Direction.Server_to_Client,
+    )
+    cluster.handle_cluster_request(
+        hdr, SimpleNamespace(action_id=0, action_str=b"double")
+    )
+    zha_listener.zha_send_event.assert_called_once_with(
+        "double", {"action_id": 0, "action": "double"}
+    )
+
+    zha_listener.reset_mock()
+    cluster.handle_cluster_request(hdr, SimpleNamespace(action_id=0, action_str=""))
+    zha_listener.zha_send_event.assert_not_called()
+
+    # Legacy zigpy fallback where CustomCluster.handle_message rejects dst_addressing
+    calls: list[tuple[Any, Any]] = []
+
+    def _legacy_handle_message(_self, _hdr, _args):
+        calls.append((_hdr, _args))
+
+    with mock.patch.object(CustomCluster, "handle_message", new=_legacy_handle_message):
+        cluster.handle_message(hdr, [1, "single"], dst_addressing=None)
+    assert calls == [(hdr, [1, "single"])]
+
+
+async def test_air_config_edge_cases_and_errors(
+    zigpy_device_from_v2_quirk,
+) -> None:
+    """Cover malformed payloads, rejected status, empty writes, and GET_CONFIG error paths."""
+    device = _make_emotion_air_device(
+        zigpy_device_from_v2_quirk,
+        {AIR_CONFIG_CLUSTER_ID: ClusterType.Server},
+    )
+    cluster = device.endpoints[1].linknlink_air_config
+
+    bad_cmd_hdr = foundation.ZCLHeader.cluster(
+        tsn=1,
+        command_id=0x99,
+        manufacturer=LINKNLINK_MANUFACTURER_CODE,
+        direction=foundation.Direction.Server_to_Client,
+    )
+    cluster.handle_cluster_request(bad_cmd_hdr, [])
+
+    status_hdr = foundation.ZCLHeader.cluster(
+        tsn=2,
+        command_id=AIR_CONFIG_CMD_STATUS,
+        manufacturer=LINKNLINK_MANUFACTURER_CODE,
+        direction=foundation.Direction.Server_to_Client,
+    )
+    cluster.handle_cluster_request(status_hdr, None)
+    cluster.handle_cluster_request(status_hdr, SimpleNamespace(payload=None))
+    cluster.handle_cluster_request(status_hdr, [b"\x01\x02"])  # invalid length
+
+    # Rejected status in both struct payload and raw 17-byte payload, plus version != 1
+    rejected_struct = AirConfigStatusPayload(
+        status=foundation.Status.FAILURE,
+        format_version=2,
+        mask=0x00FF,
+        freq=RadarFrequency.Freq_1Hz,
+        trith=5,
+        absence_timeout=100,
+        radar_enable=1,
+        lx_interval=20,
+        sht_interval=60,
+        lx_thread1=10,
+        lx_thread2=100,
+    )
+    cluster.handle_cluster_request(status_hdr, SimpleNamespace(payload=rejected_struct))
+    assert cluster.get("protocol_version") == 2
+
+    rejected_raw = bytes([foundation.Status.FAILURE]) + struct.pack(
+        AIR_CONFIG_PAYLOAD_FMT,
+        AIR_CONFIG_PROTOCOL_VERSION,
+        0x00FF,
+        RadarFrequency.Freq_0_5Hz,
+        3,
+        60,
+        0,
+        10,
+        30,
+        5,
+        50,
+    )
+    cluster.handle_cluster_request(status_hdr, [rejected_raw])
+    assert cluster.get("trith") == 3
+
+    # Empty write_attributes returns [[]] without sending a command
+    with mock.patch.object(CustomCluster, "command", mock.AsyncMock()) as cmd_mock:
+        assert await cluster.write_attributes({}) == [[]]
+        cmd_mock.assert_not_awaited()
+
+    # Non-DeliveryError exception in write_attributes breaks retry loop and raises DeliveryError
+    err_mock = mock.AsyncMock(side_effect=RuntimeError("boom"))
+    with (
+        mock.patch.object(CustomCluster, "command", err_mock),
+        pytest.raises(DeliveryError, match="last error: boom"),
+    ):
+        await cluster.write_attributes({"radar_enable": True})
+    assert err_mock.await_count == 1
+
+    # _refresh_config / read_attributes timeout and unexpected exception paths
+    with (
+        mock.patch.object(
+            CustomCluster, "command", mock.AsyncMock(side_effect=TimeoutError)
+        ),
+    ):
+        success, _ = await cluster.read_attributes(["trith"])
+    assert success == {"trith": 3}
+
+    with (
+        mock.patch.object(
+            CustomCluster,
+            "command",
+            mock.AsyncMock(side_effect=RuntimeError("tx fail")),
+        ),
+    ):
+        success, _ = await cluster.read_attributes(["trith"])
+    assert success == {"trith": 3}
