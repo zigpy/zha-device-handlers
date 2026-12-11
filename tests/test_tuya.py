@@ -2577,3 +2577,54 @@ async def test_zonnsmart_writes_go_to_own_device(zigpy_device_from_quirk, quirk)
         ]
         m1.assert_called_once()
         m2.assert_not_called()
+async def test_moes_smoke_co_custom_configuration(moes_smoke_co_cluster, monkeypatch):
+    """Verify configuration queries device status with rate limiting."""
+    cluster = moes_smoke_co_cluster
+    clock = mock.Mock(return_value=100.0)
+    command = mock.AsyncMock(return_value=None)
+    parent = mock.AsyncMock(return_value=None)
+
+    monkeypatch.setattr(zhaquirks.tuya.tuya_smoke, "monotonic", clock)
+    monkeypatch.setattr(cluster, "command", command)
+    monkeypatch.setattr(
+        zhaquirks.tuya.mcu.TuyaMCUCluster,
+        "apply_custom_configuration",
+        parent,
+    )
+
+    await cluster.apply_custom_configuration()
+    command.assert_awaited_once_with(0x03, expect_reply=False)
+    assert not cluster._query_pending
+
+    await cluster.apply_custom_configuration()
+    assert parent.await_count == 2
+    command.assert_awaited_once_with(0x03, expect_reply=False)
+    assert not cluster._query_pending
+    assert not cluster._confirmed
+
+
+@pytest.mark.parametrize("frame", ["11 01 03", "19 01 24"])
+def test_moes_smoke_co_ignore_unrelated_commands(
+    moes_smoke_co_cluster, monkeypatch, frame
+):
+    """Ignore unrelated commands when scheduling status queries."""
+    cluster = moes_smoke_co_cluster
+    parent = mock.Mock()
+    reserve = mock.Mock(return_value=False)
+
+    monkeypatch.setattr(
+        zhaquirks.tuya.mcu.TuyaMCUCluster,
+        "handle_cluster_request",
+        parent,
+    )
+    monkeypatch.setattr(cluster, "_reserve_query", reserve)
+
+    header, payload = foundation.ZCLHeader.deserialize(bytes.fromhex(frame))
+    assert not payload
+
+    cluster.handle_cluster_request(header, [])
+
+    parent.assert_called_once_with(header, [], dst_addressing=None)
+    reserve.assert_not_called()
+    assert not cluster._query_pending
+    assert not cluster._confirmed
