@@ -2577,6 +2577,8 @@ async def test_zonnsmart_writes_go_to_own_device(zigpy_device_from_quirk, quirk)
         ]
         m1.assert_called_once()
         m2.assert_not_called()
+
+
 async def test_moes_smoke_co_custom_configuration(moes_smoke_co_cluster, monkeypatch):
     """Verify configuration queries device status with rate limiting."""
     cluster = moes_smoke_co_cluster
