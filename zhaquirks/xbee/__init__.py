@@ -215,6 +215,8 @@ class XBeeBasic(LocalDataCluster, Basic):
 class XBeeOnOff(LocalDataCluster, OnOff):
     """XBee on/off cluster."""
 
+    _VALID_ATTRIBUTES = {OnOff.AttributeDefs.on_off.id}
+
     async def command(
         self, command_id, *args, manufacturer=None, expect_reply=True, tsn=None
     ):
@@ -235,6 +237,8 @@ class XBeeOnOff(LocalDataCluster, OnOff):
 
 class XBeeAnalogInput(LocalDataCluster, AnalogInput):
     """XBee Analog Input Cluster."""
+
+    _VALID_ATTRIBUTES = {AnalogInput.AttributeDefs.present_value.id}
 
 
 class XBeePWM(LocalDataCluster, AnalogOutput):
