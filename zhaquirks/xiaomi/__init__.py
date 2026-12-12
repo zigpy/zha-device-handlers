@@ -422,6 +422,7 @@ class XiaomiCluster(CustomCluster):
         elif self.endpoint.device.model in [
             "lumi.plug",
             "lumi.plug.maus01",
+            "lumi.plug.mitw01",
             "lumi.plug.maeu01",
             "lumi.plug.mmeu01",
             "lumi.relay.c2acn01",
