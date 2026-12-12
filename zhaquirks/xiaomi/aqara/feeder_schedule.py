@@ -82,7 +82,9 @@ def decode_schedule(payload: bytes) -> tuple[Meal, ...]:
         raise ValueError("Too many meals")
     meals = []
     for entry in entries:
-        if len(entry) != 10 or not entry.endswith(b"00"):
+        # Firmware 9505 reports 01 instead of 00 after dispensing the meal.
+        # This is runtime state, not part of the configured schedule.
+        if len(entry) != 10 or not entry.endswith((b"00", b"01")):
             raise ValueError("Unsupported meal format")
         days, hour, minute, portions, _ = bytes.fromhex(entry.decode("ascii"))
         meals.append(Meal(days, hour, minute, portions))

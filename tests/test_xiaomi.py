@@ -1561,6 +1561,20 @@ async def test_aqara_feeder_schedule_guards(feeder_schedule):
     cluster._write_attributes.assert_not_called()
 
 
+async def test_aqara_feeder_post_meal_report(feeder_schedule):
+    """A completed meal changes the trailing byte, not the configured time."""
+    cluster, report = feeder_schedule
+    report(b"200D310100")
+    await cluster.write_attributes({"meal_1_minute": 50})
+    report(b"200D310101")
+    assert cluster.get("schedule_status") == ScheduleStatus.Edited
+    assert cluster.get("meal_1_minute") == 50
+    assert cluster.get("last_schedule") == b"200D310101"
+    assert decode_schedule(b"200D310101") == (Meal(Days.Saturday, 13, 49, 1),)
+    assert encode_schedule(decode_schedule(b"200D310101")) == b"200d310100\x00"
+    cluster._write_attributes.assert_not_called()
+
+
 async def test_aqara_feeder_scheduled_portion(feeder_schedule):
     """Short reports don't disturb a saved schedule or the next feeding report."""
     cluster, report = feeder_schedule
