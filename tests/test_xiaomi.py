@@ -1376,6 +1376,49 @@ def feeder_schedule(zigpy_device_from_v2_quirk):
     return cluster, report
 
 
+async def test_aqara_feeder_schedule_restart(feeder_schedule):
+    """Restore only the last device report even if draft attributes were persisted."""
+    cluster, report = feeder_schedule
+    cluster.update_attribute(
+        cluster.find_attribute("last_schedule").id, FACTORY_SCHEDULE
+    )
+    cluster.update_attribute(cluster.find_attribute("meal_1_minute").id, 37)
+    cluster.update_attribute(
+        cluster.find_attribute("schedule_status").id, ScheduleStatus.Edited
+    )
+    assert cluster.get("schedule_status") == ScheduleStatus.Cached
+    assert cluster.get("meal_1_minute") == 0
+    assert cluster.get("meal_2_hour") == 13
+    assert cluster.get("meal_3_hour") == 19
+    await cluster.write_attributes({"apply_schedule": 1})
+    assert cluster.get("schedule_status") == ScheduleStatus.Cached
+    await cluster.write_attributes({"meal_1_minute": 0})
+    await cluster.write_attributes({"apply_schedule": 1})
+    assert cluster.get("schedule_status") == ScheduleStatus.Cached
+    report()
+    assert cluster.get("schedule_status") == ScheduleStatus.Synced
+    await cluster.write_attributes({"meal_1_minute": 1})
+    assert cluster.get("last_schedule") == FACTORY_SCHEDULE
+    cluster._write_attributes.assert_not_called()
+    await cluster.write_attributes({"apply_schedule": 1})
+    assert cluster.get("last_schedule") is None
+    report(b"7F09010100,7F0D000100,7F13000100")
+    assert cluster.get("last_schedule") == b"7F09010100,7F0D000100,7F13000100"
+    report(b"broken")
+    assert cluster.get("last_schedule") is None
+
+
+async def test_aqara_feeder_bad_schedule_cache(feeder_schedule):
+    """Corrupt cached data and raw writes must not enable Apply."""
+    cluster, _ = feeder_schedule
+    cluster.update_attribute(cluster.find_attribute("last_schedule").id, b"broken")
+    assert cluster.get("schedule_status") == ScheduleStatus.Unsupported
+    result = await cluster.write_attributes({"last_schedule": FACTORY_SCHEDULE})
+    assert result[0][0].status == foundation.Status.READ_ONLY
+    await cluster.write_attributes({"apply_schedule": 1})
+    cluster._write_attributes.assert_not_called()
+
+
 async def test_aqara_feeder_schedule(feeder_schedule):
     """Only Apply writes, and only a matching report confirms the schedule."""
     cluster, report = feeder_schedule

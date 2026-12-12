@@ -15,6 +15,7 @@ from zhaquirks.builder import EntityPlatform, EntityType, QuirkBuilder
 SLOTS = range(1, 5)
 APPLY = 0x1400
 STATUS = 0x1401
+LAST_SCHEDULE = 0x1402
 
 
 class Days(types.enum8):
@@ -48,6 +49,7 @@ class ScheduleStatus(types.enum8):
     Mismatch = 4
     Unsupported = 5
     Changed_on_device = 6
+    Cached = 7
 
 
 @dataclass(frozen=True)
@@ -108,6 +110,9 @@ class ScheduleAttributes(BaseAttributeDefs):
 
     apply_schedule: Final = ZCLAttributeDef(
         id=APPLY, type=types.Bool, access="w", manufacturer_code=0x115F
+    )
+    last_schedule: Final = ZCLAttributeDef(
+        id=LAST_SCHEDULE, type=types.LVBytes, access="r", manufacturer_code=0x115F
     )
     schedule_status: Final = ZCLAttributeDef(
         id=STATUS, type=ScheduleStatus, access="r", manufacturer_code=0x115F

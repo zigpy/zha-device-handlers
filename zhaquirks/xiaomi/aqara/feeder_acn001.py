@@ -28,6 +28,7 @@ from zhaquirks.xiaomi import XiaomiAqaraE1Cluster
 from zhaquirks.xiaomi.aqara.feeder_schedule import (
     APPLY,
     DAY_MASKS,
+    LAST_SCHEDULE,
     LIMITS,
     SCHEDULE_IDS,
     STATUS,
@@ -174,8 +175,8 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         except KeyError:
             return super().get(key, default)
 
-        # Staged edits and confirmation state must never come from the database.
-        if attr_def.id in SCHEDULE_IDS:
+        if attr_def.id in SCHEDULE_IDS and attr_def.id != LAST_SCHEDULE:
+            self._restore_schedule()
             return self._editor.get(attr_def.name, default)
         value = super().get(key)
         if value is not None:
@@ -260,6 +261,7 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         self._editor = editor_values(())
         self._editor["schedule_status"] = ScheduleStatus.Waiting_for_report
         self._applying = False
+        self._cached = False
 
     def _handle_attribute_event(
         self, event: AttributeReportedEvent | AttributeUpdatedEvent | AttributeReadEvent
@@ -360,6 +362,23 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         )
         return FEEDER_ATTR_NAME, val
 
+    def _restore_schedule(self) -> None:
+        """Restore one complete report, never the individually cached draft fields."""
+        if self._editor["schedule_status"] != ScheduleStatus.Waiting_for_report:
+            return
+        payload = super().get(LAST_SCHEDULE)
+        if not payload:
+            return
+        try:
+            meals = decode_schedule(payload)
+        except ValueError:
+            self._editor["schedule_status"] = ScheduleStatus.Unsupported
+            return
+        self._reported = meals
+        self._editor = editor_values(meals)
+        self._editor["schedule_status"] = ScheduleStatus.Cached
+        self._cached = True
+
     def _set_editor_value(self, name: str, value: int) -> None:
         attr = self.attributes_by_name[name]
         self._editor[name] = attr.type(value)
@@ -367,6 +386,7 @@ class OppleCluster(XiaomiAqaraE1Cluster):
 
     def _unsupported_schedule(self) -> None:
         self._reported = self._pending = None
+        self._update_attribute(LAST_SCHEDULE, None)
         self._set_editor_value("schedule_status", ScheduleStatus.Unsupported)
 
     def _schedule_report(self, frame: bytes) -> None:
@@ -379,7 +399,11 @@ class OppleCluster(XiaomiAqaraE1Cluster):
             self._unsupported_schedule()
             return
 
+        self._cached = False
+        self._update_attribute(LAST_SCHEDULE, types.LVBytes(frame[8:]))
         if meals == self._reported and self._pending is None:
+            if self._editor["schedule_status"] == ScheduleStatus.Cached:
+                self._set_editor_value("schedule_status", ScheduleStatus.Synced)
             return  # A periodic report must not discard staged edits.
         status = ScheduleStatus.Synced
         if self._pending is not None:
@@ -399,10 +423,11 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         def result(status):
             return [[foundation.WriteAttributesStatusRecord(status, attr.id)]]
 
+        if attr.id in (STATUS, LAST_SCHEDULE):
+            return result(foundation.Status.READ_ONLY)
+        self._restore_schedule()
         if self._applying or self._pending is not None or self._reported is None:
             return result(foundation.Status.FAILURE)
-        if attr.id == STATUS:
-            return result(foundation.Status.READ_ONLY)
         if attr.id != APPLY:
             if not isinstance(value, int):
                 return result(foundation.Status.INVALID_VALUE)
@@ -429,14 +454,21 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         except ValueError:
             return result(foundation.Status.INVALID_VALUE)
         if meals == self._reported:
+            if self._editor["schedule_status"] != ScheduleStatus.Edited:
+                return result(foundation.Status.SUCCESS)
             for name, item in editor_values(meals).items():
                 self._set_editor_value(name, item)
-            self._set_editor_value("schedule_status", ScheduleStatus.Synced)
+            self._set_editor_value(
+                "schedule_status",
+                ScheduleStatus.Cached if self._cached else ScheduleStatus.Synced,
+            )
             return result(foundation.Status.SUCCESS)
 
         name, frame = self._build_feeder_attribute(
             SCHEDULING_STRING, payload, len(payload)
         )
+        # If HA restarts before the confirmation, the previous report is stale.
+        self._update_attribute(LAST_SCHEDULE, None)
         self._pending = meals
         self._applying = True
         self._set_editor_value("schedule_status", ScheduleStatus.Unconfirmed)
