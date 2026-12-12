@@ -58,6 +58,9 @@ async def test_ts0505b_light_options(zigpy_device_from_v2_quirk):
         "color_power_on_customized",
     }
 
+    suffixes = {item.unique_id_suffix for item in metadata}
+    assert len(suffixes) == len(metadata), "every button needs its own unique id"
+
     by_key = {item.translation_key: item for item in metadata}
 
     # the identify effects use the standard trigger_effect command

@@ -53,6 +53,7 @@ class TuyaLightingColorCtrl(CustomCluster, Color):
         cluster_id=Identify.cluster_id,
         command_args=(EffectIdentifier.Blink, EffectVariant.Default),
         translation_key="effect_blink",
+        unique_id_suffix="effect_blink",
         fallback_name="Effect blink",
     )
     .command_button(
@@ -60,6 +61,7 @@ class TuyaLightingColorCtrl(CustomCluster, Color):
         cluster_id=Identify.cluster_id,
         command_args=(EffectIdentifier.Breathe, EffectVariant.Default),
         translation_key="effect_breathe",
+        unique_id_suffix="effect_breathe",
         fallback_name="Effect breathe",
     )
     .command_button(
@@ -67,6 +69,7 @@ class TuyaLightingColorCtrl(CustomCluster, Color):
         cluster_id=Identify.cluster_id,
         command_args=(EffectIdentifier.Okay, EffectVariant.Default),
         translation_key="effect_okay",
+        unique_id_suffix="effect_okay",
         fallback_name="Effect okay",
     )
     .command_button(
@@ -74,6 +77,7 @@ class TuyaLightingColorCtrl(CustomCluster, Color):
         cluster_id=Identify.cluster_id,
         command_args=(EffectIdentifier.Channel_change, EffectVariant.Default),
         translation_key="effect_channel_change",
+        unique_id_suffix="effect_channel_change",
         fallback_name="Effect channel change",
     )
     .command_button(
@@ -81,6 +85,7 @@ class TuyaLightingColorCtrl(CustomCluster, Color):
         cluster_id=Identify.cluster_id,
         command_args=(EffectIdentifier.Finish_effect, EffectVariant.Default),
         translation_key="effect_finish",
+        unique_id_suffix="effect_finish",
         fallback_name="Effect finish",
     )
     .command_button(
@@ -88,6 +93,7 @@ class TuyaLightingColorCtrl(CustomCluster, Color):
         cluster_id=Identify.cluster_id,
         command_args=(EffectIdentifier.Stop_effect, EffectVariant.Default),
         translation_key="effect_stop",
+        unique_id_suffix="effect_stop",
         fallback_name="Effect stop",
     )
     .command_button(
@@ -95,6 +101,7 @@ class TuyaLightingColorCtrl(CustomCluster, Color):
         cluster_id=Color.cluster_id,
         command_args=(1,),
         translation_key="do_not_disturb_on",
+        unique_id_suffix="do_not_disturb_on",
         fallback_name="Do not disturb on",
     )
     .command_button(
@@ -102,6 +109,7 @@ class TuyaLightingColorCtrl(CustomCluster, Color):
         cluster_id=Color.cluster_id,
         command_args=(0,),
         translation_key="do_not_disturb_off",
+        unique_id_suffix="do_not_disturb_off",
         fallback_name="Do not disturb off",
     )
     .command_button(
@@ -109,6 +117,7 @@ class TuyaLightingColorCtrl(CustomCluster, Color):
         cluster_id=Color.cluster_id,
         command_args=(0, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
         translation_key="color_power_on_initial",
+        unique_id_suffix="color_power_on_initial",
         fallback_name="Colour power-on initial",
     )
     .command_button(
@@ -116,6 +125,7 @@ class TuyaLightingColorCtrl(CustomCluster, Color):
         cluster_id=Color.cluster_id,
         command_args=(256, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
         translation_key="color_power_on_previous",
+        unique_id_suffix="color_power_on_previous",
         fallback_name="Colour power-on previous",
     )
     .command_button(
@@ -123,6 +133,7 @@ class TuyaLightingColorCtrl(CustomCluster, Color):
         cluster_id=Color.cluster_id,
         command_args=(512, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
         translation_key="color_power_on_customized",
+        unique_id_suffix="color_power_on_customized",
         fallback_name="Colour power-on customized",
     )
     .add_to_registry()
