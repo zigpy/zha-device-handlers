@@ -99,6 +99,7 @@ from zhaquirks.xiaomi.aqara.feeder_acn001 import (
     FeedingMode,
     FeedingSource,
     OppleCluster,
+    PowerSource,
 )
 import zhaquirks.xiaomi.aqara.illumination
 from zhaquirks.xiaomi.aqara.light_acn import AqaraLightT1M, LumiPowerOnStateMode
@@ -1344,6 +1345,31 @@ async def test_aqara_feeder_attr_reports(
         assert any(u[0] == attr_id and u[1] == value for u in attribute_updates), (
             f"Expected ({attr_id}, {value}) in {attribute_updates}"
         )
+
+
+@pytest.mark.parametrize(
+    "name, frame, expected",
+    [
+        ("battery_percentage", "000504080007d10164", 100),
+        ("battery_percentage", "000504080007d10100", 0),
+        ("battery_percentage", "000504080007d101ff", None),
+        ("battery_percentage", "000504080007d101", None),
+        ("power_source", "0005050d0900550100", PowerSource.Adapter),
+        ("power_source", "0005050d0900550101", PowerSource.Battery),
+        ("power_source", "0005050d0900550102", None),
+        ("power_source", "0002050d0900550101", None),
+    ],
+)
+async def test_aqara_feeder_power(zigpy_device_from_v2_quirk, name, frame, expected):
+    """Power diagnostics come only from valid reports, including zero values."""
+    device = zigpy_device_from_v2_quirk(None, "aqara.feeder.acn001")
+    cluster = device.endpoints[1].opple_cluster
+    assert cluster.get(name) is None
+    cluster.update_attribute(FEEDER_ATTR, bytes.fromhex(frame))
+    assert cluster.get(name) == expected
+    success, failure = await cluster.read_attributes([name])
+    assert success == ({} if expected is None else {name: expected})
+    assert not failure
 
 
 async def test_aqara_feeder_xiaomi_struct_report(zigpy_device_from_v2_quirk):

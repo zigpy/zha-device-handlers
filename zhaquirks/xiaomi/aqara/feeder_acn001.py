@@ -17,10 +17,12 @@ from zigpy.zcl.clusters.general import OnOff, Time
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
 from zhaquirks.builder import (
+    PERCENTAGE,
     BinarySensorDeviceClass,
     EntityPlatform,
     EntityType,
     QuirkBuilder,
+    SensorDeviceClass,
     SensorStateClass,
     UnitOfMass,
 )
@@ -38,6 +40,8 @@ CHILD_LOCK = 0x04160055
 FEEDING_MODE = 0x04180055
 SERVING_SIZE = 0x0E5C0055
 PORTION_WEIGHT = 0x0E5F0055
+BATTERY_PERCENTAGE = 0x080007D1
+POWER_SOURCE = 0x0D090055
 
 FEEDER_ATTR = 0xFFF1
 FEEDER_ATTR_NAME = "feeder_attr"
@@ -54,8 +58,10 @@ ZCL_CHILD_LOCK = 0x138F
 ZCL_FEEDING_MODE = 0x1390
 ZCL_SERVING_SIZE = 0x1391
 ZCL_PORTION_WEIGHT = 0x1392
+ZCL_BATTERY_PERCENTAGE = 0x1393
+ZCL_POWER_SOURCE = 0x1394
 
-FAKE_ATTRIBUTE_IDS: Final = frozenset(range(ZCL_FEEDING, ZCL_PORTION_WEIGHT + 1))
+FAKE_ATTRIBUTE_IDS: Final = frozenset(range(ZCL_FEEDING, ZCL_POWER_SOURCE + 1))
 
 AQARA_TO_ZCL: dict[int, int] = {
     FEEDING: ZCL_FEEDING,
@@ -65,6 +71,8 @@ AQARA_TO_ZCL: dict[int, int] = {
     FEEDING_MODE: ZCL_FEEDING_MODE,
     SERVING_SIZE: ZCL_SERVING_SIZE,
     PORTION_WEIGHT: ZCL_PORTION_WEIGHT,
+    BATTERY_PERCENTAGE: ZCL_BATTERY_PERCENTAGE,
+    POWER_SOURCE: ZCL_POWER_SOURCE,
 }
 
 ZCL_TO_AQARA: dict[int, int] = {
@@ -93,6 +101,13 @@ class FeedingMode(types.enum8):
 
     Manual = 0x00
     Schedule = 0x01
+
+
+class PowerSource(types.enum8):
+    """Feeder power source."""
+
+    Adapter = 0x00
+    Battery = 0x01
 
 
 class OppleCluster(XiaomiAqaraE1Cluster):
@@ -133,6 +148,15 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         )
         portion_weight: Final = ZCLAttributeDef(
             id=ZCL_PORTION_WEIGHT, type=types.uint8_t, manufacturer_code=0x115F
+        )
+        battery_percentage: Final = ZCLAttributeDef(
+            id=ZCL_BATTERY_PERCENTAGE,
+            type=types.uint8_t,
+            manufacturer_code=0x115F,
+            access="r",
+        )
+        power_source: Final = ZCLAttributeDef(
+            id=ZCL_POWER_SOURCE, type=PowerSource, manufacturer_code=0x115F, access="r"
         )
         feeder_attr: Final = ZCLAttributeDef(
             id=FEEDER_ATTR, type=types.LVBytes, manufacturer_code=0x115F
@@ -258,6 +282,13 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         LOGGER.debug("OppleCluster._parse_feeder_attribute: length: %s", length)
         attribute_value = value[8 : (length + 8)]
         LOGGER.debug("OppleCluster._parse_feeder_attribute: value: %s", attribute_value)
+
+        if attribute in (BATTERY_PERCENTAGE, POWER_SOURCE):
+            # Ignore echoed writes and invalid or unavailable readings.
+            if value[:2] != b"\x00\x05" or length != 1 or len(attribute_value) != 1:
+                return
+            if attribute_value[0] > (100 if attribute == BATTERY_PERCENTAGE else 1):
+                return
 
         if attribute in AQARA_TO_ZCL:
             self._update_feeder_attribute(attribute, attribute_value)
@@ -389,6 +420,24 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         unique_id_suffix=f"{OppleCluster.cluster_id}-weight_dispensed",
         translation_key="weight_dispensed_today",
         fallback_name="Weight dispensed today",
+    )
+    .sensor(
+        attribute_name=OppleCluster.AttributeDefs.battery_percentage.name,
+        cluster_id=OppleCluster.cluster_id,
+        device_class=SensorDeviceClass.BATTERY,
+        state_class=SensorStateClass.MEASUREMENT,
+        unit=PERCENTAGE,
+        entity_type=EntityType.DIAGNOSTIC,
+        fallback_name="Battery",
+    )
+    .enum(
+        attribute_name=OppleCluster.AttributeDefs.power_source.name,
+        enum_class=PowerSource,
+        cluster_id=OppleCluster.cluster_id,
+        entity_platform=EntityPlatform.SENSOR,
+        entity_type=EntityType.DIAGNOSTIC,
+        translation_key="power_source",
+        fallback_name="Power source",
     )
     .switch(
         attribute_name=OppleCluster.AttributeDefs.disable_led_indicator.name,
