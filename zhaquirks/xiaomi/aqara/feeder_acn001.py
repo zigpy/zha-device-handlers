@@ -14,7 +14,7 @@ from zigpy.zcl import (
     foundation,
 )
 from zigpy.zcl.clusters.general import OnOff, Time
-from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
+from zigpy.zcl.foundation import ZCLAttributeDef
 
 from zhaquirks.builder import (
     BinarySensorDeviceClass,
@@ -25,6 +25,22 @@ from zhaquirks.builder import (
     UnitOfMass,
 )
 from zhaquirks.xiaomi import XiaomiAqaraE1Cluster
+from zhaquirks.xiaomi.aqara.feeder_schedule import (
+    APPLY,
+    DAY_MASKS,
+    LIMITS,
+    SCHEDULE_IDS,
+    STATUS,
+    Days,
+    Meal,
+    ScheduleAttributes,
+    ScheduleStatus,
+    add_schedule_entities,
+    decode_schedule,
+    edited_meals,
+    editor_values,
+    encode_schedule,
+)
 
 # 32 bit signed integer values that are encoded in FEEDER_ATTR = 0xFFF1
 FEEDING = 0x04150055
@@ -77,6 +93,8 @@ ZCL_TO_AQARA: dict[int, int] = {
     ZCL_ERROR_DETECTED: ERROR_DETECTED,
 }
 
+LOCAL_ATTRIBUTE_IDS: Final = FAKE_ATTRIBUTE_IDS | SCHEDULE_IDS
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -98,7 +116,7 @@ class FeedingMode(types.enum8):
 class OppleCluster(XiaomiAqaraE1Cluster):
     """Opple cluster."""
 
-    class AttributeDefs(BaseAttributeDefs):
+    class AttributeDefs(ScheduleAttributes):
         """Attribute definitions."""
 
         feeding: Final = ZCLAttributeDef(
@@ -156,6 +174,9 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         except KeyError:
             return super().get(key, default)
 
+        # Staged edits and confirmation state must never come from the database.
+        if attr_def.id in SCHEDULE_IDS:
+            return self._editor.get(attr_def.name, default)
         value = super().get(key)
         if value is not None:
             return value
@@ -189,7 +210,7 @@ class OppleCluster(XiaomiAqaraE1Cluster):
                 attrs_to_read.append(attribute)
                 continue
 
-            if attr_def.id not in FAKE_ATTRIBUTE_IDS:
+            if attr_def.id not in LOCAL_ATTRIBUTE_IDS:
                 attrs_to_read.append(attribute)
                 continue
 
@@ -199,9 +220,7 @@ class OppleCluster(XiaomiAqaraE1Cluster):
                 )
 
             fake_defs.add(attr_def)
-            value = super().get(attr_def.id)
-            if value is None:
-                value = self._DEFAULT_VALUES.get(attr_def.id)
+            value = self.get(attr_def.id)
             if value is not None:
                 success[attribute] = attr_def.type(value)
 
@@ -226,7 +245,7 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         This also masks UNSUPPORTED marks recorded by earlier versions of the quirk.
         """
         try:
-            if self.find_attribute(attr).id in FAKE_ATTRIBUTE_IDS:
+            if self.find_attribute(attr).id in LOCAL_ATTRIBUTE_IDS:
                 return False
         except KeyError:
             pass
@@ -236,6 +255,11 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         """Init."""
         super().__init__(*args, **kwargs)
         self._send_sequence: int = None
+        self._reported: tuple[Meal, ...] | None = None
+        self._pending: tuple[Meal, ...] | None = None
+        self._editor = editor_values(())
+        self._editor["schedule_status"] = ScheduleStatus.Waiting_for_report
+        self._applying = False
 
     def _handle_attribute_event(
         self, event: AttributeReportedEvent | AttributeUpdatedEvent | AttributeReadEvent
@@ -244,15 +268,36 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         super()._handle_attribute_event(event)
 
         if event.attribute_id == FEEDER_ATTR:
-            self._parse_feeder_attribute(event.value)
+            self._parse_feeder_attribute(
+                event.value, reported=isinstance(event, AttributeReportedEvent)
+            )
 
     def _update_feeder_attribute(self, attrid: int, value: Any) -> None:
         zcl_attr_def = self.attributes.get(AQARA_TO_ZCL[attrid])
         self._update_attribute(zcl_attr_def.id, zcl_attr_def.type.deserialize(value)[0])
 
-    def _parse_feeder_attribute(self, value: bytes) -> None:
+    def _parse_feeder_attribute(self, value: bytes, *, reported: bool = False) -> None:
         """Parse the feeder attribute."""
+        # A five-meal schedule can arrive in two fragments. The first has
+        # a two-byte extension to the header, the second can be just 3 bytes.
+        if value.startswith(b"\x80"):
+            if (
+                reported
+                and value[3:4] == b"\x05"
+                and value[5:9] == types.int32s_be(SCHEDULING_STRING).serialize()
+            ):
+                self._unsupported_schedule()
+            return
+        if len(value) < 7:
+            return
         attribute, _ = types.int32s_be.deserialize(value[3:7])
+        if attribute == SCHEDULING_STRING:
+            # A read of 0xFFF1 may just echo our last command.
+            if reported and value[:2] == b"\x00\x05":
+                self._schedule_report(value)
+            return
+        if len(value) < 8:
+            return
         LOGGER.debug("OppleCluster._parse_feeder_attribute: attribute: %s", attribute)
         length, _ = types.uint8_t.deserialize(value[7:8])
         LOGGER.debug("OppleCluster._parse_feeder_attribute: length: %s", length)
@@ -275,12 +320,6 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         elif attribute == WEIGHT_DISPENSED:
             weight_per_day, _ = types.uint32_t_be.deserialize(attribute_value)
             self._update_attribute(ZCL_WEIGHT_DISPENSED, weight_per_day)
-        elif attribute == SCHEDULING_STRING:
-            LOGGER.debug(
-                "OppleCluster._parse_feeder_attribute: schedule not currently handled: attribute: %s value: %s",
-                attribute,
-                attribute_value,
-            )
         else:
             LOGGER.debug(
                 "OppleCluster._parse_feeder_attribute: unhandled attribute: %s value: %s",
@@ -321,12 +360,120 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         )
         return FEEDER_ATTR_NAME, val
 
+    def _set_editor_value(self, name: str, value: int) -> None:
+        attr = self.attributes_by_name[name]
+        self._editor[name] = attr.type(value)
+        self._update_attribute(attr.id, self._editor[name])
+
+    def _unsupported_schedule(self) -> None:
+        self._reported = self._pending = None
+        self._set_editor_value("schedule_status", ScheduleStatus.Unsupported)
+
+    def _schedule_report(self, frame: bytes) -> None:
+        """Accept only complete device reports, including unsolicited reversions."""
+        try:
+            if len(frame) < 8 or frame[7] != len(frame) - 8:
+                raise ValueError("Invalid schedule length")
+            meals = decode_schedule(frame[8:])
+        except ValueError:
+            self._unsupported_schedule()
+            return
+
+        if meals == self._reported and self._pending is None:
+            return  # A periodic report must not discard staged edits.
+        status = ScheduleStatus.Synced
+        if self._pending is not None:
+            if meals != self._pending:
+                status = ScheduleStatus.Mismatch
+        elif self._reported is not None:
+            status = ScheduleStatus.Changed_on_device
+        self._reported = meals
+        self._pending = None
+        for name, value in editor_values(meals).items():
+            self._set_editor_value(name, value)
+        self._set_editor_value("schedule_status", status)
+
+    async def _write_schedule(self, attr: ZCLAttributeDef, value: Any, **kwargs):
+        """Stage one field or send a complete schedule on explicit Apply."""
+
+        def result(status):
+            return [[foundation.WriteAttributesStatusRecord(status, attr.id)]]
+
+        if self._applying or self._pending is not None or self._reported is None:
+            return result(foundation.Status.FAILURE)
+        if attr.id == STATUS:
+            return result(foundation.Status.READ_ONLY)
+        if attr.id != APPLY:
+            if not isinstance(value, int):
+                return result(foundation.Status.INVALID_VALUE)
+            if attr.type is Days and (
+                value not in DAY_MASKS
+                or (value == Days.Custom and self._editor[attr.name] != Days.Custom)
+            ):
+                return result(foundation.Status.INVALID_VALUE)
+            if attr.type is types.Bool and value not in (0, 1):
+                return result(foundation.Status.INVALID_VALUE)
+            if attr.type is types.uint8_t:
+                minimum, maximum = LIMITS[attr.name.rsplit("_", 1)[1]]
+                if not minimum <= value <= maximum:
+                    return result(foundation.Status.INVALID_VALUE)
+            self._set_editor_value(attr.name, value)
+            self._set_editor_value("schedule_status", ScheduleStatus.Edited)
+            return result(foundation.Status.SUCCESS)
+
+        if value != 1:
+            return result(foundation.Status.INVALID_VALUE)
+        try:
+            meals = edited_meals(self._editor, self._reported)
+            payload = encode_schedule(meals)
+        except ValueError:
+            return result(foundation.Status.INVALID_VALUE)
+        if meals == self._reported:
+            for name, item in editor_values(meals).items():
+                self._set_editor_value(name, item)
+            self._set_editor_value("schedule_status", ScheduleStatus.Synced)
+            return result(foundation.Status.SUCCESS)
+
+        name, frame = self._build_feeder_attribute(
+            SCHEDULING_STRING, payload, len(payload)
+        )
+        self._pending = meals
+        self._applying = True
+        self._set_editor_value("schedule_status", ScheduleStatus.Unconfirmed)
+        try:
+            response = await super().write_attributes(
+                {name: frame}, update_cache=False, **kwargs
+            )
+            if (
+                any(r.status != foundation.Status.SUCCESS for r in response[0])
+                and self._pending is not None
+            ):
+                self._pending = None
+                self._set_editor_value("schedule_status", ScheduleStatus.Edited)
+            return response
+        finally:
+            self._applying = False
+
     async def write_attributes(
         self,
         attributes: dict[str | int | foundation.ZCLAttributeDef, Any],
         **kwargs,
     ) -> list[list[foundation.WriteAttributesStatusRecord]]:
         """Write attributes to device with internal 'attributes' validation."""
+        kwargs.pop("update_cache", None)
+        for attr, value in attributes.items():
+            attr_def = self.find_attribute(attr)
+            if attr_def.id in SCHEDULE_IDS:
+                if len(attributes) != 1:
+                    return [
+                        [
+                            foundation.WriteAttributesStatusRecord(
+                                foundation.Status.INVALID_VALUE, attr_def.id
+                            )
+                        ]
+                    ]
+                return await self._write_schedule(attr_def, value, **kwargs)
+
         attrs = {}
         for attr, value in attributes.items():
             attr_def = self.find_attribute(attr)
@@ -343,11 +490,10 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         LOGGER.debug("OppleCluster.write_attributes: %s", attrs)
         # Skip attr cache because of the encoding from Xiaomi and
         # the attributes are reported back by the device
-        kwargs.pop("update_cache", None)  # To not break when this is passed already
         return await super().write_attributes(attrs, update_cache=False, **kwargs)
 
 
-(
+builder = (
     # The device does not provide a manufacturer during the interview
     QuirkBuilder(None, "aqara.feeder.acn001")
     # v2 entities only take over cleanly once the native classes are removed
@@ -451,5 +597,6 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         translation_key="feed",
         fallback_name="Feed",
     )
-    .add_to_registry()
 )
+add_schedule_entities(builder, OppleCluster.cluster_id)
+builder.add_to_registry()

@@ -100,6 +100,13 @@ from zhaquirks.xiaomi.aqara.feeder_acn001 import (
     FeedingSource,
     OppleCluster,
 )
+from zhaquirks.xiaomi.aqara.feeder_schedule import (
+    Days,
+    Meal,
+    ScheduleStatus,
+    decode_schedule,
+    encode_schedule,
+)
 import zhaquirks.xiaomi.aqara.illumination
 from zhaquirks.xiaomi.aqara.light_acn import AqaraLightT1M, LumiPowerOnStateMode
 import zhaquirks.xiaomi.aqara.magnet_ac01
@@ -1290,17 +1297,6 @@ async def test_aqara_feeder_write_attrs(
                 mock.call(0x00F7, b"\x05!\x0e\x00\r#!%\x00\x00\t!\x02\x03", mock.ANY),
             ],
         ),
-        (
-            b"\x1c_\x11}\n\xf1\xffA(\x00\x05\x15\x08\x00\x08\xc8 7F09000100,7F0D000100,7F13000100",
-            1,
-            [
-                mock.call(
-                    FEEDER_ATTR,
-                    b"\x00\x05\x15\x08\x00\x08\xc8 7F09000100,7F0D000100,7F13000100",
-                    mock.ANY,
-                ),
-            ],
-        ),
     ],
 )
 async def test_aqara_feeder_attr_reports(
@@ -1344,6 +1340,213 @@ async def test_aqara_feeder_attr_reports(
         assert any(u[0] == attr_id and u[1] == value for u in attribute_updates), (
             f"Expected ({attr_id}, {value}) in {attribute_updates}"
         )
+
+
+FACTORY_SCHEDULE = b"7F09000100,7F0D000100,7F13000100"
+
+
+@pytest.fixture
+def feeder_schedule(zigpy_device_from_v2_quirk):
+    """Capture outgoing writes and inject schedule reports through zigpy."""
+    device = zigpy_device_from_v2_quirk(None, "aqara.feeder.acn001")
+    cluster = device.endpoints[1].opple_cluster
+    cluster._write_attributes = mock.AsyncMock(
+        return_value=[
+            [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]
+        ]
+    )
+
+    sequence = itertools.count(1)
+
+    def report(payload=FACTORY_SCHEDULE, *, op=5, length=None, raw=None):
+        size = len(payload) if length is None else length
+        frame = raw or bytes([0, op, next(sequence), 8, 0, 8, 200, size]) + payload
+        device.packet_received(
+            t.ZigbeePacket(
+                profile_id=zha.PROFILE_ID,
+                cluster_id=cluster.cluster_id,
+                src_ep=1,
+                dst_ep=1,
+                data=t.SerializableBytes(
+                    b"\x1c_\x11}\n\xf1\xffA" + t.LVBytes(frame).serialize()
+                ),
+            )
+        )
+
+    return cluster, report
+
+
+async def test_aqara_feeder_schedule(feeder_schedule):
+    """Only Apply writes, and only a matching report confirms the schedule."""
+    cluster, report = feeder_schedule
+    assert cluster.get("schedule_status") == ScheduleStatus.Waiting_for_report
+    report(op=2)
+    assert cluster.get("schedule_status") == ScheduleStatus.Waiting_for_report
+    report()
+    assert cluster.get("schedule_status") == ScheduleStatus.Synced
+    assert [cluster.get(f"meal_{i}_hour") for i in range(1, 4)] == [9, 13, 19]
+    assert cluster.get("meal_1_days") == Days.Every_day
+    assert not cluster.get("meal_4_enabled")
+    for key, value in (
+        ("meal_1_hour", 0),
+        ("meal_1_minute", 59),
+        ("meal_1_days", Days.Weekend),
+        ("meal_1_portions", 3),
+        ("meal_2_enabled", False),
+    ):
+        result = await cluster.write_attributes({key: value})
+        assert result[0][0].status == foundation.Status.SUCCESS
+    report()
+    assert cluster.get("schedule_status") == ScheduleStatus.Edited
+    assert await cluster.read_attributes(["meal_1_minute"]) == (
+        {"meal_1_minute": 59},
+        {},
+    )
+    cluster._write_attributes.assert_not_called()
+    await cluster.write_attributes({"apply_schedule": 1})
+    assert cluster.get("schedule_status") == ScheduleStatus.Unconfirmed
+    payload = b"60003b0300,7f13000100"
+    call = cluster._write_attributes.call_args
+    assert call.kwargs["manufacturer"] == 0x115F
+    (attr,) = call.args[0]
+    assert attr.attrid == FEEDER_ATTR
+    assert attr.value.value == bytes.fromhex("000201080008c816") + payload + b"\x00"
+    report(payload, op=2)
+    cluster.update_attribute(FEEDER_ATTR, bytes.fromhex("000501080008c815") + payload)
+    assert cluster.get("schedule_status") == ScheduleStatus.Unconfirmed
+    result = await cluster.write_attributes({"apply_schedule": 1})
+    assert result[0][0].status == foundation.Status.FAILURE
+    report(payload.upper())
+    assert cluster.get("schedule_status") == ScheduleStatus.Synced
+    assert cluster.get("meal_2_hour") == 19
+    await cluster.write_attributes({"apply_schedule": 1})
+    cluster._write_attributes.assert_awaited_once()
+    report()
+    assert cluster.get("meal_1_hour") == 9
+    assert cluster.get("schedule_status") == ScheduleStatus.Changed_on_device
+
+
+async def test_aqara_feeder_fragmented_schedule(feeder_schedule):
+    """A longer schedule must invalidate any previously editable list."""
+    cluster, report = feeder_schedule
+    report()
+    await cluster.write_attributes({"meal_1_hour": 10})
+    report(
+        raw=bytes.fromhex("8002010502080008c836")
+        + FACTORY_SCHEDULE
+        + b",7F14000100,7F1500010"
+    )
+    report(raw=bytes.fromhex("800230"))
+    assert cluster.get("schedule_status") == ScheduleStatus.Unsupported
+    result = await cluster.write_attributes({"apply_schedule": 1})
+    assert result[0][0].status == foundation.Status.FAILURE
+    cluster._write_attributes.assert_not_called()
+
+
+async def test_aqara_feeder_schedule_timeout(feeder_schedule):
+    """A lost acknowledgment cannot trigger a retry or block a manual feed."""
+    cluster, report = feeder_schedule
+    report()
+    await cluster.write_attributes({"meal_1_hour": 10})
+    cluster._write_attributes.side_effect = TimeoutError
+    with pytest.raises(TimeoutError):
+        await cluster.write_attributes({"apply_schedule": 1})
+    assert cluster.get("schedule_status") == ScheduleStatus.Unconfirmed
+    cluster._write_attributes.side_effect = None
+    await cluster.write_attributes({"apply_schedule": 1})
+    cluster._write_attributes.assert_awaited_once()
+    await cluster.write_attributes({"feeding": 1})
+    assert cluster._write_attributes.call_args.args[0][0].value.value[
+        3:
+    ] == bytes.fromhex("041500550101")
+    report(b"7F0A000100,7F0D000100,7F13000100")
+    assert cluster.get("schedule_status") == ScheduleStatus.Synced
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"",
+        b"00",
+        b"zz00000100",
+        b"7f18000100",
+        b"7f003c0100",
+        b"7f00000000",
+        b"7f000001ff",
+        b"7f09000100," * 4 + b"7f13000100",
+    ],
+)
+async def test_aqara_feeder_invalid_schedule(feeder_schedule, payload):
+    """Do not replace an unknown, truncated or unsupported schedule."""
+    cluster, report = feeder_schedule
+    report()
+    report(payload)
+    assert cluster.get("schedule_status") == ScheduleStatus.Unsupported
+    for key in ("meal_1_enabled", "apply_schedule"):
+        result = await cluster.write_attributes({key: 1})
+        assert result[0][0].status == foundation.Status.FAILURE
+    cluster._write_attributes.assert_not_called()
+
+
+async def test_aqara_feeder_schedule_guards(feeder_schedule):
+    """No default writes, empty lists, mixed writes or overlapping meals."""
+    cluster, report = feeder_schedule
+    await cluster.read_attributes(["meal_1_hour", "apply_schedule", "schedule_status"])
+    await cluster.write_attributes({"apply_schedule": 1})
+    report(length=31)
+    assert cluster.get("schedule_status") == ScheduleStatus.Unsupported
+    report(b"//")
+    for change in (
+        {"apply_schedule": 1},
+        {"meal_1_enabled": 2},
+        {"meal_1_portions": 0},
+        {"meal_1_minute": 60},
+        {"meal_1_days": Days.Custom},
+        {"meal_1_days": 128},
+        {"apply_schedule": 1, "feeding": 1},
+    ):
+        result = await cluster.write_attributes(change)
+        assert result[0][0].status == foundation.Status.INVALID_VALUE
+    await cluster.write_attributes({"meal_1_enabled": 1})
+    await cluster.write_attributes({"meal_2_enabled": 1})
+    result = await cluster.write_attributes({"apply_schedule": 1})
+    assert result[0][0].status == foundation.Status.INVALID_VALUE
+    cluster._write_attributes.assert_not_called()
+
+
+async def test_aqara_feeder_custom_days(feeder_schedule):
+    """Preserve unlisted masks, expose a mismatch and allow a rejected write to retry."""
+    cluster, report = feeder_schedule
+    report(b"03092d0100")
+    assert cluster.get("meal_1_days") == Days.Custom
+    await cluster.write_attributes({"meal_1_portions": 10})
+    cluster._write_attributes.side_effect = [
+        [
+            [
+                foundation.WriteAttributesStatusRecord(
+                    foundation.Status.FAILURE, FEEDER_ATTR
+                )
+            ]
+        ],
+        [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]],
+    ]
+    await cluster.write_attributes({"apply_schedule": 1})
+    assert cluster.get("schedule_status") == ScheduleStatus.Edited
+    await cluster.write_attributes({"apply_schedule": 1})
+    assert (
+        cluster._write_attributes.call_args.args[0][0].value.value[8:]
+        == b"03092d0a00\x00"
+    )
+    report()
+    assert cluster.get("schedule_status") == ScheduleStatus.Mismatch
+    assert cluster.get("meal_1_portions") == 1
+
+
+def test_aqara_feeder_schedule_codec():
+    """Four slots, disjoint days and a trailing NUL round trip."""
+    meals = tuple(Meal(1 << i, 23, 59, 10) for i in range(4))
+    assert decode_schedule(encode_schedule(meals)) == meals
+    assert decode_schedule(b"//\x00") == ()
 
 
 async def test_aqara_feeder_xiaomi_struct_report(zigpy_device_from_v2_quirk):
