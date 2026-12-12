@@ -105,6 +105,8 @@ from zhaquirks.xiaomi.aqara.feeder_schedule import (
     Meal,
     ScheduleStatus,
     decode_schedule,
+    edited_meals,
+    editor_values,
     encode_schedule,
 )
 import zhaquirks.xiaomi.aqara.illumination
@@ -1541,6 +1543,8 @@ async def test_aqara_feeder_schedule_guards(feeder_schedule):
     report(b"//")
     for change in (
         {"apply_schedule": 1},
+        {"apply_schedule": 0},
+        {"meal_1_minute": 1.5},
         {"meal_1_enabled": 2},
         {"meal_1_portions": 0},
         {"meal_1_minute": 60},
@@ -1555,6 +1559,28 @@ async def test_aqara_feeder_schedule_guards(feeder_schedule):
     result = await cluster.write_attributes({"apply_schedule": 1})
     assert result[0][0].status == foundation.Status.INVALID_VALUE
     cluster._write_attributes.assert_not_called()
+
+
+async def test_aqara_feeder_scheduled_portion(feeder_schedule):
+    """Short reports don't disturb a saved schedule or the next feeding report."""
+    cluster, report = feeder_schedule
+    report()
+    report(raw=bytes.fromhex("000501"))
+    report(raw=bytes.fromhex("000502041502bc"))
+    assert cluster.get("schedule_status") == ScheduleStatus.Synced
+    assert cluster.get("last_schedule") == FACTORY_SCHEDULE
+    report(raw=bytes.fromhex("000503041502bc04") + b"0001")
+    assert cluster.get("last_feeding_source") is FeedingSource.Schedule
+    assert cluster.get("last_feeding_size") == 1
+    cluster._write_attributes.assert_not_called()
+
+
+def test_aqara_feeder_missing_custom_mask():
+    """A new slot cannot inherit a custom day mask without a matching report."""
+    draft = editor_values(())
+    draft.update(meal_1_enabled=True, meal_1_days=Days.Custom)
+    with pytest.raises(ValueError, match="No reported day mask"):
+        edited_meals(draft, ())
 
 
 async def test_aqara_feeder_custom_days(feeder_schedule):
