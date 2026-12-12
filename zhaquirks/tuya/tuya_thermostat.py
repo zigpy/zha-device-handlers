@@ -445,6 +445,12 @@ base_avatto_quirk = (
 (
     base_avatto_quirk.clone()
     .applies_to("_TZE28C1000000_aaeaifez", "TS0601")
+    .tuya_switch(
+        dp_id=105,
+        attribute_name="sound_enabled",
+        translation_key="sound_enabled",
+        fallback_name="Sound enabled",
+    )
     .tuya_enum(
         dp_id=4,
         attribute_name="preset_mode",
