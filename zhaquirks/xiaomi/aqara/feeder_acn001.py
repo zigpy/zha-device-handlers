@@ -88,6 +88,13 @@ ZCL_TO_AQARA: dict[int, int] = {
 LOGGER = logging.getLogger(__name__)
 
 
+class PowerSource(types.enum8):
+    """Feeder power source."""
+
+    Adapter = 0x00
+    Battery = 0x01
+
+
 class FeedingSource(types.enum8):
     """Feeding source."""
 
@@ -101,13 +108,6 @@ class FeedingMode(types.enum8):
 
     Manual = 0x00
     Schedule = 0x01
-
-
-class PowerSource(types.enum8):
-    """Feeder power source."""
-
-    Adapter = 0x00
-    Battery = 0x01
 
 
 class OppleCluster(XiaomiAqaraE1Cluster):
@@ -285,7 +285,7 @@ class OppleCluster(XiaomiAqaraE1Cluster):
 
         if attribute in (BATTERY_PERCENTAGE, POWER_SOURCE):
             # Ignore echoed writes and invalid or unavailable readings.
-            if value[:2] != b"\x00\x05" or length != 1 or len(attribute_value) != 1:
+            if value[:2] != b"\x00\x05" or length != 1 or len(value) != 9:
                 return
             if attribute_value[0] > (100 if attribute == BATTERY_PERCENTAGE else 1):
                 return
