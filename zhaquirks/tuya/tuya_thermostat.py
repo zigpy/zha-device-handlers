@@ -104,6 +104,21 @@ class WorkingDayV02(t.enum8):
     Seven = 0x03
 
 
+class WorkingDayV03(t.enum8):
+    """Tuya working day v03 enum (Moes ZHT-S03)."""
+
+    Mon_Fri = 0x00
+    Mon_Sat = 0x01
+    Mon_Sun = 0x02
+
+
+class PresetModeV05(t.enum8):
+    """Tuya preset mode v05 enum (Moes ZHT-S03)."""
+
+    Schedule = 0x00
+    Manual = 0x01
+
+
 class TuyaThermostat(Thermostat, TuyaAttributesCluster):
     """Tuya local thermostat cluster."""
 
@@ -604,6 +619,135 @@ base_avatto_quirk = (
         off_value=1,
         translation_key="invert_relay",
         fallback_name="Invert relay",
+    )
+    .adds(TuyaThermostat)
+    .skip_configuration()
+    .add_to_registry()
+)
+
+
+def zwt_s03_temperature(raw: bytes | bytearray, index: int) -> float:
+    """Read one period temperature from the DP 67 schedule buffer."""
+    start = index * 4 + 2
+    return int.from_bytes(bytes(raw)[start : start + 2], "big") / 10
+
+
+def zwt_s03_schedule(value: bytes | bytearray, first: int, count: int) -> str:
+    """Decode DP 67: eight periods of hour, minute and temperature x10."""
+    raw = bytes(value)
+    periods = []
+    for index in range(first, first + count):
+        if len(raw) < index * 4 + 4:
+            break
+        hour = raw[index * 4]
+        minute = raw[index * 4 + 1]
+        periods.append(
+            f"{hour:02d}:{minute:02d}/{zwt_s03_temperature(raw, index):.1f}°C"
+        )
+    return " ".join(periods)
+
+
+def zwt_s03_full_schedule(value: bytes | bytearray) -> str:
+    """Decode DP 67 into the weekday and weekend schedules."""
+    return (
+        f"Mon-Fri: {zwt_s03_schedule(value, 0, 6)} | "
+        f"Sat-Sun: {zwt_s03_schedule(value, 6, 2)}"
+    )
+
+
+# Tuya Moes ZHT-S03 wall thermostat
+(
+    TuyaQuirkBuilder("_TZE204_zxkwaztm", "TS0601")
+    .tuya_dp(
+        dp_id=1,
+        ep_attribute=TuyaThermostat.ep_attribute,
+        attribute_name=TuyaThermostat.AttributeDefs.system_mode.name,
+        converter=lambda x: {
+            True: Thermostat.SystemMode.Heat,
+            False: Thermostat.SystemMode.Off,
+        }[x],
+        dp_converter=lambda x: {
+            Thermostat.SystemMode.Heat: True,
+            Thermostat.SystemMode.Off: False,
+        }[x],
+    )
+    .tuya_dp(
+        dp_id=16,
+        ep_attribute=TuyaThermostat.ep_attribute,
+        attribute_name=TuyaThermostat.AttributeDefs.occupied_heating_setpoint.name,
+        converter=lambda x: x * 10,
+        dp_converter=lambda x: x // 10,
+    )
+    .tuya_dp(
+        dp_id=24,
+        ep_attribute=TuyaThermostat.ep_attribute,
+        attribute_name=TuyaThermostat.AttributeDefs.local_temperature.name,
+        converter=lambda x: x * 10,
+    )
+    .tuya_dp(
+        dp_id=36,
+        ep_attribute=TuyaThermostat.ep_attribute,
+        attribute_name=TuyaThermostat.AttributeDefs.running_state.name,
+        converter=lambda x: RunningState.Heat_State_On if x == 1 else RunningState.Idle,
+    )
+    .tuya_number(
+        dp_id=109,
+        attribute_name=TuyaThermostat.AttributeDefs.local_temperature_calibration.name,
+        type=t.int32s,
+        min_value=-9.9,
+        max_value=9.9,
+        unit=UnitOfTemperature.CELSIUS,
+        step=0.1,
+        multiplier=0.1,
+        translation_key="local_temperature_calibration",
+        fallback_name="Local temperature calibration",
+    )
+    .tuya_enum(
+        dp_id=2,
+        attribute_name="preset_mode",
+        enum_class=PresetModeV05,
+        translation_key="preset_mode",
+        fallback_name="Preset mode",
+    )
+    .tuya_enum(
+        dp_id=31,
+        attribute_name="working_day",
+        enum_class=WorkingDayV03,
+        translation_key="working_day",
+        fallback_name="Working day",
+    )
+    .tuya_number(
+        dp_id=112,
+        attribute_name="temperature_delta",
+        type=t.uint16_t,
+        min_value=0.1,
+        max_value=10,
+        unit=UnitOfTemperature.CELSIUS,
+        step=0.1,
+        multiplier=0.1,
+        translation_key="temperature_delta",
+        fallback_name="Temperature delta",
+    )
+    .tuya_switch(
+        dp_id=10,
+        attribute_name="frost_protection",
+        translation_key="frost_protection",
+        fallback_name="Frost protection",
+    )
+    .tuya_switch(
+        dp_id=40,
+        attribute_name="child_lock",
+        translation_key="child_lock",
+        fallback_name="Child lock",
+    )
+    .tuya_sensor(
+        dp_id=67,
+        attribute_name="schedule",
+        type=t.CharacterString,
+        converter=zwt_s03_full_schedule,
+        entity_type=EntityType.CONFIG,
+        translation_key="schedule",
+        fallback_name="Schedule",
     )
     .adds(TuyaThermostat)
     .skip_configuration()
