@@ -39,7 +39,8 @@ Turning the light off from Home Assistant is a "soft off": the string is set
 to white mode at zero brightness (zero brightness in colour mode does not
 darken it) but the controller stays powered, because its power
 supply hums when switched off. Turning on restores the colour, white or
-effect. The physical button still switches the controller fully.
+effect. The physical button still switches the controller fully; pressing it twice
+while soft off (off, then on) resumes the light.
 """
 
 from __future__ import annotations
@@ -262,6 +263,8 @@ class MelineraTuyaCluster(TuyaMCUCluster):
         self._sent_dps: set[int] = set()
         self._power_sync: asyncio.Task | None = None
         self._power_dirty = False
+        self._button_off_seen = False
+        self._button_resume: asyncio.Task | None = None
 
     def handle_get_data(self, command: TuyaCommand) -> foundation.Status:
         """Skip echoes of datapoints this quirk writes.
@@ -279,7 +282,21 @@ class MelineraTuyaCluster(TuyaMCUCluster):
         return super().handle_get_data(command)
 
     def handle_set_data_response(self, command: TuyaCommand) -> foundation.Status:
-        """Apply the string's own changes (reports)."""
+        """Apply the string's own changes (reports), including the button.
+
+        While soft off the controller is powered, so a button press reports
+        power off and the next one power on; only that off-then-on sequence
+        resumes the light. A lone power-on report (e.g. after a power cut) or
+        a state read at Home Assistant start-up does not turn the light on.
+        """
+        for record in command.datapoints:
+            if record.dp != DP_POWER or not self.get("soft_off"):
+                continue
+            if not record.data.payload:
+                self._button_off_seen = True
+            elif self._button_off_seen:
+                self._button_off_seen = False
+                self._button_resume = asyncio.ensure_future(self.resume())
         return super().handle_get_data(command)
 
     handle_active_status_report = handle_set_data_response
@@ -558,20 +575,6 @@ class MelineraLight(Light):
         tuya = self._tuya
         return super().is_on and not (tuya is not None and tuya.get("soft_off"))
 
-    def handle_attribute_updated(self, event) -> None:
-        """Resume when the physical button powers a soft-off string back on."""
-        was_on = self._powered
-        super().handle_attribute_updated(event)
-        tuya = self._tuya
-        if tuya is not None and tuya.get("soft_off") and self._powered and not was_on:
-            self._device.gateway.async_create_task(self._resume_from_button())
-
-    async def _resume_from_button(self) -> None:
-        tuya = self._tuya
-        assert tuya is not None
-        await tuya.resume()
-        self.maybe_emit_state_changed_event()
-
     async def async_turn_off(self, *, transition: float | None = None) -> None:
         """Turn off without powering the controller down, which makes it hum."""
         tuya = self._tuya
@@ -604,10 +607,10 @@ class MelineraLight(Light):
             )
 
     def _handle_tuya_update(self, event) -> None:
-        if event.attribute_name not in ("light_mode", "string_effect"):
+        if event.attribute_name not in ("light_mode", "string_effect", "soft_off"):
             return
         effect = self._current_effect()
-        if effect != self._effect:
+        if effect != self._effect or event.attribute_name == "soft_off":
             self._effect = effect
             self.maybe_emit_state_changed_event()
 

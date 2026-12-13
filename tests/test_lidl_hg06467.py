@@ -343,12 +343,55 @@ async def test_soft_off(zigpy_device_from_v2_quirk):
             # physical button: real off, then on resumes the white
             light.async_transition_complete()
             _report(tuya, 1, False)
-            ep.on_off.update_attribute("on_off", False)
             req.reset_mock()
-            ep.on_off.update_attribute("on_off", True)
+            _report(tuya, 1, True)
+            await tuya._button_resume
             await gateway.async_block_till_done()
             assert (2, LightMode.White) in _sent(req)
             assert light.is_on
+
+
+async def test_soft_off_survives_restart_and_power_cut():
+    """Test a soft-off light is not turned on by a restart or a power cut."""
+    async with zha_gateway() as gateway:
+        device = await join_device_from_diagnostics(
+            gateway, "tze200-s8gkrkxk-ts0601-0x00000046.json", DEVICE_REGISTRY
+        )
+        light = device.get_platform_entity(Platform.LIGHT, f"{device.ieee}-1")
+        ep = device.device.endpoints[1]
+        tuya = ep.tuya_manufacturer
+
+        with mock.patch.object(
+            tuya.endpoint, "request", return_value=[0, foundation.Status.SUCCESS]
+        ) as req:
+            await light.async_turn_off()
+            await gateway.async_block_till_done()
+            assert not light.is_on
+
+            # Home Assistant restart: the stored "off" state is restored, then
+            # the controller (still powered while soft off) is read as on
+            light.restore_external_state_attributes(
+                state=False,
+                off_with_transition=None,
+                off_brightness=None,
+                brightness=None,
+                color_temp=None,
+                xy_color=None,
+                color_mode=None,
+                effect=None,
+            )
+            req.reset_mock()
+            ep.on_off.update_attribute("on_off", True)
+            await light.async_update()
+            await gateway.async_block_till_done()
+            assert _sent(req) == []
+            assert not light.is_on
+
+            # power cut: the string reports power on by itself
+            _report(tuya, 1, True)
+            await gateway.async_block_till_done()
+            assert _sent(req) == []
+            assert not light.is_on
 
 
 async def test_stale_echoes_ignored(zigpy_device_from_v2_quirk):
@@ -574,7 +617,7 @@ async def test_light_effect_paths():
             # soft off, then the button switches off; turning on powers on
             await light.async_turn_off()
             await gateway.async_block_till_done()
-            ep.on_off.update_attribute("on_off", False)
+            _report(tuya, 1, False)
             req.reset_mock()
             await light.async_turn_on()
             await gateway.async_block_till_done()
