@@ -477,14 +477,14 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         unit=PERCENTAGE,
         multiplier=0.01,
         translation_key="soil_moisture_calibration",
-        fallback_name="Soil moisture offset",
+        fallback_name="Soil moisture calibration",
     )
     .enum(
         SonoffSoilCluster.AttributeDefs.measure_interval.name,
         MeasureInterval,
         SonoffSoilCluster.cluster_id,
         translation_key="measurement_interval",
-        fallback_name="Measure interval",
+        fallback_name="Measurement interval",
     )
     .switch(
         SonoffSoilCluster.AttributeDefs.temperature_threshold_enable.name,
@@ -492,7 +492,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         off_value=0,
         on_value=1,
         translation_key="temperature_alarm",
-        fallback_name="Temperature threshold enable",
+        fallback_name="Temperature alarm",
     )
     .number(
         SonoffSoilCluster.AttributeDefs.temperature_threshold_high.name,
@@ -505,7 +505,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         device_class=NumberDeviceClass.TEMPERATURE,
         unit=UnitOfTemperature.CELSIUS,
         translation_key="comfort_temperature_max",
-        fallback_name="Temperature threshold high",
+        fallback_name="Comfort temperature max",
     )
     .number(
         SonoffSoilCluster.AttributeDefs.temperature_threshold_low.name,
@@ -518,7 +518,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         device_class=NumberDeviceClass.TEMPERATURE,
         unit=UnitOfTemperature.CELSIUS,
         translation_key="comfort_temperature_min",
-        fallback_name="Temperature threshold low",
+        fallback_name="Comfort temperature min",
     )
     .switch(
         SonoffSoilCluster.AttributeDefs.humidity_threshold_enable.name,
@@ -573,7 +573,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         device_class=NumberDeviceClass.TEMPERATURE,
         unit=UnitOfTemperature.CELSIUS,
         translation_key="frost_protection_temperature",
-        fallback_name="Frost threshold temperature",
+        fallback_name="Frost protection temperature",
     )
     .add_to_registry()
 )
