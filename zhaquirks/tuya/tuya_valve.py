@@ -2,17 +2,21 @@
 
 from datetime import datetime, timedelta, timezone
 
-from zigpy.quirks.v2 import BinarySensorDeviceClass, EntityPlatform, EntityType
-from zigpy.quirks.v2.homeassistant import (
+import zigpy.types as t
+from zigpy.zcl.clusters.smartenergy import Metering
+
+from zhaquirks.builder import (
     PERCENTAGE,
+    BinarySensorDeviceClass,
+    EntityPlatform,
+    EntityType,
+    NumberDeviceClass,
+    SensorDeviceClass,
+    SensorStateClass,
     UnitOfElectricPotential,
     UnitOfTime,
     UnitOfVolume,
 )
-from zigpy.quirks.v2.homeassistant.sensor import SensorDeviceClass, SensorStateClass
-import zigpy.types as t
-from zigpy.zcl.clusters.smartenergy import Metering
-
 from zhaquirks.const import BatterySize
 from zhaquirks.tuya import TUYA_CLUSTER_ID, TUYA_SEND_DATA
 from zhaquirks.tuya.builder import TuyaQuirkBuilder, TuyaValveWaterConsumed
@@ -263,7 +267,7 @@ gx02_base_quirk = (
         dp_id=114,
         attribute_name="irrigation_duration",
         type=t.uint32_t,
-        converter=lambda x: giex_string_to_td(x),
+        converter=giex_string_to_td,
         state_class=SensorStateClass.MEASUREMENT,
         device_class=SensorDeviceClass.DURATION,
         unit=UnitOfTime.SECONDS,
@@ -274,7 +278,7 @@ gx02_base_quirk = (
         dp_id=101,
         attribute_name="irrigation_start_time",
         type=t.CharacterString,
-        converter=lambda x: giex_string_to_dt(x),
+        converter=giex_string_to_dt,
         device_class=SensorDeviceClass.TIMESTAMP,
         translation_key="irrigation_start_time",
         fallback_name="Irrigation start time",
@@ -283,7 +287,7 @@ gx02_base_quirk = (
         dp_id=102,
         attribute_name="irrigation_end_time",
         type=t.CharacterString,
-        converter=lambda x: giex_string_to_dt(x),
+        converter=giex_string_to_dt,
         device_class=SensorDeviceClass.TIMESTAMP,
         translation_key="irrigation_end_time",
         fallback_name="Irrigation end time",
@@ -366,12 +370,28 @@ class GiexIrrigationStatus(t.enum8):
     .applies_to("_TZE284_eaet5qt5", "TS0601")  # Insoma SGW08W
     .applies_to("_TZE284_fhvpaltk", "TS0601")  # SGW08
     .tuya_battery(dp_id=59, battery_type=BatterySize.AA, battery_qty=4)
+    # Each valve is a child device. All data points are on endpoint 1, so the
+    # entities are assigned to the valves one by one.
+    .child_device(
+        "1",
+        translation_key="valve",
+        translation_placeholders={"index": "1"},
+        fallback_name="Valve 1",
+    )
+    .child_device(
+        "2",
+        translation_key="valve",
+        translation_placeholders={"index": "2"},
+        fallback_name="Valve 2",
+    )
     .tuya_switch(
         dp_id=1,
         attribute_name="valve_on_off_1",
         entity_type=EntityType.STANDARD,
         translation_key="valve_on_off_1",
         fallback_name="Valve 1",
+        child_device_id="1",
+        primary=True,
     )
     .tuya_switch(
         dp_id=2,
@@ -379,30 +399,34 @@ class GiexIrrigationStatus(t.enum8):
         entity_type=EntityType.STANDARD,
         translation_key="valve_on_off_2",
         fallback_name="Valve 2",
+        child_device_id="2",
+        primary=True,
     )
     .tuya_number(
         dp_id=13,
         attribute_name="valve_countdown_1",
         type=t.uint16_t,
-        device_class=SensorDeviceClass.DURATION,
+        device_class=NumberDeviceClass.DURATION,
         unit=UnitOfTime.MINUTES,
         min_value=0,
         max_value=1440,
         step=1,
-        translation_key="valve_countdown_1",
-        fallback_name="Irrigation time 1",
+        translation_key="valve_countdown",
+        fallback_name="Irrigation time",
+        child_device_id="1",
     )
     .tuya_number(
         dp_id=14,
         attribute_name="valve_countdown_2",
         type=t.uint16_t,
-        device_class=SensorDeviceClass.DURATION,
+        device_class=NumberDeviceClass.DURATION,
         unit=UnitOfTime.MINUTES,
         min_value=0,
         max_value=1440,
         step=1,
-        translation_key="valve_countdown_2",
-        fallback_name="Irrigation time 2",
+        translation_key="valve_countdown",
+        fallback_name="Irrigation time",
+        child_device_id="2",
     )
     .tuya_sensor(
         dp_id=25,
@@ -412,8 +436,9 @@ class GiexIrrigationStatus(t.enum8):
         device_class=SensorDeviceClass.DURATION,
         unit=UnitOfTime.SECONDS,
         entity_type=EntityType.STANDARD,
-        translation_key="irrigation_duration_1",
-        fallback_name="Irrigation duration 1",
+        translation_key="irrigation_duration",
+        fallback_name="Irrigation duration",
+        child_device_id="1",
     )
     .tuya_sensor(
         dp_id=26,
@@ -423,8 +448,9 @@ class GiexIrrigationStatus(t.enum8):
         device_class=SensorDeviceClass.DURATION,
         unit=UnitOfTime.SECONDS,
         entity_type=EntityType.STANDARD,
-        translation_key="irriation_duration_2",
-        fallback_name="Irrigation duration 2",
+        translation_key="irrigation_duration",
+        fallback_name="Irrigation duration",
+        child_device_id="2",
     )
     .tuya_enum(
         dp_id=104,
@@ -432,8 +458,9 @@ class GiexIrrigationStatus(t.enum8):
         enum_class=GiexIrrigationStatus,
         entity_platform=EntityPlatform.SENSOR,
         entity_type=EntityType.STANDARD,
-        translation_key="valve_status_1",
-        fallback_name="Status 1",
+        translation_key="valve_status",
+        fallback_name="Valve status",
+        child_device_id="1",
     )
     .tuya_enum(
         dp_id=105,
@@ -441,8 +468,9 @@ class GiexIrrigationStatus(t.enum8):
         enum_class=GiexIrrigationStatus,
         entity_platform=EntityPlatform.SENSOR,
         entity_type=EntityType.STANDARD,
-        translation_key="valve_status_2",
-        fallback_name="Status 2",
+        translation_key="valve_status",
+        fallback_name="Valve status",
+        child_device_id="2",
     )
     .skip_configuration()
     .add_to_registry()
@@ -521,7 +549,7 @@ class GiexIrrigationStatus(t.enum8):
         dp_id=5,
         attribute_name="valve_countdown",
         type=t.uint16_t,
-        device_class=SensorDeviceClass.DURATION,
+        device_class=NumberDeviceClass.DURATION,
         unit=UnitOfTime.MINUTES,
         min_value=1,
         max_value=240,
@@ -594,7 +622,7 @@ class GiexIrrigationStatus(t.enum8):
         attribute_name="quantitative_watering",
         type=t.uint16_t,
         unit=UnitOfVolume.LITERS,
-        device_class=SensorDeviceClass.VOLUME,
+        device_class=NumberDeviceClass.VOLUME,
         min_value=0,
         max_value=10000,
         step=1,
@@ -637,7 +665,6 @@ class GiexIrrigationStatus(t.enum8):
         attribute_name="single_watering_amount",
         type=t.uint32_t,
         state_class=SensorStateClass.MEASUREMENT,
-        device_class=SensorDeviceClass.VOLUME,
         unit=UnitOfVolume.LITERS,
         translation_key="single_watering_amount",
         fallback_name="Single watering amount",

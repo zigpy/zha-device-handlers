@@ -3,21 +3,65 @@
 from unittest import mock
 
 import pytest
+from zigpy.profiles import zha
 from zigpy.zcl import foundation
+from zigpy.zcl.clusters.general import LevelControl, OnOff
 
 from tests.common import ClusterListener, wait_for_zigpy_tasks
 import zhaquirks
+from zhaquirks.tuya.mcu import TuyaClusterData, TuyaLevelControl, TuyaMCUCluster
+from zhaquirks.tuya.ts110e import (
+    TUYA_CUSTOM_LEVEL_COMMAND,
+    DimmerSwitchWithNeutral1Gang,
+    DimmerSwitchWithNeutral2Gang,
+    F000LevelControlCluster,
+)
 
 zhaquirks.setup()
 
 
-@pytest.mark.parametrize(
-    "quirk", (zhaquirks.tuya.ts0601_dimmer.TuyaDoubleSwitchDimmer,)
-)
-async def test_command(zigpy_device_from_quirk, quirk):
+@pytest.mark.parametrize("manufacturer", ("_TZE200_a1ovdobn", "_TZE284_a1ovdobn"))
+async def test_moes_zs_d1(zigpy_device_from_v2_quirk, manufacturer):
+    """Test the MOES ZS-D1 dimmer."""
+
+    dimmer = zigpy_device_from_v2_quirk(manufacturer, "TS0601")
+    endpoint = dimmer.endpoints[1]
+
+    assert endpoint.device_type == zha.DeviceType.DIMMABLE_LIGHT
+    assert isinstance(endpoint.tuya_manufacturer, TuyaMCUCluster)
+    assert isinstance(endpoint.on_off, OnOff)
+    assert isinstance(endpoint.level, TuyaLevelControl)
+
+    tuya_cluster = endpoint.tuya_manufacturer
+
+    hdr, data = tuya_cluster.deserialize(
+        b"\x09\x01\x02\x00\x01\x02\x02\x00\x04\x00\x00\x03\x20"
+    )
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+    assert endpoint.level.get(LevelControl.AttributeDefs.current_level.name) == 204
+
+    hdr, data = tuya_cluster.deserialize(b"\x09\x02\x02\x00\x02\x01\x01\x00\x01\x01")
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+    assert endpoint.on_off.get(OnOff.AttributeDefs.on_off.name) == 1
+
+    commands = tuya_cluster.from_cluster_data(
+        TuyaClusterData(
+            endpoint_id=1,
+            cluster_name=TuyaLevelControl.ep_attribute,
+            cluster_attr=LevelControl.AttributeDefs.current_level.name,
+            attr_value=204,
+            expect_reply=True,
+        )
+    )
+    assert len(commands) == 1
+    assert commands[0].datapoints[0].dp == 2
+    assert commands[0].datapoints[0].data.payload == 800
+
+
+async def test_command(zigpy_device_from_v2_quirk):
     """Test write cluster attributes."""
 
-    dimmer_dev = zigpy_device_from_quirk(quirk)
+    dimmer_dev = zigpy_device_from_v2_quirk("_TZE200_e3oitdyu", "TS0601")
     tuya_cluster = dimmer_dev.endpoints[1].tuya_manufacturer
     dimmer1_cluster = dimmer_dev.endpoints[1].level
     switch1_cluster = dimmer_dev.endpoints[1].on_off
@@ -43,6 +87,9 @@ async def test_command(zigpy_device_from_quirk, quirk):
             use_ieee=False,
             ask_for_ack=None,
             priority=None,
+            retries=None,
+            retry_delay=None,
+            aps_encryption=False,
         )
         assert rsp.status == foundation.Status.SUCCESS
 
@@ -59,6 +106,9 @@ async def test_command(zigpy_device_from_quirk, quirk):
             use_ieee=False,
             ask_for_ack=None,
             priority=None,
+            retries=None,
+            retry_delay=None,
+            aps_encryption=False,
         )
         assert rsp.status == foundation.Status.SUCCESS
 
@@ -75,6 +125,9 @@ async def test_command(zigpy_device_from_quirk, quirk):
             use_ieee=False,
             ask_for_ack=None,
             priority=None,
+            retries=None,
+            retry_delay=None,
+            aps_encryption=False,
         )
         assert rsp.status == foundation.Status.SUCCESS
 
@@ -92,6 +145,9 @@ async def test_command(zigpy_device_from_quirk, quirk):
             use_ieee=False,
             ask_for_ack=None,
             priority=None,
+            retries=None,
+            retry_delay=None,
+            aps_encryption=False,
         )
         assert rsp.status == foundation.Status.SUCCESS
 
@@ -109,6 +165,9 @@ async def test_command(zigpy_device_from_quirk, quirk):
             use_ieee=False,
             ask_for_ack=None,
             priority=None,
+            retries=None,
+            retry_delay=None,
+            aps_encryption=False,
         )
         assert rsp.status == foundation.Status.SUCCESS
 
@@ -126,6 +185,9 @@ async def test_command(zigpy_device_from_quirk, quirk):
             use_ieee=False,
             ask_for_ack=None,
             priority=None,
+            retries=None,
+            retry_delay=None,
+            aps_encryption=False,
         )
         m1.assert_called_with(
             cluster=61184,
@@ -137,17 +199,17 @@ async def test_command(zigpy_device_from_quirk, quirk):
             use_ieee=False,
             ask_for_ack=None,
             priority=None,
+            retries=None,
+            retry_delay=None,
+            aps_encryption=False,
         )
         assert rsp.status == foundation.Status.SUCCESS
 
 
-@pytest.mark.parametrize(
-    "quirk", (zhaquirks.tuya.ts0601_dimmer.TuyaDoubleSwitchDimmer,)
-)
-async def test_write_attr(zigpy_device_from_quirk, quirk):
+async def test_write_attr(zigpy_device_from_v2_quirk):
     """Test write cluster attributes."""
 
-    dimmer_dev = zigpy_device_from_quirk(quirk)
+    dimmer_dev = zigpy_device_from_v2_quirk("_TZE200_e3oitdyu", "TS0601")
     tuya_cluster = dimmer_dev.endpoints[1].tuya_manufacturer
     dimmer1_cluster = dimmer_dev.endpoints[1].level
 
@@ -170,6 +232,9 @@ async def test_write_attr(zigpy_device_from_quirk, quirk):
             use_ieee=False,
             ask_for_ack=None,
             priority=None,
+            retries=None,
+            retry_delay=None,
+            aps_encryption=False,
         )
         assert status == [
             foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
@@ -181,13 +246,10 @@ async def test_write_attr(zigpy_device_from_quirk, quirk):
     # assert succ["minimum_level"] == 25
 
 
-@pytest.mark.parametrize(
-    "quirk", (zhaquirks.tuya.ts0601_dimmer.TuyaDoubleSwitchDimmer,)
-)
-async def test_dim_values(zigpy_device_from_quirk, quirk):
+async def test_dim_values(zigpy_device_from_v2_quirk):
     """Test dimming values."""
 
-    dimmer_dev = zigpy_device_from_quirk(quirk)
+    dimmer_dev = zigpy_device_from_v2_quirk("_TZE200_e3oitdyu", "TS0601")
 
     dimmer2_cluster = dimmer_dev.endpoints[2].level
     dimmer2_listener = ClusterListener(dimmer2_cluster)
@@ -258,16 +320,13 @@ async def test_dim_values(zigpy_device_from_quirk, quirk):
     assert succ["current_level"] == 86
 
 
-@pytest.mark.parametrize(
-    "quirk", (zhaquirks.tuya.ts0601_dimmer.TuyaDoubleSwitchDimmer,)
-)
-async def test_doubledimmer_state_report(zigpy_device_from_quirk, quirk):
+async def test_doubledimmer_state_report(zigpy_device_from_v2_quirk):
     """Test tuya double switch."""
 
     TUYA_EP2_DIMM_1 = b"\tV\x02\x01y\x08\x02\x00\x04\x00\x00\x02\xc5"
     TUYA_EP2_DIMM_2 = b"\tW\x02\x01z\x08\x02\x00\x04\x00\x00\x02\x9e"
 
-    dimmer_dev = zigpy_device_from_quirk(quirk)
+    dimmer_dev = zigpy_device_from_v2_quirk("_TZE200_e3oitdyu", "TS0601")
 
     dimmer1_cluster = dimmer_dev.endpoints[1].level
     dimmer1_listener = ClusterListener(dimmer1_cluster)
@@ -297,3 +356,94 @@ async def test_doubledimmer_state_report(zigpy_device_from_quirk, quirk):
     assert len(dimmer2_listener.attribute_updates) == 2
     assert dimmer2_listener.attribute_updates[1][0] == 0x0000
     assert dimmer2_listener.attribute_updates[1][1] == 170
+
+
+@pytest.mark.parametrize(
+    "manufacturer, gangs",
+    (
+        ("_TZE200_e3oitdyu", 2),
+        ("_TZE204_bxoo2swd", 2),
+        ("_TZE200_fjjbhx9d", 2),
+        ("_TZE200_gwkapsoq", 2),
+        ("_TZE204_zenj4lxv", 2),
+        ("_TZE204_o9gyszw2", 2),
+        ("_TZE204_jtbgusdc", 2),
+        ("_TZE200_vm1gyrso", 3),
+        ("_TZE204_1v1dxkck", 3),
+    ),
+)
+async def test_multi_gang_dimmer(zigpy_device_from_v2_quirk, manufacturer, gangs):
+    """Test that the DPs of a multi-gang dimmer's gang update only its endpoint."""
+
+    dimmer = zigpy_device_from_v2_quirk(manufacturer, "TS0601")
+    tuya_cluster = dimmer.endpoints[1].tuya_manufacturer
+
+    # the on/off and brightness DPs of the last gang update only its own endpoint
+    onoff_dp, level_dp = {2: (7, 8), 3: (15, 16)}[gangs]
+    listeners = {
+        ep_id: (
+            ClusterListener(dimmer.endpoints[ep_id].on_off),
+            ClusterListener(dimmer.endpoints[ep_id].level),
+        )
+        for ep_id in range(1, gangs + 1)
+    }
+
+    hdr, data = tuya_cluster.deserialize(
+        b"\x09\x01\x02\x00\x01" + bytes([onoff_dp]) + b"\x01\x00\x01\x01"
+    )
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+    hdr, data = tuya_cluster.deserialize(
+        b"\x09\x02\x02\x00\x02" + bytes([level_dp]) + b"\x02\x00\x04\x00\x00\x03\x20"
+    )
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+
+    for ep_id, (onoff_listener, level_listener) in listeners.items():
+        if ep_id == gangs:
+            assert onoff_listener.attribute_updates == [
+                (OnOff.AttributeDefs.on_off.id, True)
+            ]
+            assert level_listener.attribute_updates == [
+                (LevelControl.AttributeDefs.current_level.id, 204)
+            ]
+        else:
+            assert onoff_listener.attribute_updates == []
+            assert level_listener.attribute_updates == []
+
+
+@pytest.mark.parametrize(
+    "quirk", (DimmerSwitchWithNeutral1Gang, DimmerSwitchWithNeutral2Gang)
+)
+async def test_ts110e_level_commands(zigpy_device_from_quirk, quirk):
+    """Test the TS110E level cluster's command conversion and fallthrough."""
+
+    device = zigpy_device_from_quirk(quirk)
+    level_cluster = device.endpoints[1].level
+    assert isinstance(level_cluster, F000LevelControlCluster)
+
+    with mock.patch.object(
+        level_cluster.endpoint, "request", return_value=foundation.Status.SUCCESS
+    ) as request:
+        # move_to_level is sent as the Tuya level command, scaled to 10-1000
+        await level_cluster.move_to_level(level=254, transition_time=0)
+        assert request.call_count == 1
+        assert request.call_args.kwargs["command_id"] == TUYA_CUSTOM_LEVEL_COMMAND
+        assert request.call_args.kwargs["data"][-4:] == b"\xe8\x03\x00\x00"
+
+        # other commands are sent unchanged
+        request.reset_mock()
+        await level_cluster.stop()
+        assert request.call_count == 1
+        assert (
+            request.call_args.kwargs["command_id"]
+            == LevelControl.ServerCommandDefs.stop.id
+        )
+
+        request.reset_mock()
+        await level_cluster.step(step_mode=0, step_size=10, transition_time=5)
+        assert request.call_count == 1
+        assert (
+            request.call_args.kwargs["command_id"]
+            == LevelControl.ServerCommandDefs.step.id
+        )
+        # step_mode, step_size, transition_time (uint16)
+        assert request.call_args.kwargs["data"][-4:] == b"\x00\x0a\x05\x00"

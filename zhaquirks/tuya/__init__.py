@@ -9,10 +9,9 @@ import enum
 import logging
 from typing import Any, Final
 
-from zigpy.quirks import BaseCustomDevice, CustomCluster, CustomDevice
 import zigpy.types as t
-from zigpy.typing import AddressingMode
-from zigpy.zcl import BaseAttributeDefs, foundation
+from zigpy.typing import UNDEFINED, AddressingMode, UndefinedType
+from zigpy.zcl import BaseAttributeDefs, ClusterType, foundation
 from zigpy.zcl.clusters.closures import WindowCovering
 from zigpy.zcl.clusters.general import Basic, LevelControl, OnOff, PowerConfiguration
 from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
@@ -21,15 +20,22 @@ from zigpy.zcl.clusters.smartenergy import Metering
 from zigpy.zcl.foundation import BaseCommandDefs, ZCLAttributeDef
 
 from zhaquirks import Bus, EventableCluster, LocalDataCluster
+from zhaquirks.builder import ButtonEvent, ButtonEventMetadata, ButtonEventType
+from zhaquirks.clusters import CustomCluster
 from zhaquirks.const import (
+    BUTTON,
     DOUBLE_PRESS,
+    ENDPOINTS,
     LEFT,
     LONG_PRESS,
+    OUTPUT_CLUSTERS,
     RIGHT,
     SHORT_PRESS,
     ZHA_SEND_EVENT,
     BatterySize,
 )
+from zhaquirks.device import BaseCustomDevice
+from zhaquirks.legacy import CustomDevice
 
 # ---------------------------------------------------------
 # Tuya Custom Cluster ID
@@ -47,6 +53,7 @@ TUYA_GET_DATA = 0x01
 TUYA_SET_DATA_RESPONSE = 0x02
 TUYA_QUERY_DATA = 0x03
 TUYA_SEND_DATA = 0x04
+TUYA_ACTIVE_STATUS_RPT_ALT = 0x05
 TUYA_ACTIVE_STATUS_RPT = 0x06
 TUYA_SET_TIME = 0x24
 # TODO: To be checked
@@ -159,7 +166,7 @@ class TuyaData:
 
     def __init__(
         self,
-        value: TuyaDPType | None = None,
+        value: object | None = None,
         function: t.uint8_t = t.uint8_t(0),
         raw: bytes | None = None,
     ):
@@ -237,6 +244,20 @@ class TuyaData:
             self.raw = value.serialize()
         else:
             raise ValueError(f"Unknown {self.dp_type} datapoint type")
+
+    def __repr__(self) -> str:
+        """Show the type and raw bytes, plus the payload if it decodes and differs from raw."""
+        fields = (
+            f"dp_type={self.dp_type!r}, function={self.function!r}, raw={self.raw!r}"
+        )
+        try:
+            payload = self.payload
+        except (AttributeError, TypeError, ValueError):
+            payload = None
+        # a RAW payload is `raw` itself, so don't show the same bytes twice
+        if payload is not None and self.dp_type != TuyaDPType.RAW:
+            fields += f", *payload={payload!r}"
+        return f"{type(self).__name__}({fields})"
 
     def serialize(self) -> bytes:
         """Serialize Tuya data."""
@@ -338,27 +359,11 @@ class MCUVersionRsp(t.Struct):
 
 
 class NoManufacturerCluster(CustomCluster):
-    """Forces the NO manufacturer id in command."""
+    """Originally used to force no manufacturer id in command. Now without function.
 
-    async def command(
-        self,
-        command_id: foundation.GeneralCommand | int | t.uint8_t,
-        *args,
-        manufacturer: int | t.uint16_t | None = None,
-        expect_reply: bool = True,
-        tsn: int | t.uint8_t | None = None,
-        **kwargs: Any,
-    ):
-        """Override the default Cluster command."""
-        self.debug("Setting the NO manufacturer id in command: %s", command_id)
-        return await super().command(
-            command_id,
-            *args,
-            manufacturer=foundation.ZCLHeader.NO_MANUFACTURER_ID,
-            expect_reply=expect_reply,
-            tsn=tsn,
-            **kwargs,
-        )
+    Instead, specify manufacturer_code=None in the command definitions instead.
+    TODO: Remove this class once all clusters are properly migrated.
+    """
 
 
 class TuyaManufCluster(CustomCluster):
@@ -369,9 +374,6 @@ class TuyaManufCluster(CustomCluster):
     ep_attribute = "tuya_manufacturer"
     set_time_offset: datetime.datetime | None = None
     set_time_local_offset: datetime.datetime | None = None
-
-    # remove manufacturer id for cluster, important for `TUYA_SET_DATA` commands
-    manufacturer_id_override: t.uint16_t = foundation.ZCLHeader.NO_MANUFACTURER_ID
 
     # TODO: remove, kept for backwards compatibility
     Command = Command
@@ -401,32 +403,32 @@ class TuyaManufCluster(CustomCluster):
         """Server command definitions."""
 
         set_data = foundation.ZCLCommandDef(
-            id=0x0000, schema={"param": Command}, is_manufacturer_specific=True
+            id=0x0000, schema={"param": Command}, manufacturer_code=None
         )
         mcu_version_req = foundation.ZCLCommandDef(
-            id=0x0010, schema={"param": t.uint16_t}, is_manufacturer_specific=True
+            id=0x0010, schema={"param": t.uint16_t}, manufacturer_code=None
         )
         set_time = foundation.ZCLCommandDef(
-            id=0x0024, schema={"param": TuyaTimePayload}, is_manufacturer_specific=True
+            id=0x0024, schema={"param": TuyaTimePayload}, manufacturer_code=None
         )
 
     class ClientCommandDefs(BaseCommandDefs):
         """Client command definitions."""
 
         get_data = foundation.ZCLCommandDef(
-            id=0x0001, schema={"param": Command}, is_manufacturer_specific=True
+            id=0x0001, schema={"param": Command}, manufacturer_code=None
         )
         set_data_response = foundation.ZCLCommandDef(
-            id=0x0002, schema={"param": Command}, is_manufacturer_specific=True
+            id=0x0002, schema={"param": Command}, manufacturer_code=None
         )
         active_status_report = foundation.ZCLCommandDef(
-            id=0x0006, schema={"param": Command}, is_manufacturer_specific=True
+            id=0x0006, schema={"param": Command}, manufacturer_code=None
         )
         mcu_version_rsp = foundation.ZCLCommandDef(
-            id=0x0011, schema={"param": MCUVersionRsp}, is_manufacturer_specific=True
+            id=0x0011, schema={"param": MCUVersionRsp}, manufacturer_code=None
         )
         set_time_request = foundation.ZCLCommandDef(
-            id=0x0024, schema={"param": t.data16}, is_manufacturer_specific=True
+            id=0x0024, schema={"param": t.data16}, manufacturer_code=None
         )
 
     def __init__(self, *args, **kwargs):
@@ -484,6 +486,18 @@ class TuyaManufCluster(CustomCluster):
             super().command(TUYA_SET_TIME, payload, expect_reply=False)
         )
 
+    def _write_attr_records(self, attributes: dict) -> list[foundation.Attribute]:
+        """Convert attributes dict to list of Attribute records."""
+        records = []
+        for attr, value in attributes.items():
+            attr_def = self.find_attribute(attr)
+            record = foundation.Attribute(
+                attrid=attr_def.id, value=foundation.TypeValue()
+            )
+            record.value.value = attr_def.type(value)
+            records.append(record)
+        return records
+
 
 class TuyaManufClusterAttributes(TuyaManufCluster):
     """Manufacturer specific cluster for Tuya converting attributes <-> commands."""
@@ -527,15 +541,25 @@ class TuyaManufClusterAttributes(TuyaManufCluster):
         self._update_attribute(tuya_cmd, zvalue)
 
     async def read_attributes(
-        self, attributes, allow_cache=False, only_cache=False, manufacturer=None
-    ):
+        self,
+        attributes: list[int | str | foundation.ZCLAttributeDef],
+        **kwargs,
+    ) -> Any:
         """Ignore remote reads as the "get_data" command doesn't seem to do anything."""
 
+        kwargs.pop("allow_cache", None)
+        kwargs.pop("only_cache", None)
+
         return await super().read_attributes(
-            attributes, allow_cache=True, only_cache=True, manufacturer=manufacturer
+            attributes, allow_cache=True, only_cache=True, **kwargs
         )
 
-    async def write_attributes(self, attributes, manufacturer=None):
+    async def write_attributes(
+        self,
+        attributes: dict[str | int | foundation.ZCLAttributeDef, Any],
+        manufacturer: int | UndefinedType | None = UNDEFINED,  # XXX: default in quirks
+        **kwargs,
+    ) -> list[list[foundation.WriteAttributesStatusRecord]]:
         """Defer attributes writing to the set_data tuya command."""
 
         records = self._write_attr_records(attributes)
@@ -588,7 +612,7 @@ class BaseEnchantedDevice(BaseCustomDevice):
         )
         attr_to_read = [4, 0, 1, 5, 7, 0xFFFE]
         basic_cluster = self.endpoints[1].in_clusters[Basic.cluster_id]
-        await basic_cluster.read_attributes(attr_to_read)
+        await basic_cluster.read_attributes(attr_to_read, split_requests=False)
         self.debug("Executed attribute read spell on Tuya device %s", self.ieee)
 
     async def spell_data_query(self):
@@ -739,7 +763,11 @@ class TuyaThermostatCluster(LocalDataCluster, Thermostat):
         """Map standardized attribute value to dict of manufacturer values."""
         return {}
 
-    async def write_attributes(self, attributes, manufacturer=None):
+    async def write_attributes(
+        self,
+        attributes: dict[str | int | foundation.ZCLAttributeDef, Any],
+        **kwargs,
+    ) -> list[list[foundation.WriteAttributesStatusRecord]]:
         """Implement writeable attributes."""
 
         records = self._write_attr_records(attributes)
@@ -777,7 +805,7 @@ class TuyaThermostatCluster(LocalDataCluster, Thermostat):
             ]
 
         await self.endpoint.tuya_manufacturer.write_attributes(
-            manufacturer_attrs, manufacturer=manufacturer
+            manufacturer_attrs, **kwargs
         )
 
         return [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
@@ -801,7 +829,9 @@ class TuyaThermostatCluster(LocalDataCluster, Thermostat):
                 command_id=command_id, status=foundation.Status.UNSUP_CLUSTER_COMMAND
             )
 
-        mode, offset = args
+        # setpoint_raise_lower, the arguments given positionally or as keywords
+        params = dict(zip(("mode", "amount"), args)) | kwargs
+        mode, offset = params["mode"], params["amount"]
         if mode not in (self.SetpointMode.Heat, self.SetpointMode.Both):
             return foundation.GENERAL_COMMANDS[
                 foundation.GeneralCommand.Default_Response
@@ -851,7 +881,11 @@ class TuyaUserInterfaceCluster(LocalDataCluster, UserInterface):
         """Map standardized attribute value to dict of manufacturer values."""
         return {}
 
-    async def write_attributes(self, attributes, manufacturer=None):
+    async def write_attributes(
+        self,
+        attributes: dict[str | int | foundation.ZCLAttributeDef, Any],
+        **kwargs,
+    ) -> list[list[foundation.WriteAttributesStatusRecord]]:
         """Defer the keypad_lockout attribute to child_lock."""
 
         records = self._write_attr_records(attributes)
@@ -890,7 +924,7 @@ class TuyaUserInterfaceCluster(LocalDataCluster, UserInterface):
             ]
 
         await self.endpoint.tuya_manufacturer.write_attributes(
-            manufacturer_attrs, manufacturer=manufacturer
+            manufacturer_attrs, **kwargs
         )
 
         return [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
@@ -978,6 +1012,16 @@ class TuyaPowerConfigurationCluster4AA(PowerConfiguration, TuyaLocalCluster):
         PowerConfiguration.AttributeDefs.battery_size.id: BatterySize.AA,
         PowerConfiguration.AttributeDefs.battery_rated_voltage.id: 15,
         PowerConfiguration.AttributeDefs.battery_quantity.id: 4,
+    }
+
+
+class TuyaPowerConfigurationCluster1CR123A(PowerConfiguration, TuyaLocalCluster):
+    """PowerConfiguration cluster for devices with 1 CR123A."""
+
+    _CONSTANT_ATTRIBUTES = {
+        PowerConfiguration.AttributeDefs.battery_size.id: BatterySize.CR123A,
+        PowerConfiguration.AttributeDefs.battery_rated_voltage.id: 30,
+        PowerConfiguration.AttributeDefs.battery_quantity.id: 1,
     }
 
 
@@ -1111,6 +1155,76 @@ class TuyaSmartRemoteOnOffCluster(OnOff, EventableCluster):
             self.listener_event(
                 ZHA_SEND_EVENT, self.press_type.get(press_type, "unknown"), []
             )
+
+
+def smart_remote_button_events(
+    replacement: dict[str, Any], buttons: int, *, hold: bool = True
+) -> tuple[ButtonEventMetadata, ...]:
+    """Return the button event entities of a Tuya scene remote.
+
+    Button N reports its presses from endpoint N with the `press_type` command of
+    `TuyaSmartRemoteOnOffCluster`, which fires the `SHORT_PRESS`, `DOUBLE_PRESS` and
+    `LONG_PRESS` triggers of subtype `button_N`. The remote resolves single and double
+    presses itself. A hold is reported once, after the button is released: observed on
+    TS0041-TS0044 and assumed for the TS0046, the same remote family. The TS004F
+    remotes pass `hold=False`, which leaves the hold out of the entities, since their
+    hold timing isn't confirmed.
+    """
+    entities = []
+
+    for button in range(1, buttons + 1):
+        subtype = f"{BUTTON}_{button}"
+        endpoint = replacement[ENDPOINTS][button]
+        cluster_type = (
+            ClusterType.Client
+            if TuyaSmartRemoteOnOffCluster in endpoint.get(OUTPUT_CLUSTERS, [])
+            else ClusterType.Server
+        )
+
+        if buttons == 1:
+            names: dict[str, Any] = {
+                "unique_id_suffix": BUTTON,
+                "translation_key": BUTTON,
+                "fallback_name": "Button",
+            }
+        else:
+            names = {
+                "unique_id_suffix": subtype,
+                "translation_key": "button_numbered",
+                "translation_placeholders": {"number": str(button)},
+                "fallback_name": f"Button {button}",
+            }
+
+        events = [
+            ButtonEvent(
+                event_type=ButtonEventType.SINGLE_PRESS,
+                trigger=(SHORT_PRESS, subtype),
+            ),
+            ButtonEvent(
+                event_type=ButtonEventType.MULTI_PRESS,
+                trigger=(DOUBLE_PRESS, subtype),
+                press_count=2,
+            ),
+        ]
+        if hold:
+            events.append(
+                ButtonEvent(
+                    event_type=ButtonEventType.LONG_PRESS_END,
+                    trigger=(LONG_PRESS, subtype),
+                )
+            )
+
+        entities.append(
+            ButtonEventMetadata(
+                events=events,
+                cluster_id=TuyaSmartRemoteOnOffCluster.cluster_id,
+                cluster_type=cluster_type,
+                endpoint_id=button,
+                **names,
+            )
+        )
+
+    return tuple(entities)
 
 
 MULTIPLIER = 0x0301
@@ -1338,7 +1452,8 @@ class TuyaWindowCoverControl(LocalDataCluster, WindowCovering):
                 if self.endpoint.device.tuya_cover_inverted_by_default
                 else invert_attr
             )
-            position = args[0] if invert else 100 - args[0]
+            percent = args[0] if args else kwargs["percentage_lift_value"]
+            position = percent if invert else 100 - percent
             tuya_payload.data = [
                 4,
                 0,
@@ -1511,6 +1626,46 @@ class DPToAttributeMapping:
     converter: Callable[[Any], Any] | None = None
     endpoint_id: int | None = None
 
+    def __init__(
+        self,
+        ep_attribute: str,
+        attribute_name: str | tuple[str, ...],
+        converter: Callable[[Any], Any] | None = None,
+        endpoint_id: int | None = None,
+    ):
+        """Init DPToAttributeMapping."""
+        self.ep_attribute = ep_attribute
+        self.attribute_name = attribute_name
+        self.converter = converter
+        self.endpoint_id = endpoint_id
+
+        if not isinstance(attribute_name, str):
+            _LOGGER.debug(
+                "Using a tuple for attribute_name is deprecated, please update ZHA quirks "
+                "to use multiple DPToAttributeMapping instances instead. Affected tuple: %s",
+                attribute_name,
+            )
+
+    def decompose_attributes(self) -> list[DPToAttributeMapping]:
+        """Decompose attributes into multiple mappings."""
+
+        def wrap_converter(converter: Callable[[Any], Any] | None, attr_index: int):
+            if converter is None:
+                return None
+            return lambda args: converter(args)[attr_index]
+
+        if isinstance(self.attribute_name, tuple):
+            return [
+                DPToAttributeMapping(
+                    self.ep_attribute,
+                    attr_name,
+                    wrap_converter(self.converter, attr_index),
+                    self.endpoint_id,
+                )
+                for attr_index, attr_name in enumerate(self.attribute_name)
+            ]
+        return [self]
+
 
 @dataclasses.dataclass
 class AttributeWithMask:
@@ -1536,9 +1691,6 @@ class TuyaNewManufCluster(CustomCluster):
     # command for writing datapoint values to the device, some use TUYA_SEND_DATA
     mcu_write_command: foundation.GeneralCommand | int | t.uint8_t = TUYA_SET_DATA
 
-    # remove manufacturer id for cluster, important for `TUYA_SET_DATA` commands
-    manufacturer_id_override: t.uint16_t = foundation.ZCLHeader.NO_MANUFACTURER_ID
-
     class AttributeDefs(BaseAttributeDefs):
         """Attribute Definitions."""
 
@@ -1546,22 +1698,22 @@ class TuyaNewManufCluster(CustomCluster):
         """Server command definitions."""
 
         query_data = foundation.ZCLCommandDef(
-            id=TUYA_QUERY_DATA, schema={}, is_manufacturer_specific=True
+            id=TUYA_QUERY_DATA, schema={}, manufacturer_code=None
         )
         set_data = foundation.ZCLCommandDef(
             id=TUYA_SET_DATA,
             schema={"data": TuyaCommand},
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         send_data = foundation.ZCLCommandDef(
             id=TUYA_SEND_DATA,
             schema={"data": TuyaCommand},
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         set_time = foundation.ZCLCommandDef(
             id=TUYA_SET_TIME,
             schema={"time": TuyaTimePayload},
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
 
     class ClientCommandDefs(BaseCommandDefs):
@@ -1570,20 +1722,25 @@ class TuyaNewManufCluster(CustomCluster):
         get_data = foundation.ZCLCommandDef(
             id=TUYA_GET_DATA,
             schema={"data": TuyaCommand},
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         set_data_response = foundation.ZCLCommandDef(
             id=TUYA_SET_DATA_RESPONSE,
             schema={"data": TuyaCommand},
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
+        )
+        active_status_report_alt = foundation.ZCLCommandDef(
+            id=TUYA_ACTIVE_STATUS_RPT_ALT,
+            schema={"data": TuyaCommand},
+            manufacturer_code=None,
         )
         active_status_report = foundation.ZCLCommandDef(
             id=TUYA_ACTIVE_STATUS_RPT,
             schema={"data": TuyaCommand},
-            is_manufacturer_specific=True,
+            manufacturer_code=None,
         )
         set_time_request = foundation.ZCLCommandDef(
-            id=TUYA_SET_TIME, schema={"data": t.data16}, is_manufacturer_specific=True
+            id=TUYA_SET_TIME, schema={"data": t.data16}, manufacturer_code=None
         )
 
     dp_to_attribute: dict[int, DPToAttributeMapping | list[DPToAttributeMapping]] = {}
@@ -1593,10 +1750,19 @@ class TuyaNewManufCluster(CustomCluster):
         """Initialize the cluster and mark attributes as valid on LocalDataClusters."""
         super().__init__(*args, **kwargs)
 
-        self._dp_to_attributes: dict[int, list[DPToAttributeMapping]] = {
-            dp: attr if isinstance(attr, list) else [attr]
-            for dp, attr in self.dp_to_attribute.items()
-        }
+        # Normalize dp_to_attribute: map each DP to a flat list of single attr mappings
+        # This decomposes old tuple-based mappings
+        self._dp_to_attributes: dict[int, list[DPToAttributeMapping]] = {}
+        for dp, mappings in self.dp_to_attribute.items():
+            # Normalize to list (dp_to_attribute allows single mapping or list)
+            if not isinstance(mappings, list):
+                mappings = [mappings]
+            # Flatten: decompose any tuple-based mappings into individual mappings
+            self._dp_to_attributes[dp] = [
+                decomposed
+                for mapping in mappings
+                for decomposed in mapping.decompose_attributes()
+            ]
         for dp_map in self._dp_to_attributes.values():
             # get the endpoint that is being mapped to
             endpoint = self.endpoint
@@ -1666,6 +1832,12 @@ class TuyaNewManufCluster(CustomCluster):
         """Handle get_data response (report)."""
         dp_error = False
         for record in command.datapoints:
+            self.debug(
+                "Received datapoint %s (%s, raw %s)",
+                record.dp,
+                record.data.dp_type,
+                record.data.raw,
+            )
             try:
                 dp_handler = self.data_point_handlers[record.dp]
                 getattr(self, dp_handler)(record)
@@ -1673,15 +1845,16 @@ class TuyaNewManufCluster(CustomCluster):
                 self.debug("No datapoint handler for %s", record)
                 dp_error = True
                 # return foundation.Status.UNSUPPORTED_ATTRIBUTE
-
-        _LOGGER.debug(
-            "[0x%04x:%s:0x%04x] Received value %s for attribute 0x%04x",
-            self.endpoint.device.nwk,
-            self.endpoint.endpoint_id,
-            self.cluster_id,
-            record.data.payload,
-            record.dp,
-        )
+            except ValueError as exc:
+                # Some devices send malformed datapoints, e.g. a VALUE with 1 byte.
+                # Skip them, so the command is still acknowledged.
+                self.warning(
+                    "Ignoring invalid datapoint %s (%s, raw %s): %s",
+                    record.dp,
+                    record.data.dp_type,
+                    record.data.raw.hex(),
+                    exc,
+                )
 
         return (
             foundation.Status.SUCCESS
@@ -1691,6 +1864,7 @@ class TuyaNewManufCluster(CustomCluster):
 
     handle_set_data_response = handle_get_data
     handle_active_status_report = handle_get_data
+    handle_active_status_report_alt = handle_get_data
 
     def handle_set_time_request(self, payload: t.uint16_t) -> foundation.Status:
         """Handle Time set request."""
@@ -1713,15 +1887,9 @@ class TuyaNewManufCluster(CustomCluster):
             if mapped_attr.converter:
                 value = mapped_attr.converter(value)
 
-            if isinstance(mapped_attr.attribute_name, tuple):
-                for k, v in zip(mapped_attr.attribute_name, value):
-                    if isinstance(v, AttributeWithMask):
-                        v = cluster.get(k, 0) & (~v.mask) | v.value
-                    cluster.update_attribute(k, v)
-            else:
-                if isinstance(value, AttributeWithMask):
-                    value = (
-                        cluster.get(mapped_attr.attribute_name, 0) & (~value.mask)
-                        | value.value
-                    )
-                cluster.update_attribute(mapped_attr.attribute_name, value)
+            if isinstance(value, AttributeWithMask):
+                value = (
+                    cluster.get(mapped_attr.attribute_name, 0) & (~value.mask)
+                    | value.value
+                )
+            cluster.update_attribute(mapped_attr.attribute_name, value)

@@ -1,7 +1,6 @@
 """Device handler for Terncy knob smart dimmer."""
 
 from zigpy.profiles import zha
-from zigpy.quirks import CustomDevice
 from zigpy.zcl.clusters.general import (
     Basic,
     Identify,
@@ -19,7 +18,13 @@ from zhaquirks.const import (
     OUTPUT_CLUSTERS,
     PROFILE_ID,
 )
-from zhaquirks.terncy import BUTTON_TRIGGERS, KNOB_TRIGGERS, TerncyRawCluster
+from zhaquirks.legacy import CustomDevice
+from zhaquirks.terncy import (
+    BUTTON_EVENT_ENTITIES,
+    BUTTON_TRIGGERS,
+    KNOB_TRIGGERS,
+    TerncyRawCluster,
+)
 
 TERNCY_KNOB_DEVICE_TYPE = 0x01F2
 
@@ -64,3 +69,5 @@ class TerncyKnobSmartDimmer(CustomDevice):
     }
 
     device_automation_triggers = {**BUTTON_TRIGGERS, **KNOB_TRIGGERS}
+
+    button_event_entities = BUTTON_EVENT_ENTITIES

@@ -1,7 +1,6 @@
 """icasa KPD14S device."""
 
 from zigpy.profiles import zha
-from zigpy.quirks import CustomDevice
 from zigpy.zcl.clusters.general import (
     Basic,
     Groups,
@@ -44,6 +43,8 @@ from zhaquirks.const import (
     TURN_OFF,
     TURN_ON,
 )
+from zhaquirks.icasa import ON_OFF_BUTTON_EVENT_ENTITIES, scene_button_event_entities
+from zhaquirks.legacy import CustomDevice
 
 
 class IcasaKPD14S(CustomDevice):
@@ -153,3 +154,8 @@ class IcasaKPD14S(CustomDevice):
             PARAMS: {"group_id": 0, "scene_id": 2},
         },
     }
+
+    button_event_entities = (
+        *ON_OFF_BUTTON_EVENT_ENTITIES,
+        *scene_button_event_entities(2),
+    )

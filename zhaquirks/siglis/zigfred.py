@@ -1,12 +1,11 @@
 """zigfred device handler."""
 
 import logging
-from typing import Any, Optional, Union
+from typing import Any
 
 from zigpy.profiles import zgp, zha
-from zigpy.quirks import CustomCluster, CustomDevice
 import zigpy.types as t
-from zigpy.zcl import foundation
+from zigpy.zcl import ClusterType, foundation
 from zigpy.zcl.clusters.closures import WindowCovering
 from zigpy.zcl.clusters.general import (
     Basic,
@@ -20,6 +19,8 @@ from zigpy.zcl.clusters.general import (
 from zigpy.zcl.clusters.lighting import Color
 from zigpy.zcl.foundation import BaseCommandDefs
 
+from zhaquirks.builder import ButtonEvent, ButtonEventMetadata, ButtonEventType
+from zhaquirks.clusters import CustomCluster
 from zhaquirks.const import (
     BUTTON,
     BUTTON_1,
@@ -40,6 +41,7 @@ from zhaquirks.const import (
     SHORT_PRESS,
     ZHA_SEND_EVENT,
 )
+from zhaquirks.legacy import CustomDevice
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -105,13 +107,49 @@ class ZigfredCluster(CustomCluster):
         hdr: foundation.ZCLHeader,
         args: list[Any],
         *,
-        dst_addressing: Optional[
-            Union[t.Addressing.Group, t.Addressing.IEEE, t.Addressing.NWK]
-        ] = None,
+        dst_addressing: t.AddrMode | None = None,
     ) -> None:
         """Handle cluster specific commands."""
         if hdr.command_id == ZIGFRED_CLUSTER_COMMAND_BUTTON_EVENT:
             self._process_button_event(args[0])
+
+
+# Each button tells single from double presses, and reports a hold when it is
+# reached and when the button is released. The hold report carries a duration, so
+# it may be repeated while held; only the first one is a long press start.
+BUTTON_EVENT_ENTITIES = tuple(
+    ButtonEventMetadata(
+        events=[
+            ButtonEvent(
+                event_type=ButtonEventType.SINGLE_PRESS,
+                trigger=(SHORT_PRESS, button),
+            ),
+            ButtonEvent(
+                event_type=ButtonEventType.MULTI_PRESS,
+                trigger=(DOUBLE_PRESS, button),
+                press_count=2,
+            ),
+            ButtonEvent(
+                event_type=ButtonEventType.LONG_PRESS_START,
+                trigger=(LONG_PRESS, button),
+                repeats=True,
+            ),
+            ButtonEvent(
+                event_type=ButtonEventType.LONG_PRESS_END,
+                trigger=(LONG_RELEASE, button),
+                while_held=True,
+            ),
+        ],
+        cluster_id=ZIGFRED_CLUSTER_ID,
+        cluster_type=ClusterType.Server,
+        endpoint_id=5,
+        unique_id_suffix=button,
+        translation_key="button_numbered",
+        translation_placeholders={"number": str(number)},
+        fallback_name=f"Button {number}",
+    )
+    for number, button in enumerate((BUTTON_1, BUTTON_2, BUTTON_3, BUTTON_4), start=1)
+)
 
 
 class ZigfredUno(CustomDevice):
@@ -259,6 +297,8 @@ class ZigfredUno(CustomDevice):
         (LONG_RELEASE, BUTTON_3): {COMMAND: f"{BUTTON_3}_{LONG_RELEASE}"},
         (LONG_RELEASE, BUTTON_4): {COMMAND: f"{BUTTON_4}_{LONG_RELEASE}"},
     }
+
+    button_event_entities = BUTTON_EVENT_ENTITIES
 
 
 class ZigfredPlus(CustomDevice):
@@ -528,3 +568,5 @@ class ZigfredPlus(CustomDevice):
         (LONG_RELEASE, BUTTON_3): {COMMAND: f"{BUTTON_3}_{LONG_RELEASE}"},
         (LONG_RELEASE, BUTTON_4): {COMMAND: f"{BUTTON_4}_{LONG_RELEASE}"},
     }
+
+    button_event_entities = BUTTON_EVENT_ENTITIES
