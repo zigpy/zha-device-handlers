@@ -348,7 +348,7 @@ class SonoffSoilCluster(CustomCluster):
             upper_value, upper_status = await self._value_for_write(attributes, upper)
 
             for status in (lower_status, upper_status):
-                if status is not None:
+                if status not in (None, foundation.Status.UNSUPPORTED_ATTRIBUTE):
                     failed_attr = lower if lower.id in pending_ids else upper
                     return self._status_record(status, failed_attr.id)
 

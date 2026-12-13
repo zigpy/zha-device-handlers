@@ -238,30 +238,49 @@ async def test_snzb_ssz2n_threshold_validation_reads_missing_value(
 
 
 @pytest.mark.parametrize(
-    ("read_result", "read_error", "expected_status"),
+    ("read_result", "read_failure", "read_error", "expected_status"),
     [
-        ({}, TimeoutError(), foundation.Status.FAILURE),
+        ({}, {}, TimeoutError(), foundation.Status.FAILURE),
         (
             {
                 SonoffSoilCluster.AttributeDefs.humidity_threshold_damp: foundation.DataType.uint16.non_value
             },
+            {},
             None,
-            foundation.Status.UNSUPPORTED_ATTRIBUTE,
+            None,
+        ),
+        (
+            {},
+            {
+                SonoffSoilCluster.AttributeDefs.humidity_threshold_damp: foundation.Status.UNSUPPORTED_ATTRIBUTE
+            },
+            None,
+            None,
         ),
     ],
 )
 async def test_snzb_ssz2n_threshold_validation_read_failure(
     zigpy_device_from_v2_quirk,
     read_result,
+    read_failure,
     read_error,
     expected_status,
 ):
-    """Do not write a threshold when the other value cannot be read."""
+    """Allow threshold writes when the other value is unavailable."""
     device = _snzb_ssz2n_device(zigpy_device_from_v2_quirk)
     soil = device.endpoints[1].sonoff_soil_cluster
 
     lower = SonoffSoilCluster.AttributeDefs.humidity_threshold_dry
     upper = SonoffSoilCluster.AttributeDefs.humidity_threshold_damp
+
+    write_response = [
+        [
+            foundation.WriteAttributesStatusRecord(
+                status=foundation.Status.SUCCESS,
+                attrid=lower.id,
+            )
+        ]
+    ]
 
     with (
         mock.patch.object(
@@ -269,21 +288,26 @@ async def test_snzb_ssz2n_threshold_validation_read_failure(
             "read_attributes",
             mock.AsyncMock(
                 side_effect=read_error,
-                return_value=(read_result, {}),
+                return_value=(read_result, read_failure),
             ),
         ) as mock_read,
         mock.patch.object(
             soil,
             "write_attributes_raw",
-            mock.AsyncMock(),
+            mock.AsyncMock(return_value=write_response),
         ) as mock_write,
     ):
         result = await soil.write_attributes({lower.name: 2000})
 
-    assert result[0][0].status == expected_status
-    assert result[0][0].attrid == lower.id
     mock_read.assert_awaited_once_with([upper])
-    mock_write.assert_not_called()
+
+    if read_error is not None:
+        assert result[0][0].status == expected_status
+        assert result[0][0].attrid == lower.id
+        mock_write.assert_not_called()
+    else:
+        assert result[0][0].status == foundation.Status.SUCCESS
+        mock_write.assert_awaited_once()
 
 
 async def test_snzb_ssz2n_disabled_statuses(
