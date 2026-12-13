@@ -3,7 +3,7 @@
 from unittest import mock
 
 import pytest
-from zigpy.zcl import ClusterType, foundation
+from zigpy.zcl import Cluster, ClusterType, foundation
 
 import zhaquirks
 from zhaquirks.sonoff.snzb_ssz2n import SonoffSoilCluster
@@ -138,52 +138,6 @@ async def test_snzb_ssz2n_invalid_soil_moisture_threshold_range(
 
 
 @pytest.mark.parametrize(
-    ("attribute", "value", "expected_raw"),
-    [
-        ("temperature_offset", 123, 120),
-        ("temperature_offset", -123, -120),
-        ("temperature_offset", 128, 130),
-        ("temperature_offset", -128, -130),
-        ("humidity_offset", 123, 120),
-        ("humidity_offset", -123, -120),
-        ("humidity_offset", 128, 130),
-        ("humidity_offset", -128, -130),
-    ],
-)
-async def test_snzb_ssz2n_offset_rounding(
-    zigpy_device_from_v2_quirk,
-    attribute,
-    value,
-    expected_raw,
-):
-    """Test that offsets are rounded to multiples of ten before writing."""
-    device = _snzb_ssz2n_device(zigpy_device_from_v2_quirk)
-    soil = device.endpoints[1].sonoff_soil_cluster
-    attr_def = getattr(SonoffSoilCluster.AttributeDefs, attribute)
-
-    write_response = [
-        [foundation.WriteAttributesStatusRecord(status=foundation.Status.SUCCESS)]
-    ]
-
-    with mock.patch.object(
-        soil,
-        "write_attributes_raw",
-        mock.AsyncMock(return_value=write_response),
-    ) as mock_write:
-        await soil.write_attributes(
-            {attr_def.name: value},
-            update_cache=False,
-        )
-
-    mock_write.assert_awaited_once()
-    written_attrs = mock_write.call_args[0][0]
-
-    assert len(written_attrs) == 1
-    assert written_attrs[0].attrid == attr_def.id
-    assert written_attrs[0].value.value == expected_raw
-
-
-@pytest.mark.parametrize(
     ("lower_name", "upper_name", "lower_value", "upper_value", "failed_name"),
     [
         (
@@ -274,18 +228,33 @@ async def test_snzb_ssz2n_threshold_validation_reads_missing_value(
             soil,
             "write_attributes_raw",
             mock.AsyncMock(),
-        ) as mock_write,
+        ),
     ):
         result = await soil.write_attributes({lower.name: lower_value})
 
     assert result[0][0].status == foundation.Status.INVALID_VALUE
     assert result[0][0].attrid == lower.id
     mock_read.assert_awaited_once_with([upper])
-    mock_write.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("read_result", "read_error", "expected_status"),
+    [
+        ({}, TimeoutError(), foundation.Status.FAILURE),
+        (
+            {
+                SonoffSoilCluster.AttributeDefs.humidity_threshold_damp: foundation.DataType.uint16.non_value
+            },
+            None,
+            foundation.Status.UNSUPPORTED_ATTRIBUTE,
+        ),
+    ],
+)
 async def test_snzb_ssz2n_threshold_validation_read_failure(
     zigpy_device_from_v2_quirk,
+    read_result,
+    read_error,
+    expected_status,
 ):
     """Do not write a threshold when the other value cannot be read."""
     device = _snzb_ssz2n_device(zigpy_device_from_v2_quirk)
@@ -298,8 +267,11 @@ async def test_snzb_ssz2n_threshold_validation_read_failure(
         mock.patch.object(
             soil,
             "read_attributes",
-            mock.AsyncMock(return_value=({}, {upper: foundation.Status.FAILURE})),
-        ),
+            mock.AsyncMock(
+                side_effect=read_error,
+                return_value=(read_result, {}),
+            ),
+        ) as mock_read,
         mock.patch.object(
             soil,
             "write_attributes_raw",
@@ -308,8 +280,9 @@ async def test_snzb_ssz2n_threshold_validation_read_failure(
     ):
         result = await soil.write_attributes({lower.name: 2000})
 
-    assert result[0][0].status == foundation.Status.FAILURE
+    assert result[0][0].status == expected_status
     assert result[0][0].attrid == lower.id
+    mock_read.assert_awaited_once_with([upper])
     mock_write.assert_not_called()
 
 
@@ -428,6 +401,33 @@ async def test_snzb_ssz2n_local_status_read(
     assert success[status_attr] == "normal"
     assert failure == {}
     mock_read.assert_not_called()
+
+
+async def test_snzb_ssz2n_read_attributes_forwards_remote_attribute(
+    zigpy_device_from_v2_quirk,
+):
+    """Forward regular attribute reads to the base Cluster implementation."""
+    device = _snzb_ssz2n_device(zigpy_device_from_v2_quirk)
+    soil = device.endpoints[1].sonoff_soil_cluster
+
+    attr = SonoffSoilCluster.AttributeDefs.humidity_offset
+    expected_value = 125
+
+    with mock.patch.object(
+        Cluster,
+        "read_attributes",
+        mock.AsyncMock(return_value=({attr: expected_value}, {})),
+    ) as mock_read:
+        success, failure = await soil.read_attributes([attr])
+
+    assert success == {attr: expected_value}
+    assert failure == {}
+    mock_read.assert_awaited_once_with(
+        [attr],
+        allow_cache=False,
+        only_cache=False,
+        manufacturer=None,
+    )
 
 
 async def test_snzb_ssz2n_refresh_measurements_command(

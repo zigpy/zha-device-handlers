@@ -330,16 +330,6 @@ class SonoffSoilCluster(CustomCluster):
         """Reject threshold ranges where the lower limit exceeds the upper limit."""
 
         attributes = dict(attributes)
-        for attr, value in attributes.items():
-            attr_id = self.find_attribute(attr).id
-            if attr_id == self.AttributeDefs.temperature_offset.id:
-                # The device stores hundredths of a degree; align 0.1 C input
-                # to a multiple of ten to avoid float conversion truncation.
-                attributes[attr] = int(round(int(value) / 10.0) * 10)
-            elif attr_id == self.AttributeDefs.humidity_offset.id:
-                # The device stores hundredths of a percent; keep one decimal
-                # place even if HA's float-to-int conversion truncates a unit.
-                attributes[attr] = int(round(int(value) / 10.0) * 10)
 
         for lower, upper in (
             (
@@ -356,10 +346,12 @@ class SonoffSoilCluster(CustomCluster):
                 continue
             lower_value, lower_status = await self._value_for_write(attributes, lower)
             upper_value, upper_status = await self._value_for_write(attributes, upper)
+
             for status in (lower_status, upper_status):
-                if status not in (None, foundation.Status.UNSUPPORTED_ATTRIBUTE):
+                if status is not None:
                     failed_attr = lower if lower.id in pending_ids else upper
                     return self._status_record(status, failed_attr.id)
+
             if (
                 lower_value is not None
                 and upper_value is not None
@@ -436,7 +428,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
     .command_button(
         command_name=SonoffSoilCluster.ServerCommandDefs.refresh_measurements.name,
         cluster_id=SonoffSoilCluster.cluster_id,
-        translation_key="snzbssz2n_refresh_measurements",
+        translation_key="refresh_measurements",
         fallback_name="Refresh soil temperature and moisture",
     )
     .prevent_default_entity_creation(
@@ -484,14 +476,14 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         device_class=NumberDeviceClass.MOISTURE,
         unit=PERCENTAGE,
         multiplier=0.01,
-        translation_key="snzbssz2n_humidity_offset",
+        translation_key="soil_moisture_calibration",
         fallback_name="Soil moisture offset",
     )
     .enum(
         SonoffSoilCluster.AttributeDefs.measure_interval.name,
         MeasureInterval,
         SonoffSoilCluster.cluster_id,
-        translation_key="snzbssz2n_measure_interval",
+        translation_key="measurement_interval",
         fallback_name="Measure interval",
     )
     .switch(
@@ -499,7 +491,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         SonoffSoilCluster.cluster_id,
         off_value=0,
         on_value=1,
-        translation_key="snzbssz2n_temperature_threshold_enable",
+        translation_key="temperature_alarm",
         fallback_name="Temperature threshold enable",
     )
     .number(
@@ -512,7 +504,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         multiplier=0.01,
         device_class=NumberDeviceClass.TEMPERATURE,
         unit=UnitOfTemperature.CELSIUS,
-        translation_key="snzbssz2n_temperature_threshold_high",
+        translation_key="comfort_temperature_max",
         fallback_name="Temperature threshold high",
     )
     .number(
@@ -525,7 +517,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         multiplier=0.01,
         device_class=NumberDeviceClass.TEMPERATURE,
         unit=UnitOfTemperature.CELSIUS,
-        translation_key="snzbssz2n_temperature_threshold_low",
+        translation_key="comfort_temperature_min",
         fallback_name="Temperature threshold low",
     )
     .switch(
@@ -533,7 +525,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         SonoffSoilCluster.cluster_id,
         off_value=0,
         on_value=1,
-        translation_key="snzbssz2n_humidity_threshold_enable",
+        translation_key="soil_moisture_threshold_enable",
         fallback_name="Soil moisture threshold enable",
     )
     .number(
@@ -546,7 +538,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         multiplier=0.01,
         device_class=NumberDeviceClass.MOISTURE,
         unit=PERCENTAGE,
-        translation_key="snzbssz2n_humidity_threshold_dry",
+        translation_key="soil_moisture_threshold_low",
         fallback_name="Soil moisture threshold low",
     )
     .number(
@@ -559,7 +551,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         multiplier=0.01,
         device_class=NumberDeviceClass.MOISTURE,
         unit=PERCENTAGE,
-        translation_key="snzbssz2n_humidity_threshold_damp",
+        translation_key="soil_moisture_threshold_high",
         fallback_name="Soil moisture threshold high",
     )
     .switch(
@@ -567,7 +559,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         SonoffSoilCluster.cluster_id,
         off_value=0,
         on_value=1,
-        translation_key="snzbssz2n_frost_threshold_enable",
+        translation_key="frost_threshold_enable",
         fallback_name="Frost threshold enable",
     )
     .number(
@@ -580,7 +572,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         multiplier=0.01,
         device_class=NumberDeviceClass.TEMPERATURE,
         unit=UnitOfTemperature.CELSIUS,
-        translation_key="snzbssz2n_frost_threshold_temperature",
+        translation_key="frost_protection_temperature",
         fallback_name="Frost threshold temperature",
     )
     .add_to_registry()
