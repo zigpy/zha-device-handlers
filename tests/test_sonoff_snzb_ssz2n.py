@@ -471,3 +471,92 @@ async def test_snzb_ssz2n_refresh_measurements_command(
         await soil.refresh_measurements()
 
     mock_command.assert_awaited_once_with(0x00, expect_reply=False)
+
+
+@pytest.mark.parametrize(
+    (
+        "upper_name",
+        "lower_value",
+        "upper_value",
+        "new_upper_value",
+        "measurement",
+        "measurement_cluster",
+        "status_id",
+        "expected_status",
+    ),
+    [
+        (
+            "temperature_threshold_high",
+            1000,
+            3000,
+            1500,
+            2000,
+            "temperature",
+            0xF001,
+            "hot",
+        ),
+        (
+            "humidity_threshold_damp",
+            1500,
+            3000,
+            1800,
+            2000,
+            "soil_moisture",
+            0xF002,
+            "wet",
+        ),
+    ],
+)
+async def test_snzb_ssz2n_successful_threshold_write_refreshes_status(
+    zigpy_device_from_v2_quirk,
+    *,
+    upper_name,
+    lower_value,
+    upper_value,
+    new_upper_value,
+    measurement,
+    measurement_cluster,
+    status_id,
+    expected_status,
+):
+    """A successful threshold write updates the cache and derived status."""
+    device = _snzb_ssz2n_device(zigpy_device_from_v2_quirk)
+    endpoint = device.endpoints[1]
+    soil = endpoint.sonoff_soil_cluster
+
+    upper = getattr(SonoffSoilCluster.AttributeDefs, upper_name)
+
+    if measurement_cluster == "temperature":
+        lower = SonoffSoilCluster.AttributeDefs.temperature_threshold_low
+        soil.update_attribute(0x202A, 1)
+    else:
+        lower = SonoffSoilCluster.AttributeDefs.humidity_threshold_dry
+        soil.update_attribute(0x202B, 1)
+
+    soil.update_attribute(lower.id, lower_value)
+    soil.update_attribute(upper.id, upper_value)
+    getattr(endpoint, measurement_cluster).update_attribute(0x0000, measurement)
+
+    assert soil.get(status_id) == "normal"
+
+    write_response = [
+        [
+            foundation.WriteAttributesStatusRecord(
+                status=foundation.Status.SUCCESS,
+                attrid=upper.id,
+            )
+        ]
+    ]
+
+    with mock.patch.object(
+        soil,
+        "write_attributes_raw",
+        mock.AsyncMock(return_value=write_response),
+    ) as mock_write:
+        result = await soil.write_attributes({upper.name: new_upper_value})
+
+    assert result[0][0].status == foundation.Status.SUCCESS
+    mock_write.assert_awaited_once()
+
+    assert soil.get(upper.id) == new_upper_value
+    assert soil.get(status_id) == expected_status
