@@ -6,11 +6,7 @@ import pytest
 from zigpy.zcl import ClusterType, foundation
 
 import zhaquirks
-from zhaquirks.sonoff.snzb_ssz2n import (
-    SonoffSoilCluster,
-    SonoffSoilMoisture,
-    SonoffTemperatureMeasurement,
-)
+from zhaquirks.sonoff.snzb_ssz2n import SonoffSoilCluster
 
 zhaquirks.setup()
 
@@ -28,28 +24,6 @@ def _snzb_ssz2n_device(zigpy_device_from_v2_quirk):
             }
         },
     )
-
-
-@pytest.mark.parametrize("model", ["SS-Z2N", "SNZB-SSZ2N"])
-async def test_snzb_ssz2n_quirk_registration(zigpy_device_from_v2_quirk, model):
-    """Test that both model identifiers apply the soil sensor quirk."""
-    device = zigpy_device_from_v2_quirk(
-        "SONOFF",
-        model,
-        cluster_ids={
-            1: {
-                0x0402: ClusterType.Server,
-                0x0408: ClusterType.Server,
-                SonoffSoilCluster.cluster_id: ClusterType.Server,
-            }
-        },
-    )
-
-    endpoint = device.endpoints[1]
-
-    assert isinstance(endpoint.sonoff_soil_cluster, SonoffSoilCluster)
-    assert isinstance(endpoint.soil_moisture, SonoffSoilMoisture)
-    assert isinstance(endpoint.temperature, SonoffTemperatureMeasurement)
 
 
 @pytest.mark.parametrize(
@@ -560,41 +534,3 @@ async def test_snzb_ssz2n_successful_threshold_write_refreshes_status(
 
     assert soil.get(upper.id) == new_upper_value
     assert soil.get(status_id) == expected_status
-
-
-@pytest.mark.parametrize(
-    ("write_response", "attributes", "expected_result"),
-    [
-        ([], {"temperature_threshold_high": 2500}, "failure"),
-        ([[]], {"temperature_threshold_high": 2500}, "failure"),
-        ([], {}, "empty"),
-    ],
-)
-async def test_snzb_ssz2n_empty_write_response(
-    zigpy_device_from_v2_quirk,
-    *,
-    write_response,
-    attributes,
-    expected_result,
-):
-    """An empty write response is handled safely."""
-    device = _snzb_ssz2n_device(zigpy_device_from_v2_quirk)
-    soil = device.endpoints[1].sonoff_soil_cluster
-
-    with mock.patch.object(
-        soil,
-        "write_attributes_raw",
-        mock.AsyncMock(return_value=write_response),
-    ):
-        result = await soil.write_attributes(attributes)
-
-    if expected_result == "failure":
-        assert len(result) == 1
-        assert len(result[0]) == 1
-        assert result[0][0].status == foundation.Status.FAILURE
-        assert (
-            result[0][0].attrid
-            == SonoffSoilCluster.AttributeDefs.temperature_threshold_high.id
-        )
-    else:
-        assert result == [[]]

@@ -24,7 +24,6 @@ from zhaquirks.builder import (
     PERCENTAGE,
     NumberDeviceClass,
     QuirkBuilder,
-    SensorDeviceClass,
     UnitOfTemperature,
 )
 from zhaquirks.clusters import CustomCluster
@@ -443,7 +442,6 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
 
 (
     QuirkBuilder("SONOFF", "SS-Z2N")
-    .applies_to("SONOFF", "SNZB-SSZ2N")
     .replaces(SonoffSoilCluster)
     .replaces(SonoffTemperatureMeasurement)
     .replaces(SonoffSoilMoisture)
@@ -452,11 +450,6 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         cluster_id=SonoffSoilCluster.cluster_id,
         translation_key="snzbssz2n_refresh_measurements",
         fallback_name="Refresh soil temperature and moisture",
-    )
-    .change_entity_metadata(
-        endpoint_id=1,
-        cluster_id=SoilMoisture.cluster_id,
-        new_device_class=SensorDeviceClass.MOISTURE,
     )
     .prevent_default_entity_creation(
         endpoint_id=1,
@@ -490,7 +483,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         device_class=NumberDeviceClass.TEMPERATURE_DELTA,
         unit=UnitOfTemperature.CELSIUS,
         multiplier=0.01,
-        translation_key="snzbssz2n_temperature_offset",
+        translation_key="temperature_offset",
         fallback_name="Temperature offset",
     )
     .number(
@@ -500,7 +493,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         max_value=100,
         step=0.1,
         mode="box",
-        device_class=NumberDeviceClass.HUMIDITY,
+        device_class=NumberDeviceClass.MOISTURE,
         unit=PERCENTAGE,
         multiplier=0.01,
         translation_key="snzbssz2n_humidity_offset",
@@ -563,7 +556,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         step=1,
         mode="box",
         multiplier=0.01,
-        device_class=NumberDeviceClass.HUMIDITY,
+        device_class=NumberDeviceClass.MOISTURE,
         unit=PERCENTAGE,
         translation_key="snzbssz2n_humidity_threshold_dry",
         fallback_name="Soil moisture threshold low",
@@ -576,7 +569,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
         step=1,
         mode="box",
         multiplier=0.01,
-        device_class=NumberDeviceClass.HUMIDITY,
+        device_class=NumberDeviceClass.MOISTURE,
         unit=PERCENTAGE,
         translation_key="snzbssz2n_humidity_threshold_damp",
         fallback_name="Soil moisture threshold high",
