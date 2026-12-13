@@ -228,13 +228,14 @@ async def test_snzb_ssz2n_threshold_validation_reads_missing_value(
             soil,
             "write_attributes_raw",
             mock.AsyncMock(),
-        ),
+        ) as mock_write,
     ):
         result = await soil.write_attributes({lower.name: lower_value})
 
     assert result[0][0].status == foundation.Status.INVALID_VALUE
     assert result[0][0].attrid == lower.id
     mock_read.assert_awaited_once_with([upper])
+    mock_write.assert_not_called()
 
 
 @pytest.mark.parametrize(
