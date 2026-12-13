@@ -376,18 +376,6 @@ class SonoffSoilCluster(CustomCluster):
             update_cache=update_cache,
             **kwargs,
         )
-        if not result or not result[0]:
-            if attributes:
-                return [
-                    [
-                        foundation.WriteAttributesStatusRecord(
-                            status=foundation.Status.FAILURE,
-                            attrid=self.find_attribute(attr).id,
-                        )
-                        for attr in attributes
-                    ]
-                ]
-            return result
 
         if update_cache:
             successful_ids = {
