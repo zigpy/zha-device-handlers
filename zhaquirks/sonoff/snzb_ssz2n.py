@@ -1,3 +1,4 @@
+
 """Sonoff SNZB-SSZ2N Zigbee soil temperature and moisture sensor."""
 
 from __future__ import annotations
@@ -422,7 +423,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
 
 (
     QuirkBuilder("SONOFF", "SS-Z2N")
-    .also_applies_to("SONOFF", "SNZB-SSZ2N")
+    .applies_to("SONOFF", "SNZB-SSZ2N")
     .replaces(SonoffSoilCluster)
     .replaces(SonoffTemperatureMeasurement)
     .replaces(SonoffSoilMoisture)
@@ -498,8 +499,8 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
     .number(
         SonoffSoilCluster.AttributeDefs.temperature_threshold_high.name,
         SonoffSoilCluster.cluster_id,
-        min_value=-9.9,
-        max_value=59.9,
+        min_value=-10,
+        max_value=60,
         step=0.1,
         mode="box",
         multiplier=0.01,
@@ -511,8 +512,8 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
     .number(
         SonoffSoilCluster.AttributeDefs.temperature_threshold_low.name,
         SonoffSoilCluster.cluster_id,
-        min_value=-9.9,
-        max_value=59.9,
+        min_value=-10,
+        max_value=60,
         step=0.1,
         mode="box",
         multiplier=0.01,
