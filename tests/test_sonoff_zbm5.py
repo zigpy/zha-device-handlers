@@ -23,9 +23,12 @@ from zhaquirks.sonoff.zbm5 import (
 
 zhaquirks.setup()
 
+# firmware that reports the key action and fast click attributes (v1.0.9 and newer)
+ZBM5_NEW_FW_VERSION = ZBM5_KEY_ACTION_MIN_FW_VERSION
+
 # v1.1.0 firmware reports the Sonoff cluster on the channel endpoints too; older
 # firmware only reports it on endpoint 1.
-ZBM5_V1_1_0_FW_VERSION = ZBM5_KEY_ACTION_MIN_FW_VERSION
+ZBM5_V1_1_0_FW_VERSION = 0x00001100
 
 
 def _cluster_ids(
@@ -284,12 +287,16 @@ async def test_zbm5_write_fast_click_switch_translates_to_mask(
     ]
 
 
+@pytest.mark.parametrize("firmware_version", [None, ZBM5_NEW_FW_VERSION])
 async def test_zbm5_failed_write_does_not_propagate(
-    zigpy_device_from_v2_quirk,
+    zigpy_device_from_v2_quirk, firmware_version
 ) -> None:
     """A failed mask write does not update the local relay states."""
     device = zigpy_device_from_v2_quirk(
-        "SONOFF", "ZBM5-1C-80/86", cluster_ids=_cluster_ids(1)
+        "SONOFF",
+        "ZBM5-1C-80/86",
+        cluster_ids=_cluster_ids(1),
+        firmware_version=firmware_version,
     )
 
     sonoff_cluster = device.endpoints[1].sonoff_cluster
@@ -314,6 +321,49 @@ async def test_zbm5_failed_write_does_not_propagate(
         )
 
     assert local_listener.attribute_updates == []
+
+
+async def test_zbm5_detach_configuration_reads_detach_mask(
+    zigpy_device_from_v2_quirk,
+) -> None:
+    """The older firmware tier only reads the detach mask during configuration."""
+    device = zigpy_device_from_v2_quirk(
+        "SONOFF", "ZBM5-3C-80/86", cluster_ids=_cluster_ids(3)
+    )
+
+    sonoff_cluster = device.endpoints[1].sonoff_cluster
+    assert type(sonoff_cluster) is SonoffCluster
+    local_listener = ClusterListener(device.endpoints[1].sonoff_input_config)
+
+    detach_mask = SonoffDetachedRelayMask.Relay1 | SonoffDetachedRelayMask.Relay3
+
+    with mock.patch.object(
+        sonoff_cluster,
+        "_read_attributes",
+        mock.AsyncMock(
+            return_value=[
+                [
+                    _read_record(
+                        SonoffCluster.AttributeDefs.detach_relay_mask, detach_mask
+                    )
+                ]
+            ]
+        ),
+    ) as mock_read:
+        await sonoff_cluster.apply_custom_configuration()
+
+    assert mock_read.call_count == 1
+
+    # the fast click mask doesn't exist on this firmware, so it isn't read
+    assert set(mock_read.call_args[0][0]) == {
+        SonoffCluster.AttributeDefs.detach_relay_mask.id
+    }
+
+    assert local_listener.attribute_updates == [
+        (SonoffInputConfigCluster.AttributeDefs.relay_1_detached.id, True),
+        (SonoffInputConfigCluster.AttributeDefs.relay_2_detached.id, False),
+        (SonoffInputConfigCluster.AttributeDefs.relay_3_detached.id, True),
+    ]
 
 
 async def test_zbm5_apply_custom_configuration_reads_masks(
@@ -443,7 +493,7 @@ async def test_zbm5_unknown_key_action_value(
         "SONOFF",
         "ZBM5-1C-80/86",
         cluster_ids=_cluster_ids(1),
-        firmware_version=ZBM5_V1_1_0_FW_VERSION,
+        firmware_version=ZBM5_NEW_FW_VERSION,
     )
 
     cluster = device.endpoints[1].sonoff_cluster
@@ -464,7 +514,7 @@ async def test_zbm5_non_key_action_does_not_emit_event(
         "SONOFF",
         "ZBM5-1C-80/86",
         cluster_ids=_cluster_ids(1),
-        firmware_version=ZBM5_V1_1_0_FW_VERSION,
+        firmware_version=ZBM5_NEW_FW_VERSION,
     )
 
     cluster = device.endpoints[1].sonoff_cluster

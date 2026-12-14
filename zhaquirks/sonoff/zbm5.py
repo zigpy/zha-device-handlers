@@ -1,7 +1,5 @@
 """Sonoff ZBM5 - Zigbee Switch Module."""
 
-from contextlib import suppress
-import logging
 from typing import Any, Final
 
 import zigpy.types as t
@@ -39,29 +37,6 @@ from zhaquirks.const import (
     SHORT_PRESS,
     ZHA_SEND_EVENT,
 )
-
-_LOGGER = logging.getLogger(__name__)
-
-# Metadata of the SONOFF ZBM5 quirks for the out-of-tree SONOFF quirk package, which
-# copies them into custom quirks folders. zha-quirks itself doesn't read it.
-QUIRK_METADATA = {
-    "name": "SONOFF ZBM5",
-    "model": (
-        "ZBM5-1C-80/86, ZBM5-1C-120, "
-        "ZBM5-2C-80/86, ZBM5-2C-120, "
-        "ZBM5-3C-80/86, ZBM5-3C-120"
-    ),
-    "version": "1.2",
-    "update_date": "2026-12-11",
-    "author": "SONOFF",
-    "manufacturer": "SONOFF",
-    "description": (
-        "SONOFF ZBM5 smart switch module quirk with detached relay, "
-        "fast click and button action support. The fast click switches and "
-        "the double/long press triggers are only exposed on firmware that "
-        "reports the matching attributes."
-    ),
-}
 
 
 class SonoffWorkMode(t.enum8):
@@ -158,8 +133,7 @@ class SonoffCluster(CustomCluster):
         if attrid == self.AttributeDefs.key_action.id and not isinstance(
             value, SonoffKeyAction
         ):
-            with suppress(ValueError):
-                value = SonoffKeyAction(value)
+            value = SonoffKeyAction(value)
 
         super()._update_attribute(attrid, value)
 
@@ -318,8 +292,8 @@ class SonoffInputConfigCluster(LocalDataCluster):
 
 
 # SONOFF encodes the firmware version as `<major><minor><patch>`; the key action
-# (0x0028) and fast click (0x002B) attributes come with v1.1.0 (0x00001100).
-ZBM5_KEY_ACTION_MIN_FW_VERSION = 0x00001100
+# (0x0028) and fast click (0x002B) attributes come with v1.0.9 (0x00001009).
+ZBM5_KEY_ACTION_MIN_FW_VERSION = 0x00001009
 
 _BUTTONS = {1: BUTTON_1, 2: BUTTON_2, 3: BUTTON_3}
 
@@ -537,12 +511,3 @@ def _register_quirks() -> None:
 
 
 _register_quirks()
-
-_LOGGER.debug(
-    "%s quirk %s by %s (%s), updated %s",
-    QUIRK_METADATA["name"],
-    QUIRK_METADATA["version"],
-    QUIRK_METADATA["author"],
-    QUIRK_METADATA["manufacturer"],
-    QUIRK_METADATA["update_date"],
-)
