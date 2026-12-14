@@ -422,6 +422,7 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
 
 (
     QuirkBuilder("SONOFF", "SS-Z2N")
+    .also_applies_to("SONOFF", "SNZB-SSZ2N")
     .replaces(SonoffSoilCluster)
     .replaces(SonoffTemperatureMeasurement)
     .replaces(SonoffSoilMoisture)
@@ -497,28 +498,28 @@ class SonoffSoilMoisture(CustomCluster, SoilMoisture):
     .number(
         SonoffSoilCluster.AttributeDefs.temperature_threshold_high.name,
         SonoffSoilCluster.cluster_id,
-        min_value=-10,
-        max_value=60,
-        step=1,
+        min_value=-9.9,
+        max_value=59.9,
+        step=0.1,
         mode="box",
         multiplier=0.01,
         device_class=NumberDeviceClass.TEMPERATURE,
         unit=UnitOfTemperature.CELSIUS,
-        translation_key="comfort_temperature_max",
-        fallback_name="Comfort temperature max",
+        translation_key="alarm_temperature_max",
+        fallback_name="Alarm temperature max",
     )
     .number(
         SonoffSoilCluster.AttributeDefs.temperature_threshold_low.name,
         SonoffSoilCluster.cluster_id,
-        min_value=-10,
-        max_value=60,
-        step=1,
+        min_value=-9.9,
+        max_value=59.9,
+        step=0.1,
         mode="box",
         multiplier=0.01,
         device_class=NumberDeviceClass.TEMPERATURE,
         unit=UnitOfTemperature.CELSIUS,
-        translation_key="comfort_temperature_min",
-        fallback_name="Comfort temperature min",
+        translation_key="alarm_temperature_min",
+        fallback_name="Alarm temperature min",
     )
     .switch(
         SonoffSoilCluster.AttributeDefs.humidity_threshold_enable.name,
