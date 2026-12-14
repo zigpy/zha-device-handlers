@@ -1,4 +1,3 @@
-
 """Sonoff SNZB-SSZ2N Zigbee soil temperature and moisture sensor."""
 
 from __future__ import annotations
