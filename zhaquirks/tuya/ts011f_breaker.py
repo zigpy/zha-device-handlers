@@ -151,12 +151,14 @@ class VerifiedCommandClusterMixin(CustomCluster):
         """
         raise NotImplementedError  # pragma: no cover
 
-    async def _send_raw_command(self, group_id: int, payload: bytes = b"") -> None:
-        """Send a query (empty payload) or write command for ``group_id``.
+    async def _send_raw_command(
+        self, group_id: int, payload: bytes | None = None
+    ) -> None:
+        """Transmit a query (``payload=None``) or write command for ``group_id``.
 
         If the device returns a report synchronously as the command reply, the
         subclass should pass it to ``_record_group_report()`` before returning;
-        otherwise ``_send_command()`` will wait for an asynchronous report up to
+        otherwise the caller will wait for an asynchronous report up to
         ``REPORT_TIMEOUT``.
         """
         raise NotImplementedError  # pragma: no cover
@@ -239,14 +241,12 @@ class VerifiedCommandClusterMixin(CustomCluster):
     async def _send_command(
         self,
         group_id: int,
-        payload: bytes = b"",
+        payload: bytes | None,
         *,
         expected_keys: frozenset[int] = frozenset(),
     ) -> dict[int, Any]:
-        """Send group command ``group_id`` with ``payload`` and return the reported updates.
+        """Transmit a command for ``group_id`` and return the correlated report updates.
 
-        Awaits a correlated response containing ``expected_keys`` (or any valid
-        key when empty) and returns its decoded ``{attr_id: value}`` mapping.
         Raises ``TimeoutError`` after ``self.REPORT_TIMEOUT`` with no matching
         response. Caller must hold ``self._lock``.
         """
@@ -264,6 +264,35 @@ class VerifiedCommandClusterMixin(CustomCluster):
         finally:
             self._pending_report = None
 
+    async def _query_group(
+        self,
+        group_id: int,
+        *,
+        expected_keys: frozenset[int] = frozenset(),
+    ) -> dict[int, Any]:
+        """Query live state for ``group_id`` and return the reported updates.
+
+        Awaits a correlated response containing ``expected_keys`` (or any valid
+        key when empty). Raises ``TimeoutError`` after ``self.REPORT_TIMEOUT``.
+        Caller must hold ``self._lock``.
+        """
+        return await self._send_command(group_id, None, expected_keys=expected_keys)
+
+    async def _write_group(
+        self,
+        group_id: int,
+        payload: bytes,
+        *,
+        expected_keys: frozenset[int] = frozenset(),
+    ) -> dict[int, Any]:
+        """Write ``payload`` to ``group_id`` and return the reported updates.
+
+        Awaits a correlated response containing ``expected_keys`` (or any valid
+        key when empty). Raises ``TimeoutError`` after ``self.REPORT_TIMEOUT``.
+        Caller must hold ``self._lock``.
+        """
+        return await self._send_command(group_id, payload, expected_keys=expected_keys)
+
     def _is_group_stale(self, group_id: int) -> bool:
         """Return True if group_id has not been refreshed within REFRESH_COOLDOWN."""
         last_refresh = self._last_refresh.get(group_id, float("-inf"))
@@ -280,7 +309,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
                 if not self._is_group_stale(group_id):
                     continue
                 try:
-                    await self._send_command(group_id)
+                    await self._query_group(group_id)
                 except Exception as exc:  # noqa: BLE001
                     _LOGGER.warning(
                         "%s: reading group 0x%02X failed: %r",
@@ -394,22 +423,21 @@ class VerifiedCommandClusterMixin(CustomCluster):
         expected = frozenset({key})
 
         async with self._lock:
-            # Always refresh before writing so companion fields match live hardware.
-            await self._send_command(group_id, expected_keys=expected)
+            await self._query_group(group_id, expected_keys=expected)
 
             payload = self._encode_virtual_write(attr_def, value)
             if payload is None:
                 return
 
             try:
-                updates = await self._send_command(
+                updates = await self._write_group(
                     group_id, payload, expected_keys=expected
                 )
             except TimeoutError:
-                updates = await self._send_command(group_id, expected_keys=expected)
+                updates = await self._query_group(group_id, expected_keys=expected)
             else:
                 if self.VERIFY_WITH_READBACK:
-                    updates = await self._send_command(group_id, expected_keys=expected)
+                    updates = await self._query_group(group_id, expected_keys=expected)
 
             reported = updates.get(attr_def.id)
             if not self._matches_reported_value(attr_def, value, reported):
@@ -594,9 +622,11 @@ class TongouProtectionCluster(
         setting = self._BY_ATTR_ID[attr_def.id]
         return (setting.min_value, setting.max_value)
 
-    async def _send_raw_command(self, group_id: int, payload: bytes = b"") -> None:
+    async def _send_raw_command(
+        self, group_id: int, payload: bytes | None = None
+    ) -> None:
         """Send a 0xE6/0xE7 query or write and process any synchronous reply."""
-        reply = await self.command(group_id, payload)
+        reply = await self.command(group_id, b"" if payload is None else payload)
         expected_schema = (
             self.ClientCommandDefs.temp_power_settings_report.schema
             if group_id == self.ServerCommandDefs.temp_power_settings.id
