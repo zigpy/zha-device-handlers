@@ -1,4 +1,3 @@
-
 """Tests for the SONOFF SNZB-SSZ2N soil sensor."""
 
 from unittest import mock
