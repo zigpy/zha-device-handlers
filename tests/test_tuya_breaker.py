@@ -346,6 +346,127 @@ def test_matches_reported_value_rejects_none(breaker_device):
     )
 
 
+async def test_allow_cache_after_cooldown_expires(breaker_device, monkeypatch):
+    """Test allow_cache=True skips stale cached groups but queries uncached attributes."""
+    monkeypatch.setattr(TongouProtectionCluster, "REFRESH_COOLDOWN", 0.0)
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+
+    async def fake_query(command_id: int, payload: bytes):
+        if command_id == CURR_VOLT_CMD:
+            return cluster.client_commands[CURR_VOLT_CMD].schema(data=SAMPLE_E7_REPORT)
+        return cluster.client_commands[TEMP_POWER_CMD].schema(data=SAMPLE_E6_REPORT)
+
+    with mock.patch.object(cluster, "command", side_effect=fake_query) as cmd_mock:
+        # Uncached attribute must query even with allow_cache=True
+        res1, _ = await cluster.read_attributes(
+            ["over_current_threshold"], allow_cache=True
+        )
+        assert cmd_mock.call_count == 1
+        assert res1 == {"over_current_threshold": 32}
+
+        # Now cached (and stale since REFRESH_COOLDOWN=0): allow_cache=True skips query
+        res2, _ = await cluster.read_attributes(
+            ["over_current_threshold"], allow_cache=True
+        )
+        assert cmd_mock.call_count == 1
+        assert res2 == {"over_current_threshold": 32}
+
+        # With allow_cache=False, stale group is queried again
+        res3, _ = await cluster.read_attributes(
+            ["over_current_threshold"], allow_cache=False
+        )
+        assert cmd_mock.call_count == 2
+        assert res3 == {"over_current_threshold": 32}
+
+
+async def test_cross_group_report_mid_write_updates_cache_without_waking_waiter(
+    breaker_device,
+):
+    """Test that a 0xE6 report during a 0xE7 write updates 0xE6 cache without resolving 0xE7."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+
+    async def fake_command(command_id: int, payload: bytes):
+        if payload == b"":
+            cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+        else:
+            # Unrelated 0xE6 report arrives first; must not prematurely wake 0xE7 waiter
+            cluster.report_received(TEMP_POWER_CMD, SAMPLE_E6_REPORT)
+            assert cluster._pending_report is not None
+            assert not cluster._pending_report.event.is_set()
+            # Then the actual 0xE7 confirmation arrives
+            cluster.report_received(CURR_VOLT_CMD, bytes([1, 1, 0x00, 42]))
+        return foundation.Status.SUCCESS
+
+    with mock.patch.object(cluster, "command", side_effect=fake_command):
+        res = await cluster.write_attributes({"over_current_threshold": 42})
+
+    assert res[0][0].status == foundation.Status.SUCCESS
+    assert cluster.get("over_current_threshold") == 42
+    assert cluster.get("temperature_threshold") == 80
+
+
+async def test_fallback_readback_failures(breaker_device, monkeypatch):
+    """Test fallback read-back returning old value or timing out yields Status.FAILURE."""
+    monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.01)
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+
+    # 1. Write reply times out, fallback read-back returns old value (32A instead of 40A)
+    calls1: list[tuple[int, bytes]] = []
+
+    async def fake_readback_old(command_id: int, payload: bytes):
+        calls1.append((command_id, payload))
+        if len(calls1) in (1, 3):
+            cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+        return foundation.Status.SUCCESS
+
+    with mock.patch.object(cluster, "command", side_effect=fake_readback_old):
+        res = await cluster.write_attributes({"over_current_threshold": 40})
+    assert res[0][0].status == foundation.Status.FAILURE
+    assert len(calls1) == 3
+    assert cluster.get("over_current_threshold") == 32
+
+    # 2. Write reply times out AND fallback read-back also times out
+    calls2: list[tuple[int, bytes]] = []
+
+    async def fake_readback_timeout(command_id: int, payload: bytes):
+        calls2.append((command_id, payload))
+        if len(calls2) == 1:
+            cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+        return foundation.Status.SUCCESS
+
+    with mock.patch.object(cluster, "command", side_effect=fake_readback_timeout):
+        res = await cluster.write_attributes({"over_current_threshold": 45})
+    assert res[0][0].status == foundation.Status.FAILURE
+    assert len(calls2) == 3
+    assert cluster.get("over_current_threshold") == 32
+
+
+async def test_multi_attribute_write_in_single_call(breaker_device):
+    """Test writing both threshold and enabled in one write_attributes call."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    state = bytearray(SAMPLE_E7_REPORT)
+
+    async def fake_command(command_id: int, payload: bytes):
+        if payload == b"":
+            cluster.report_received(command_id, bytes(state))
+        else:
+            state[:4] = payload
+            cluster.report_received(command_id, bytes(state))
+        return foundation.Status.SUCCESS
+
+    with mock.patch.object(cluster, "command", side_effect=fake_command):
+        res = await cluster.write_attributes(
+            {"over_current_threshold": 45, "over_current_enabled": False}
+        )
+
+    assert [r.status for r in res[0]] == [
+        foundation.Status.SUCCESS,
+        foundation.Status.SUCCESS,
+    ]
+    assert cluster.get("over_current_threshold") == 45
+    assert cluster.get("over_current_enabled") is False
+
+
 async def test_non_protection_attributes_delegate_to_super(breaker_device):
     """Test that stock 0xE001 attributes (external_switch_type) delegate to super()."""
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
