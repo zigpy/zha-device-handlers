@@ -1,12 +1,14 @@
 """NodOn pilot wire heating module."""
 
+from zha.application.platforms.sensor import DeviceTemperature
 import zigpy.types as t
-from zigpy.zcl.clusters.general import DeviceTemperature
+from zigpy.zcl.clusters.general import DeviceTemperature as DeviceTemperatureCluster
 from zigpy.zcl.clusters.measurement import RelativeHumidity
 from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, ZCLAttributeDef
 
 from zhaquirks.builder import EntityType, QuirkBuilder
 from zhaquirks.clusters import CustomCluster
+from zhaquirks.develco.power_plug import WholeDegreeDeviceTemperature
 
 NODON = "NodOn"
 NODON_MANUFACTURER_ID = 4747
@@ -83,9 +85,13 @@ fps = (
     # The humidity cluster is declared, but the firmware always reports an
     # invalid measured value (0xFFFF)
     .removes(RelativeHumidity.cluster_id)
-    # Internal device temperature, only meant for diagnostics
-    .prevent_default_entity_creation(
-        endpoint_id=1, cluster_id=DeviceTemperature.cluster_id
+    # Device temperature is reported in whole degrees Celsius (ZCL), but ZHA's
+    # default sensor divides it by 100
+    .replaces_entity(
+        DeviceTemperature,
+        WholeDegreeDeviceTemperature,
+        endpoint_id=1,
+        cluster_id=DeviceTemperatureCluster.cluster_id,
     )
     .enum(
         attribute_name=NodOnPilotWireCluster.AttributeDefs.pilot_wire_mode.name,
