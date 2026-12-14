@@ -211,6 +211,8 @@ class VerifiedCommandClusterMixin(CustomCluster):
         self, attr_def: ZCLAttributeDef, expected: Any, reported: Any
     ) -> bool:
         """Return ``True`` if ``reported`` matches the validated ``expected`` value."""
+        if reported is None:
+            return False
         if attr_def.type is t.Bool:
             return bool(reported) is bool(expected)
         return int(reported) == int(expected)
@@ -224,15 +226,11 @@ class VerifiedCommandClusterMixin(CustomCluster):
         """Apply decoded attribute updates and wake any matching waiter.
 
         Updates the ZCL attribute cache for each ``(attr_id, value)`` in
-        ``updates``, records the refresh timestamp for ``group_id`` when at
-        least one valid key was decoded, and signals ``self._pending_report``
-        only if ``group_id`` matches and all ``expected_keys`` are present in
-        ``reported_keys``.
+        ``updates``, and signals ``self._pending_report`` only if ``group_id``
+        matches and all ``expected_keys`` are present in ``reported_keys``.
         """
         for attr_id, value in updates.items():
             self._update_attribute(attr_id, value)
-        if reported_keys:
-            self._last_refresh[group_id] = time.monotonic()
         pending = self._pending_report
         if pending is not None and pending.matches(group_id, reported_keys):
             pending.updates = updates
@@ -317,6 +315,8 @@ class VerifiedCommandClusterMixin(CustomCluster):
                         group_id,
                         exc,
                     )
+                else:
+                    self._last_refresh[group_id] = time.monotonic()
 
     async def _read_virtual(
         self,
@@ -371,7 +371,9 @@ class VerifiedCommandClusterMixin(CustomCluster):
 
         for attribute in attributes:
             try:
-                attr_def = self.find_attribute(attribute)
+                attr_def = self.find_attribute(
+                    attribute, manufacturer_code=manufacturer
+                )
             except KeyError:
                 remote_attrs.append(attribute)
                 continue
@@ -463,7 +465,9 @@ class VerifiedCommandClusterMixin(CustomCluster):
 
         for attribute, value in attributes.items():
             try:
-                attr_def = self.find_attribute(attribute)
+                attr_def = self.find_attribute(
+                    attribute, manufacturer_code=manufacturer
+                )
             except KeyError:
                 remote_attrs[attribute] = value
                 continue

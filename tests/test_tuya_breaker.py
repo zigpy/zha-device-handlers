@@ -311,6 +311,41 @@ async def test_read_attributes_queries_and_caches(breaker_device):
         assert cmd_mock.call_count == 2
 
 
+async def test_partial_report_does_not_suppress_group_refresh(breaker_device):
+    """Test that an unsolicited partial report does not mark the whole group fresh."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+
+    # Unsolicited partial 0xE7 report containing only over_voltage (sid=3)
+    cluster.report_received(CURR_VOLT_CMD, bytes([3, 1, 0x00, 250]))
+    assert cluster.get("over_voltage_threshold") == 250
+    assert cluster.get("over_current_threshold") is None
+
+    async def fake_query(command_id: int, payload: bytes):
+        return cluster.client_commands[CURR_VOLT_CMD].schema(data=SAMPLE_E7_REPORT)
+
+    with mock.patch.object(cluster, "command", side_effect=fake_query) as cmd_mock:
+        res, _ = await cluster.read_attributes(["over_current_threshold"])
+    assert cmd_mock.call_count == 1
+    assert res == {"over_current_threshold": 32}
+
+
+def test_matches_reported_value_rejects_none(breaker_device):
+    """Test that None reported values never falsely confirm False or integer writes."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    assert (
+        cluster._matches_reported_value(
+            TongouProtectionCluster.AttributeDefs.over_current_enabled, False, None
+        )
+        is False
+    )
+    assert (
+        cluster._matches_reported_value(
+            TongouProtectionCluster.AttributeDefs.over_current_threshold, 32, None
+        )
+        is False
+    )
+
+
 async def test_non_protection_attributes_delegate_to_super(breaker_device):
     """Test that stock 0xE001 attributes (external_switch_type) delegate to super()."""
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
