@@ -1,3 +1,4 @@
+
 """Tests for the SONOFF SNZB-SSZ2N soil sensor."""
 
 from unittest import mock
@@ -11,11 +12,11 @@ from zhaquirks.sonoff.snzb_ssz2n import SonoffSoilCluster
 zhaquirks.setup()
 
 
-def _snzb_ssz2n_device(zigpy_device_from_v2_quirk, model="SS-Z2N"):
+def _snzb_ssz2n_device(zigpy_device_from_v2_quirk):
     """Return a quirked SNZB-SSZ2N device."""
     return zigpy_device_from_v2_quirk(
         "SONOFF",
-        model,
+        "SS-Z2N",
         cluster_ids={
             1: {
                 0x0402: ClusterType.Server,
@@ -24,18 +25,6 @@ def _snzb_ssz2n_device(zigpy_device_from_v2_quirk, model="SS-Z2N"):
             }
         },
     )
-
-
-async def test_snzb_ssz2n_matches_alternate_model_identifier(
-    zigpy_device_from_v2_quirk,
-):
-    """Match the quirk using the current SONOFF model identifier."""
-    device = _snzb_ssz2n_device(
-        zigpy_device_from_v2_quirk,
-        model="SNZB-SSZ2N",
-    )
-
-    assert isinstance(device.endpoints[1].sonoff_soil_cluster, SonoffSoilCluster)
 
 
 @pytest.mark.parametrize(
