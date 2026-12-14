@@ -69,7 +69,7 @@ nodon = (
         translation_key="pilot_wire_mode",
         fallback_name="Pilot wire mode",
     )
-)  # fmt: skip
+)
 
 
 adeo = (
@@ -101,7 +101,7 @@ fps = (
         translation_key="pilot_wire_mode",
         fallback_name="Pilot wire mode",
     )
-)  # fmt: skip
+)
 
 
 nodon.add_to_registry()
