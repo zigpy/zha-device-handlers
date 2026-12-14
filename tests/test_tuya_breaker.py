@@ -6,6 +6,7 @@ from unittest import mock
 import pytest
 from zha.application import Platform
 from zha.quirks import DEVICE_REGISTRY
+import zigpy.types as t
 from zigpy.zcl import ClusterType, foundation
 from zigpy.zcl.clusters.general import Basic, Groups, Identify, OnOff, Ota, Scenes, Time
 from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
@@ -16,7 +17,6 @@ from tests.common import ClusterListener
 from tests.zha_helpers import join_device_from_diagnostics, zha_gateway
 import zhaquirks
 from zhaquirks.tuya import TuyaZBE000Cluster, TuyaZBExternalSwitchTypeCluster
-import zhaquirks.tuya.ts011f_breaker as breaker_mod
 from zhaquirks.tuya.ts011f_breaker import (
     TongouProtectionCluster,
     decode_records,
@@ -86,17 +86,17 @@ def test_encode_decode_records():
     assert decoded == [(3, True, 260), (99, False, 16)]
 
 
-def test_inbound_reports_update_attributes(breaker_device):
-    """Test that incoming 0xE6 and 0xE7 cluster reports fire attribute updates."""
+def test_inbound_reports_update_attributes_and_filter_mismatched_group(breaker_device):
+    """Test that incoming 0xE6/0xE7 reports update attributes and reject wrong-group IDs."""
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
     listener = ClusterListener(cluster)
 
     assert cluster.get("over_current_threshold") is None
     assert cluster.get("over_current_enabled") is None
 
-    # Deliver 0xE7 report (plus an unknown sid=99 to test skipping)
+    # Deliver 0xE7 report with an unknown sid=99 and a wrong-group sid=5 (temperature)
     args_e7 = cluster.client_commands[CURR_VOLT_CMD].schema(
-        data=SAMPLE_E7_REPORT + bytes([99, 1, 0, 50])
+        data=SAMPLE_E7_REPORT + bytes([99, 1, 0, 50]) + bytes([5, 1, 0, 77])
     )
     cluster.handle_cluster_request(_make_report_hdr(CURR_VOLT_CMD), args_e7)
 
@@ -107,6 +107,8 @@ def test_inbound_reports_update_attributes(breaker_device):
     assert (attr_defs.over_voltage_threshold.id, 250) in listener.attribute_updates
     assert (attr_defs.under_voltage_enabled.id, False) in listener.attribute_updates
     assert (attr_defs.under_voltage_threshold.id, 180) in listener.attribute_updates
+    # Temperature (sid=5) belongs to 0xE6, so it must be ignored in a 0xE7 report
+    assert cluster.get("temperature_threshold") is None
 
     # Deliver 0xE6 report
     args_e6 = cluster.client_commands[TEMP_POWER_CMD].schema(data=SAMPLE_E6_REPORT)
@@ -118,67 +120,99 @@ def test_inbound_reports_update_attributes(breaker_device):
     assert (attr_defs.power_threshold.id, 10) in listener.attribute_updates
 
 
-async def test_write_attribute_when_cached(breaker_device):
-    """Test writing a threshold when current settings are already cached."""
+async def test_write_always_refreshes_and_preserves_device_side_change(breaker_device):
+    """Test that write_attributes always refreshes first, preserving device-side changes."""
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
 
-    # Seed initial state via report: over_current enabled=True, threshold=32A
+    # Seed stale cache: over_current enabled=True, threshold=32A
     cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
 
-    async def fake_command(command_id: int, payload: bytes):
-        assert command_id == CURR_VOLT_CMD
-        assert payload == bytes([1, 1, 0x00, 40])
-        cluster.report_received(CURR_VOLT_CMD, bytes([1, 1, 0x00, 40]))
-        return foundation.Status.SUCCESS
-
-    with mock.patch.object(cluster, "command", side_effect=fake_command) as cmd_mock:
-        res = await cluster.write_attributes({"over_current_threshold": 40})
-
-    assert cmd_mock.call_count == 1
-    assert res == [
-        [
-            foundation.WriteAttributesStatusRecord(
-                foundation.Status.SUCCESS,
-                cluster.AttributeDefs.over_current_threshold.id,
-            )
-        ]
-    ]
-    assert cluster.get("over_current_threshold") == 40
-
-
-async def test_write_attribute_fetches_when_unknown(breaker_device):
-    """Test that writing an attribute first queries the group if state is unknown."""
-    cluster = breaker_device.endpoints[1].tuya_external_switch_type
-
-    calls = []
+    # On the actual breaker, threshold was changed externally to 50A
+    calls: list[tuple[int, bytes]] = []
 
     async def fake_command(command_id: int, payload: bytes):
         calls.append((command_id, payload))
         if payload == b"":
-            cluster.report_received(TEMP_POWER_CMD, SAMPLE_E6_REPORT)
+            cluster.report_received(CURR_VOLT_CMD, bytes([1, 1, 0x00, 50]))
         else:
-            cluster.report_received(TEMP_POWER_CMD, bytes([5, 0, 0x00, 80]))
+            cluster.report_received(command_id, payload)
         return foundation.Status.SUCCESS
 
     with mock.patch.object(cluster, "command", side_effect=fake_command):
-        res = await cluster.write_attributes({"temperature_enabled": False})
+        # Toggling enabled=t.Bool.false (zigpy Bool subclass) must keep the fresh 50A threshold
+        res = await cluster.write_attributes({"over_current_enabled": t.Bool.false})
 
     assert calls == [
-        (TEMP_POWER_CMD, b""),
-        (TEMP_POWER_CMD, bytes([5, 0, 0x00, 80])),
+        (CURR_VOLT_CMD, b""),
+        (CURR_VOLT_CMD, bytes([1, 0, 0x00, 50])),
     ]
-    assert res[0][0].status == foundation.Status.SUCCESS
-    assert cluster.get("temperature_enabled") is False
-    assert cluster.get("temperature_threshold") == 80
+    assert res == [
+        [
+            foundation.WriteAttributesStatusRecord(
+                foundation.Status.SUCCESS,
+                cluster.AttributeDefs.over_current_enabled.id,
+            )
+        ]
+    ]
+    assert cluster.get("over_current_enabled") is False
+    assert cluster.get("over_current_threshold") == 50
 
 
-async def test_write_rejection(breaker_device):
-    """Test hardware write rejection returns Status.FAILURE."""
+async def test_write_idempotent_noop_and_whole_float(breaker_device):
+    """Test that unchanged writes skip the write frame and whole-number floats work."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    calls: list[tuple[int, bytes]] = []
+
+    async def fake_command(command_id: int, payload: bytes):
+        calls.append((command_id, payload))
+        if payload == b"":
+            cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+        else:
+            cluster.report_received(command_id, payload)
+        return foundation.Status.SUCCESS
+
+    with mock.patch.object(cluster, "command", side_effect=fake_command):
+        # Writing the already-active value (32.0 as ZHA Number sends) only queries
+        res_noop = await cluster.write_attributes({"over_current_threshold": 32.0})
+        # Writing a new whole-number float (40.0) queries then writes
+        res_write = await cluster.write_attributes({"over_current_threshold": 40.0})
+
+    assert res_noop[0][0].status == foundation.Status.SUCCESS
+    assert res_write[0][0].status == foundation.Status.SUCCESS
+    assert calls == [
+        (CURR_VOLT_CMD, b""),
+        (CURR_VOLT_CMD, b""),
+        (CURR_VOLT_CMD, bytes([1, 1, 0x00, 40])),
+    ]
+    assert cluster.get("over_current_threshold") == 40
+
+
+async def test_write_validation_rejects_bad_types_and_ranges(breaker_device):
+    """Test cluster-level validation rejects invalid types and out-of-range values."""
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
 
-    cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+    invalid_writes = [
+        {"under_voltage_threshold": 230},  # above 220V max
+        {"over_current_threshold": True},  # bool is not a valid threshold
+        {"over_current_threshold": 32.5},  # fractional float
+        {"over_current_enabled": 2},  # invalid bool int
+        {"over_current_enabled": "yes"},  # invalid bool string
+    ]
 
-    # Breaker refuses the new value and reports back the old value (180V instead of 190V)
+    with mock.patch.object(cluster, "command") as cmd_mock:
+        for attrs in invalid_writes:
+            res = await cluster.write_attributes(attrs)
+            assert res[0][0].status == foundation.Status.FAILURE
+
+    assert cmd_mock.call_count == 0
+
+
+async def test_write_rejection_and_readback_recovery(breaker_device, monkeypatch):
+    """Test write rejection, fallback read-back on timeout, and VERIFY_WITH_READBACK."""
+    monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.01)
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+
+    # 1. Breaker refuses the new value and reports back the old value (180V instead of 190V)
     async def fake_refuse(command_id: int, payload: bytes):
         cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
         return foundation.Status.SUCCESS
@@ -186,6 +220,52 @@ async def test_write_rejection(breaker_device):
     with mock.patch.object(cluster, "command", side_effect=fake_refuse):
         res = await cluster.write_attributes({"under_voltage_threshold": 190})
     assert res[0][0].status == foundation.Status.FAILURE
+    assert cluster.get("under_voltage_threshold") == 180
+
+    # 2. Write reply is dropped (timeout), but fallback read-back confirms hardware applied 40A
+    calls: list[tuple[int, bytes]] = []
+
+    async def fake_dropped_write_reply(command_id: int, payload: bytes):
+        calls.append((command_id, payload))
+        if len(calls) == 1:
+            cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+        elif len(calls) == 2:
+            # Write reply dropped — send unrelated/partial report without sid=1
+            cluster.report_received(CURR_VOLT_CMD, bytes([3, 1, 0x00, 250]))
+        else:
+            # Fallback read-back confirms 40A was applied
+            cluster.report_received(CURR_VOLT_CMD, bytes([1, 1, 0x00, 40]))
+        return foundation.Status.SUCCESS
+
+    with mock.patch.object(cluster, "command", side_effect=fake_dropped_write_reply):
+        res = await cluster.write_attributes({"over_current_threshold": 40})
+    assert res[0][0].status == foundation.Status.SUCCESS
+    assert calls == [
+        (CURR_VOLT_CMD, b""),
+        (CURR_VOLT_CMD, bytes([1, 1, 0x00, 40])),
+        (CURR_VOLT_CMD, b""),
+    ]
+
+    # 3. Unconditional read-back when VERIFY_WITH_READBACK = True
+    monkeypatch.setattr(TongouProtectionCluster, "VERIFY_WITH_READBACK", True)
+    rb_calls: list[tuple[int, bytes]] = []
+
+    async def fake_readback(command_id: int, payload: bytes):
+        rb_calls.append((command_id, payload))
+        if len(rb_calls) == 1:
+            cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+        else:
+            cluster.report_received(CURR_VOLT_CMD, bytes([1, 1, 0x00, 45]))
+        return foundation.Status.SUCCESS
+
+    with mock.patch.object(cluster, "command", side_effect=fake_readback):
+        res = await cluster.write_attributes({"over_current_threshold": 45})
+    assert res[0][0].status == foundation.Status.SUCCESS
+    assert rb_calls == [
+        (CURR_VOLT_CMD, b""),
+        (CURR_VOLT_CMD, bytes([1, 1, 0x00, 45])),
+        (CURR_VOLT_CMD, b""),
+    ]
 
 
 async def test_read_attributes_queries_and_caches(breaker_device):
@@ -262,8 +342,8 @@ async def test_non_protection_attributes_delegate_to_super(breaker_device):
 
 
 async def test_timeout_and_missing_setting_errors(breaker_device, monkeypatch):
-    """Test timeout handling in _exchange/_refresh_groups and missing setting in _write_protection."""
-    monkeypatch.setattr(breaker_mod, "REPORT_TIMEOUT", 0.01)
+    """Test timeout handling on silent or empty reports."""
+    monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.01)
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
 
     async def silent_command(command_id: int, payload: bytes):
@@ -274,7 +354,7 @@ async def test_timeout_and_missing_setting_errors(breaker_device, monkeypatch):
         assert res[0][0].status == foundation.Status.FAILURE
 
         await cluster.read_attributes(["over_current_threshold"])
-        assert cluster._last_refresh[CURR_VOLT_CMD] == float("-inf")
+        assert CURR_VOLT_CMD not in cluster._last_refresh
 
     async def empty_report_command(command_id: int, payload: bytes):
         cluster.report_received(command_id, b"")
@@ -294,7 +374,7 @@ async def test_timeout_and_missing_setting_errors(breaker_device, monkeypatch):
 )
 async def test_breaker_end_to_end(monkeypatch, diagnostics_file, ieee):
     """Test protection settings end-to-end through ZHA number and switch entities."""
-    monkeypatch.setattr(breaker_mod, "REPORT_TIMEOUT", 0.01)
+    monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.01)
 
     async with zha_gateway() as gateway:
         device = await join_device_from_diagnostics(
@@ -319,11 +399,16 @@ async def test_breaker_end_to_end(monkeypatch, diagnostics_file, ieee):
         assert enabled_entity.is_on is True
 
         # Change threshold and toggle switch through ZHA entities
+        current_e7 = bytearray(SAMPLE_E7_REPORT)
         sent: list[tuple[int, bytes]] = []
 
         async def fake_command(command_id: int, payload: bytes):
             sent.append((command_id, payload))
-            cluster.report_received(command_id, payload)
+            if payload == b"":
+                cluster.report_received(command_id, bytes(current_e7))
+            else:
+                current_e7[:4] = payload
+                cluster.report_received(command_id, bytes(current_e7))
             return foundation.Status.SUCCESS
 
         with mock.patch.object(cluster, "command", side_effect=fake_command):
@@ -331,7 +416,9 @@ async def test_breaker_end_to_end(monkeypatch, diagnostics_file, ieee):
             await enabled_entity.async_turn_off()
 
         assert sent == [
+            (CURR_VOLT_CMD, b""),
             (CURR_VOLT_CMD, bytes([1, 1, 0x00, 40])),
+            (CURR_VOLT_CMD, b""),
             (CURR_VOLT_CMD, bytes([1, 0, 0x00, 40])),
         ]
         assert threshold_entity.native_value == 40
