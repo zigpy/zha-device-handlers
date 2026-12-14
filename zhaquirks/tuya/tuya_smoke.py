@@ -86,7 +86,7 @@ class TuyaSmokeDetectorCluster(TuyaManufClusterAttributes):
 )
 
 (
-    TuyaQuirkBuilder("TZE200_0zaf1cr8", "TS0601")
+    TuyaQuirkBuilder("_TZE200_0zaf1cr8", "TS0601")
     .applies_to("_TZE284_0zaf1cr8", "TS0601")
     .tuya_smoke(dp_id=1)
     .tuya_binary_sensor(
