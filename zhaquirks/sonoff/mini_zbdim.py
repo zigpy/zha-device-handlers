@@ -322,7 +322,7 @@ class CalibrationStatus(types.enum8):
         max_value=99,
         step=1,
         unit=PERCENTAGE,
-        multiplier=0.39,
+        multiplier=100 / 255,
         translation_key="min_brightness_threshold",
         fallback_name="Min brightness threshold",
     )
@@ -351,7 +351,7 @@ class CalibrationStatus(types.enum8):
         max_value=100,
         step=1,
         unit=PERCENTAGE,
-        multiplier=0.39,
+        multiplier=100 / 255,
         translation_key="max_brightness_threshold",
         fallback_name="Max brightness threshold",
     )
@@ -362,7 +362,7 @@ class CalibrationStatus(types.enum8):
         max_value=100,
         step=1,
         unit=PERCENTAGE,
-        multiplier=0.39,
+        multiplier=100 / 255,
         translation_key="level_for_calibration",
         fallback_name="Level For Calibration",
     )
