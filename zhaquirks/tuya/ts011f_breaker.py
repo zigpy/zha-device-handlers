@@ -585,7 +585,7 @@ class TongouProtectionCluster(
         setting_id=3,
         enabled_attr=AttributeDefs.over_voltage_enabled,
         threshold_attr=AttributeDefs.over_voltage_threshold,
-        min_value=90,
+        min_value=220,
         max_value=265,
     )
     UNDER_VOLTAGE: Final = _WireSetting(
@@ -593,8 +593,8 @@ class TongouProtectionCluster(
         setting_id=4,
         enabled_attr=AttributeDefs.under_voltage_enabled,
         threshold_attr=AttributeDefs.under_voltage_threshold,
-        min_value=75,
-        max_value=220,
+        min_value=76,
+        max_value=240,
     )
     TEMPERATURE: Final = _WireSetting(
         command_id=ServerCommandDefs.temp_power_settings.id,
