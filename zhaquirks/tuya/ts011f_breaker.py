@@ -385,16 +385,13 @@ class VerifiedCommandClusterMixin(CustomCluster):
         key: int,
         raw_value: Any,
     ) -> None:
-        """Validate input, refresh the group, write, and confirm hardware state.
+        """Validate, verify live device state, write ``attr_def``, and confirm the result.
 
-        Refreshes the entire group under ``self._lock`` (aborting if any
-        attribute from ``_required_attr_ids()`` is missing, or if any cached
-        companion attribute disagrees with the device's live report), skips the
-        write if the device already holds the requested value, otherwise writes
-        and waits for a report containing ``key`` (falling back to a read-back
-        query on timeout, or always reading back when ``VERIFY_WITH_READBACK``
-        is ``True``). Raises ``ValueError`` if any written field in the
-        device's report does not match the expected value.
+        Raises ``ValueError`` on invalid input, incomplete pre-write report,
+        companion attribute mismatch (device's state with respect to any attribute
+        in this command group does not reflect what is in cache and intended), or
+        unconfirmed post-write state.
+        Raises ``TimeoutError`` if the device does not respond.
         """
         value = self._validate_value(attr_def, raw_value)
 
