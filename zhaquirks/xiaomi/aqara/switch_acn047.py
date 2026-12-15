@@ -4,6 +4,7 @@ from typing import Final
 
 from zigpy import types as t
 from zigpy.profiles import zha
+from zigpy.zcl import ClusterType
 from zigpy.zcl.clusters.general import (
     AnalogInput,
     Basic,
@@ -20,6 +21,7 @@ from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
 from zigpy.zcl.clusters.smartenergy import Metering
 from zigpy.zcl.foundation import ZCLAttributeDef
 
+from zhaquirks.builder import ButtonEvent, ButtonEventMetadata, ButtonEventType
 from zhaquirks.clusters import CustomCluster
 from zhaquirks.const import (
     ATTR_ID,
@@ -244,3 +246,28 @@ class AqaraT2Relay(XiaomiCustomDevice):
             COMMAND: PRESS_TYPES[2],
         },
     }
+
+    # The S1 and S2 inputs report one event per actuation of the wired switch. Each
+    # input belongs to its relay's channel: ZHA's automatic split of this model (its
+    # child device allowlist) gives the relay on endpoint N the child device "N", but
+    # moves only entities that repeat on both endpoints, and the unique ID suffixes of
+    # these differ, so they are assigned explicitly. This relies on the model staying
+    # on ZHA's allowlist: without the split, both would be "Button" on the main device.
+    button_event_entities = tuple(
+        ButtonEventMetadata(
+            events=[
+                ButtonEvent(
+                    event_type=ButtonEventType.SINGLE_PRESS,
+                    trigger=(SHORT_PRESS, PRESS_TYPES[endpoint_id]),
+                ),
+            ],
+            cluster_id=MultistateInput.cluster_id,
+            cluster_type=ClusterType.Server,
+            endpoint_id=endpoint_id,
+            unique_id_suffix=f"button_{endpoint_id}",
+            child_device_id=str(endpoint_id),
+            translation_key="button",
+            fallback_name="Button",
+        )
+        for endpoint_id in (1, 2)
+    )
