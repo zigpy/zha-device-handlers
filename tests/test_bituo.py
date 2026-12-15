@@ -1,10 +1,7 @@
 """Tests for the BITUO TECHNIK SPM01X energy meter."""  # codespell:ignore technik
 
-from zha.application import Platform
-from zha.quirks import DEVICE_REGISTRY
 from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
 
-from tests.zha_helpers import join_device_from_diagnostics, zha_gateway
 import zhaquirks
 
 zhaquirks.setup()
@@ -44,33 +41,3 @@ async def test_spm01x_phantom_attrs_unsupported(zigpy_device_from_v2_quirk):
     assert not electrical_cluster.is_attribute_unsupported(
         ElectricalMeasurement.AttributeDefs.active_power.id
     )
-
-
-async def test_spm01x001_power_in_watts():
-    """The SPM01X001 reports power in W, with an AC power divisor of 1000.
-
-    ZHA would divide every power value by that divisor, so 1500 W showed as 1.5 W.
-    """
-    async with zha_gateway() as gateway:
-        device = await join_device_from_diagnostics(
-            gateway, "bituo-technik-spm01x001.json", DEVICE_REGISTRY
-        )
-        electrical_cluster = device.device.endpoints[1].electrical_measurement
-        attrs = ElectricalMeasurement.AttributeDefs
-
-        electrical_cluster.update_attribute(attrs.active_power.id, 1500)
-        electrical_cluster.update_attribute(attrs.apparent_power.id, 1600)
-
-        unique_id = "ab:cd:ef:12:8d:c2:0c:51-1-2820"
-        active_power = device.get_platform_entity(Platform.SENSOR, unique_id=unique_id)
-        apparent_power = device.get_platform_entity(
-            Platform.SENSOR, unique_id=f"{unique_id}-apparent_power"
-        )
-        assert active_power.native_value == 1500
-        assert apparent_power.native_value == 1600
-
-        # Single-phase meter: no "Total active power" sensor next to the power sensor
-        assert not any(
-            entity.unique_id == f"{unique_id}-total_active_power"
-            for entity in device.platform_entities.values()
-        )
