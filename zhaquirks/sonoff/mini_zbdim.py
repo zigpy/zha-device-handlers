@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import zigpy.types as t
 from zigpy import types
 from zigpy.quirks import CustomCluster
 from zigpy.quirks.v2 import (
@@ -19,21 +20,10 @@ from zigpy.quirks.v2.homeassistant import (
     UnitOfPower,
     UnitOfTime,
 )
-import zigpy.types as t
 from zigpy.zcl.clusters.general import LevelControl
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeAccess, ZCLAttributeDef
 
 ACTION_ATTRIBUTE_IDS = (0xFFD1, 0xFFD2, 0xFFD3)
-PERCENT_ATTRIBUTE_IDS = (0x4001, 0x4002, 0x4006)
-
-
-class RoundedPercentRaw(int):
-    """Round percentage display without changing the underlying ZCL value."""
-
-    def __mul__(self, factor):
-        """Round only when multiplying by the brightness percentage scale."""
-        result = int(self) * factor
-        return round(result) if factor == 100 / 255 else result
 
 
 class SonoffCluster(CustomCluster):
@@ -132,17 +122,12 @@ class SonoffCluster(CustomCluster):
             type=t.uint8_t,
             manufacturer_code=None,
         )
-
-    def get(self, key: int | str, default: Any | None = None) -> Any:
-        """Round the three percentage numbers when ZHA scales cached values."""
-        value = super().get(key, default)
-        if (
-            isinstance(value, int)
-            and not isinstance(value, bool)
-            and self.find_attribute(key).id in PERCENT_ATTRIBUTE_IDS
-        ):
-            return RoundedPercentRaw(value)
-        return value
+        turbo_mode = ZCLAttributeDef(
+            name="turbo_mode",
+            id=0x0012,
+            type=t.int16s,
+            manufacturer_code=None,
+        )
 
     async def write_attributes(
         self,
@@ -154,9 +139,9 @@ class SonoffCluster(CustomCluster):
         remapped_attributes = {}
         for attr, value in attributes.items():
             if self.find_attribute(attr).id in ACTION_ATTRIBUTE_IDS:
-                remapped_attributes[self.AttributeDefs.set_calibration_action.name] = (
-                    value
-                )
+                remapped_attributes[
+                    self.AttributeDefs.set_calibration_action.name
+                ] = value
             else:
                 remapped_attributes[attr] = value
 
@@ -225,6 +210,13 @@ class CalibrationStatus(types.enum8):
     .replaces(SonoffCluster)
     .replaces(SonoffLevelControl)
     .removes(cluster_id=0x0B04)
+    .switch(
+        SonoffCluster.AttributeDefs.network_led.name,
+        SonoffCluster.cluster_id,
+        endpoint_id=1,
+        translation_key="network_led",
+        fallback_name="Network LED",
+    )
     .sensor(
         attribute_name=SonoffCluster.AttributeDefs.accurrent_current_value.name,
         cluster_id=SonoffCluster.cluster_id,
@@ -257,13 +249,6 @@ class CalibrationStatus(types.enum8):
         translation_key="accurrent_power_value",
         fallback_name="Power",
         suggested_display_precision=2,
-    )
-    .switch(
-        SonoffCluster.AttributeDefs.network_led.name,
-        SonoffCluster.cluster_id,
-        endpoint_id=1,
-        translation_key="network_led",
-        fallback_name="Network LED",
     )
     .switch(
         SonoffCluster.AttributeDefs.delayed_power_on_state.name,
@@ -337,7 +322,7 @@ class CalibrationStatus(types.enum8):
         max_value=99,
         step=1,
         unit=PERCENTAGE,
-        multiplier=100 / 255,
+        multiplier = 0.39,
         translation_key="min_brightness_threshold",
         fallback_name="Min brightness threshold",
     )
@@ -346,7 +331,7 @@ class CalibrationStatus(types.enum8):
         SonoffCluster.cluster_id,
         min_value=0,
         max_value=5,
-        step=0.1,
+        step=1,
         unit="s",
         multiplier=0.1,
         translation_key="transition_time",
@@ -366,7 +351,7 @@ class CalibrationStatus(types.enum8):
         max_value=100,
         step=1,
         unit=PERCENTAGE,
-        multiplier=100 / 255,
+        multiplier= 0.39,
         translation_key="max_brightness_threshold",
         fallback_name="Max brightness threshold",
     )
@@ -377,9 +362,17 @@ class CalibrationStatus(types.enum8):
         max_value=100,
         step=1,
         unit=PERCENTAGE,
-        multiplier=100 / 255,
+        multiplier = 0.39,
         translation_key="level_for_calibration",
         fallback_name="Level For Calibration",
+    )
+    .switch(
+        SonoffCluster.AttributeDefs.turbo_mode.name,
+        SonoffCluster.cluster_id,
+        off_value=9,
+        on_value=20,
+        translation_key="turbo_mode",
+        fallback_name="Turbo mode",
     )
     .add_to_registry()
 )
