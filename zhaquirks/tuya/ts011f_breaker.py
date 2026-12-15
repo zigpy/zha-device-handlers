@@ -567,8 +567,6 @@ class TongouProtectionCluster(
             id=0xE7, schema=RAW_PAYLOAD
         )
 
-    # Ranges match Zigbee2MQTT's TS011F_with_threshold converter, except the
-    # under-voltage maximum: the firmware rejects thresholds above 220 V.
     OVER_CURRENT: Final = _WireSetting(
         command_id=ServerCommandDefs.current_voltage_settings.id,
         setting_id=1,
