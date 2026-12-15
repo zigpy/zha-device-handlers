@@ -37,6 +37,26 @@ class SPM01ElectricalMeasurement(CustomCluster, ElectricalMeasurement):
         return super().is_attribute_unsupported(attr)
 
 
+class SPM01X001ElectricalMeasurement(SPM01ElectricalMeasurement):
+    """ElectricalMeasurement cluster for the single-phase SPM01X001.
+
+    Its firmware reports active and apparent power in W and VA, but reports an
+    AC power divisor of 1000, which would show 1500 W as 1.5 W.
+    """
+
+    _CONSTANT_ATTRIBUTES = {
+        ElectricalMeasurement.AttributeDefs.ac_power_divisor.id: 1,
+    }
+
+
+(
+    # The SPM01X001 has no On/Off cluster to reset the energy
+    QuirkBuilder("BITUO TECHNIK", "SPM01X001")  # codespell:ignore technik
+    .replaces(SPM01X001ElectricalMeasurement)
+    .add_to_registry()
+)
+
+
 (
     QuirkBuilder("BITUO TECHNIK", "SPM01X")  # codespell:ignore technik
     .replaces(SPM01ElectricalMeasurement)
