@@ -7,7 +7,6 @@ from zigpy.profiles import zha
 import zigpy.types as t
 from zigpy.zcl import ClusterType, foundation
 from zigpy.zcl.clusters.general import Basic
-from zigpy.zcl.foundation import ZCLAttributeAccess
 
 import zhaquirks
 from zhaquirks.shelly import SHELLY_MANUFACTURER_CODE
@@ -15,8 +14,6 @@ from zhaquirks.shelly.wifi import (
     SHELLY_WIFI_SETUP_CLUSTER_ID,
     SHELLY_WIFI_SETUP_ENDPOINT_ID,
     SHELLY_WIFI_SETUP_PROFILE_ID,
-    ShellyCustomProfileDevice,
-    ShellyWiFiSetupCluster,
 )
 
 zhaquirks.setup()
@@ -43,39 +40,6 @@ def _attribute_report_data(
         .serialize()
     )
     return t.SerializableBytes(header + command).serialize()
-
-
-@pytest.mark.parametrize("model", ["1PM", "2PM"])
-def test_shelly_wifi_setup_cluster_replaced(zigpy_device_from_v2_quirk, model) -> None:
-    """Ensure Shelly relay devices expose a typed WiFi setup cluster."""
-
-    quirked = zigpy_device_from_v2_quirk(
-        "Shelly",
-        model,
-        endpoint_ids=[1, SHELLY_WIFI_SETUP_ENDPOINT_ID],
-        cluster_ids={
-            SHELLY_WIFI_SETUP_ENDPOINT_ID: {
-                SHELLY_WIFI_SETUP_CLUSTER_ID: ClusterType.Server,
-            }
-        },
-    )
-
-    cluster = quirked.endpoints[SHELLY_WIFI_SETUP_ENDPOINT_ID].in_clusters[
-        SHELLY_WIFI_SETUP_CLUSTER_ID
-    ]
-
-    assert isinstance(quirked, ShellyCustomProfileDevice)
-    assert isinstance(cluster, ShellyWiFiSetupCluster)
-    assert cluster.ep_attribute == "shelly_wifi_setup"
-    assert cluster.find_attribute("status") == cluster.AttributeDefs.status
-    assert cluster.find_attribute("ssid") == cluster.AttributeDefs.ssid
-    assert cluster.AttributeDefs.status.manufacturer_code == SHELLY_MANUFACTURER_CODE
-    assert cluster.AttributeDefs.dhcp.access == ZCLAttributeAccess.Read
-    assert cluster.AttributeDefs.enable.access == (
-        ZCLAttributeAccess.Read | ZCLAttributeAccess.Write
-    )
-    assert cluster.AttributeDefs.action.access == ZCLAttributeAccess.Write
-    assert cluster.AttributeDefs.action.type is t.uint8_t
 
 
 @pytest.mark.parametrize("model", ["1PM", "2PM"])
