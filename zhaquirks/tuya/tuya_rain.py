@@ -10,6 +10,7 @@ from zhaquirks.builder import (
     SensorDeviceClass,
     SensorStateClass,
     UnitOfElectricPotential,
+    UnitOfTime,
 )
 from zhaquirks.tuya import TUYA_CLUSTER_ID, BatterySize, TuyaLocalCluster
 from zhaquirks.tuya.builder import TuyaQuirkBuilder
@@ -89,6 +90,61 @@ class TuyaIasZone(IasZone, TuyaLocalCluster):
         fallback_name="Rain intensity",
     )
     .adds(TuyaIasZone)
+    .skip_configuration()
+    .add_to_registry()
+)
+
+
+# HOBEIAN ZG-223Z rain sensor with illuminance (Tuya EF00).
+# Tuya DPs (from zigbee-herdsman-converters, src/devices/hobeian.ts):
+#   DP 1:   rain (enum, 0=none, 1=raining)
+#   DP 2:   sensitivity (0-9, writable, higher is more sensitive)
+#   DP 101: illuminance sampling interval (1-480 min, writable)
+#   DP 102: illuminance (lux)
+#   DP 104: battery (0-100%)
+# The device only applies written settings while it is awake.
+# It also has an IAS Zone that mirrors DP 1 (Alarm_1 on rain); it is removed so
+# rain is not exposed twice.
+(
+    TuyaQuirkBuilder("HOBEIAN", "ZG-223Z")
+    .applies_to("HYSYIOT", "HS118Z")
+    .applies_to("AOYAN", "AY-223Z")
+    .applies_to("_TZE200_jsaqgakf", "TS0601")
+    .applies_to("_TZE200_u6x1zyv2", "TS0601")
+    .applies_to("_TZE200_2pddnnrk", "TS0601")
+    .applies_to("_TZE200_gt1gge3x", "TS0601")
+    .applies_to("_TZD200_gt1gge3x", "TS0601")
+    .removes(IasZone.cluster_id)
+    .tuya_binary_sensor(
+        dp_id=1,
+        attribute_name="rain_detected",
+        device_class=BinarySensorDeviceClass.MOISTURE,
+        entity_type=EntityType.STANDARD,
+        fallback_name="Rain",
+    )
+    .tuya_illuminance(dp_id=102)
+    .tuya_battery(dp_id=104, battery_type=None, battery_qty=None)
+    .tuya_number(
+        dp_id=2,
+        type=t.uint32_t,
+        attribute_name="sensitivity",
+        min_value=0,
+        max_value=9,
+        step=1,
+        translation_key="sensitivity",
+        fallback_name="Sensitivity",
+    )
+    .tuya_number(
+        dp_id=101,
+        type=t.uint32_t,
+        attribute_name="illuminance_interval",
+        min_value=1,
+        max_value=480,
+        step=1,
+        unit=UnitOfTime.MINUTES,
+        translation_key="illuminance_interval",
+        fallback_name="Illuminance interval",
+    )
     .skip_configuration()
     .add_to_registry()
 )
