@@ -120,8 +120,8 @@ def test_inbound_reports_update_attributes_and_filter_mismatched_group(breaker_d
     assert (attr_defs.power_threshold.id, 10) in listener.attribute_updates
 
 
-async def test_write_always_refreshes_and_preserves_device_side_change(breaker_device):
-    """Test that write_attributes always refreshes first, preserving device-side changes."""
+async def test_write_refuses_when_companion_drifted_from_cache(breaker_device):
+    """Test that write_attributes refuses to write if a cached companion drifted."""
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
 
     # Seed stale cache: over_current enabled=True, threshold=32A
@@ -139,14 +139,34 @@ async def test_write_always_refreshes_and_preserves_device_side_change(breaker_d
         return foundation.Status.SUCCESS
 
     with mock.patch.object(cluster, "command", side_effect=fake_command):
-        # Toggling enabled=t.Bool.false (zigpy Bool subclass) must keep the fresh 50A threshold
-        res = await cluster.write_attributes({"over_current_enabled": t.Bool.false})
+        # First attempt must refuse the write because cached threshold (32A) != live (50A)
+        res_refused = await cluster.write_attributes(
+            {"over_current_enabled": t.Bool.false}
+        )
+
+    assert calls == [(CURR_VOLT_CMD, b"")]
+    assert res_refused == [
+        [
+            foundation.WriteAttributesStatusRecord(
+                foundation.Status.FAILURE,
+                cluster.AttributeDefs.over_current_enabled.id,
+            )
+        ]
+    ]
+    # Cache is now synced with the device's real state
+    assert cluster.get("over_current_enabled") is True
+    assert cluster.get("over_current_threshold") == 50
+
+    # Retrying now that cache matches hardware succeeds with the 50A threshold
+    calls.clear()
+    with mock.patch.object(cluster, "command", side_effect=fake_command):
+        res_ok = await cluster.write_attributes({"over_current_enabled": t.Bool.false})
 
     assert calls == [
         (CURR_VOLT_CMD, b""),
         (CURR_VOLT_CMD, bytes([1, 0, 0x00, 50])),
     ]
-    assert res == [
+    assert res_ok == [
         [
             foundation.WriteAttributesStatusRecord(
                 foundation.Status.SUCCESS,
@@ -329,21 +349,63 @@ async def test_partial_report_does_not_suppress_group_refresh(breaker_device):
     assert res == {"over_current_threshold": 32}
 
 
-def test_matches_reported_value_rejects_none(breaker_device):
-    """Test that None reported values never falsely confirm False or integer writes."""
+async def test_write_fails_if_post_write_report_omits_attribute(breaker_device):
+    """Test that a post-write report missing attr_def.id fails even when writing False."""
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
-    assert (
-        cluster._matches_reported_value(
-            TongouProtectionCluster.AttributeDefs.over_current_enabled, False, None
+
+    async def fake_query(group_id: int) -> None:
+        cluster.report_received(group_id, SAMPLE_E7_REPORT)
+
+    async def fake_write_missing_attr(group_id: int, payload: bytes) -> None:
+        cluster._record_group_report(group_id, {}, {1})
+
+    with (
+        mock.patch.object(cluster, "_send_query", side_effect=fake_query),
+        mock.patch.object(cluster, "_send_write", side_effect=fake_write_missing_attr),
+    ):
+        res = await cluster.write_attributes({"over_current_enabled": False})
+    assert res[0][0].status == foundation.Status.FAILURE
+
+
+async def test_write_aborts_if_pre_write_report_omits_attribute(breaker_device):
+    """Test that _write_virtual aborts if the pre-write report omits target or companion attr."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+
+    async def fake_missing_target(group_id: int) -> None:
+        cluster._record_group_report(group_id, {}, {1})
+
+    with mock.patch.object(cluster, "_send_query", side_effect=fake_missing_target):
+        res = await cluster.write_attributes({"over_current_threshold": 40})
+    assert res[0][0].status == foundation.Status.FAILURE
+
+    async def fake_missing_companion(group_id: int) -> None:
+        # Reports enabled=True, but omits companion threshold
+        cluster._record_group_report(
+            group_id,
+            {TongouProtectionCluster.AttributeDefs.over_current_enabled.id: True},
+            {1},
         )
-        is False
-    )
-    assert (
-        cluster._matches_reported_value(
-            TongouProtectionCluster.AttributeDefs.over_current_threshold, 32, None
-        )
-        is False
-    )
+
+    with mock.patch.object(cluster, "_send_query", side_effect=fake_missing_companion):
+        res = await cluster.write_attributes({"over_current_enabled": False})
+    assert res[0][0].status == foundation.Status.FAILURE
+
+
+async def test_write_fails_if_companion_changes_in_post_write_report(breaker_device):
+    """Test that Step 4 fails if the companion attribute in the report doesn't match."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+
+    async def fake_command(command_id: int, payload: bytes):
+        if payload == b"":
+            cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+        else:
+            # Breaker confirms enabled=False, but unexpectedly reports threshold=16 instead of 32
+            cluster.report_received(CURR_VOLT_CMD, bytes([1, 0, 0x00, 16]))
+        return foundation.Status.SUCCESS
+
+    with mock.patch.object(cluster, "command", side_effect=fake_command):
+        res = await cluster.write_attributes({"over_current_enabled": False})
+    assert res[0][0].status == foundation.Status.FAILURE
 
 
 async def test_allow_cache_after_cooldown_expires(breaker_device, monkeypatch):
