@@ -319,7 +319,9 @@ class DoublingPowerConfigurationCluster(CustomCluster, PowerConfiguration):
     BATTERY_PERCENTAGE_REMAINING = 0x0021
 
     def _update_attribute(self, attrid, value):
-        if attrid == self.BATTERY_PERCENTAGE_REMAINING:
+        # 0xFF is an invalid or unknown reading (ZCL R8 3.3.2.2.3.2) and None clears
+        # the attribute, so neither is doubled
+        if attrid == self.BATTERY_PERCENTAGE_REMAINING and value not in (None, 0xFF):
             value = value * 2
         super()._update_attribute(attrid, value)
 

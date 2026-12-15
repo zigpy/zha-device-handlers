@@ -63,6 +63,7 @@ from zhaquirks.legacy import CustomDevice
 import zhaquirks.philips
 from zhaquirks.xiaomi import XIAOMI_NODE_DESC
 import zhaquirks.xiaomi.aqara.vibration_aq1
+import zhaquirks.yale.realliving
 
 zhaquirks.setup()
 
@@ -1390,3 +1391,41 @@ async def test_custom_cluster_constant_attributes_not_cached(
             await cluster.read_attributes([constant_attr, unknown_attr])
 
         assert read_mock.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "reported, cached",
+    [
+        (0x00, 0),  # empty
+        (0x32, 100),  # 50 %, doubled to the ZCL half-percent scale
+        (0x64, 200),  # 100 %
+        (0xFF, 0xFF),  # invalid or unknown, kept as is
+    ],
+)
+async def test_doubling_power_config_cluster(zigpy_device_from_quirk, reported, cached):
+    """Test that the doubling cluster doubles reported percentages but not 0xFF."""
+    PowerConfiguration = zcl.clusters.general.PowerConfiguration
+    device = zigpy_device_from_quirk(zhaquirks.yale.realliving.YRD210PBDB220TSLL)
+    power_cluster = device.endpoints[1].power
+    assert isinstance(power_cluster, zhaquirks.DoublingPowerConfigurationCluster)
+
+    # Report_Attributes: battery_percentage_remaining (0x0021), uint8 (0x20)
+    device.packet_received(
+        t.ZigbeePacket(
+            profile_id=260,
+            cluster_id=PowerConfiguration.cluster_id,
+            src_ep=1,
+            dst_ep=1,
+            data=t.SerializableBytes(
+                bytes([0x18, 0x01, 0x0A, 0x21, 0x00, 0x20, reported])
+            ),
+        )
+    )
+
+    assert power_cluster.get("battery_percentage_remaining") == cached
+
+    # Clearing the attribute through zigpy's `None` path does not raise
+    power_cluster.update_attribute(
+        PowerConfiguration.AttributeDefs.battery_percentage_remaining.id, None
+    )
+    assert power_cluster.get("battery_percentage_remaining") is None
