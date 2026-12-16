@@ -195,3 +195,30 @@ async def test_outlet_indicator_luminance_percent():
         assert write_mock.call_args[0][0][0].value.value == 2
         assert cluster.get(attr.name) == 2
         assert entity.native_value == 60
+
+
+async def test_puck_unidim_entities_from_diagnostics():
+    """Test that the PUCK/UNIDIM/1 quirk entities load with the device's values."""
+    async with zha_gateway() as gateway:
+        device = await join_device_from_diagnostics(
+            gateway,
+            "schneider-electric-puck-unidim-1-0x000508ff.json",
+            DEVICE_REGISTRY,
+        )
+        ieee = "ab:cd:ef:12:34:56:78:90"
+
+        for unique_id, expected in (
+            ("3-se_control_mode", "RC"),
+            ("3-se_dimming_curve", "Logarithmic"),
+            ("21-se_switch_actions", "AlternateDimmer"),
+            ("21-se_switch_indication", "FollowsLoad"),
+        ):
+            entity = device.get_platform_entity(
+                Platform.SELECT, unique_id=f"{ieee}-{unique_id}"
+            )
+            assert entity.current_option == expected
+
+        entity = device.get_platform_entity(
+            Platform.SENSOR, unique_id=f"{ieee}-3-se_wiring_mode"
+        )
+        assert entity.native_value == "ThreeWiredMode"
