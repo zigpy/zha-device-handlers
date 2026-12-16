@@ -36,7 +36,7 @@ try:
     from zigpy.exceptions import ControllerException
 except ImportError:  # pragma: no cover - very old zigpy
 
-    class ControllerException(Exception):
+    class ControllerException(Exception):  # type: ignore[no-redef]
         """Fallback so the except clauses below stay valid."""
 
 
