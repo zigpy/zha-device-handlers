@@ -575,7 +575,7 @@ class TongouProtectionCluster(
         enabled_attr=AttributeDefs.over_current_enabled,
         threshold_attr=AttributeDefs.over_current_threshold,
         min_value=1,
-        max_value=65,
+        max_value=82,
     )
     OVER_VOLTAGE: Final = _WireSetting(
         command_id=ServerCommandDefs.current_voltage_settings.id,
