@@ -25,15 +25,12 @@ from zhaquirks.rti_tek.etrv_zb01 import (
     RtiTekTrvzbSystemMode,
     RtiTekTrvzbTemperatureControlMode,
     RtiTekTrvzbTemperatureControlModeSelectEntity,
-    RtiTekTrvzbTemporaryManualState,
     RtiTekTrvzbThermostat,
     _fault_code_status,
     _is_heat_setpoint_limit_entity,
     _motor_travel_calibration_status,
     _round_valve_switching_difference_raw_value,
     _temporary_manual_status,
-    _trvzb_next_schedule_day,
-    _trvzb_previous_schedule_day,
     _window_detection_status,
 )
 
@@ -197,15 +194,6 @@ def test_etrv_zb01_window_status_contract(raw_value, status):
     assert _window_detection_status(raw_value) == status
 
 
-def test_etrv_zb01_schedule_day_helpers_wrap_at_week_boundary():
-    """Weekly schedule navigation follows the standard Thermostat day bits."""
-
-    assert _trvzb_next_schedule_day(SeqDayOfWeek.Saturday) == SeqDayOfWeek.Sunday
-    assert _trvzb_previous_schedule_day(SeqDayOfWeek.Sunday) == SeqDayOfWeek.Saturday
-    assert _temporary_manual_status(RtiTekTrvzbTemporaryManualState.Active) == "Active"
-    assert _temporary_manual_status("invalid") == "Unknown"
-
-
 def test_etrv_zb01_weekly_schedule_builds_six_standard_transitions(
     zigpy_device_from_v2_quirk,
 ):
@@ -267,7 +255,7 @@ def test_etrv_zb01_weekly_schedule_response_removes_device_padding(
     )
 
     assert thermostat._store_weekly_schedule_response(response)
-    assert thermostat._weekly_schedule_device_cache[SeqDayOfWeek.Monday] == [
+    assert thermostat._weekly_schedule_cache[SeqDayOfWeek.Monday] == [
         (360, 2000),
         (1080, 1500),
     ]
@@ -424,7 +412,6 @@ async def test_etrv_zb01_temporary_manual_write_uses_standard_setpoint(
         ],
         [],
     ]
-    thermostat._start_temporary_manual_inference = mock.AsyncMock()
 
     with mock.patch.object(
         RtiTekTrvzbThermostat.__mro__[1],
@@ -434,7 +421,6 @@ async def test_etrv_zb01_temporary_manual_write_uses_standard_setpoint(
         await thermostat.write_attributes({"temporary_manual_temperature": 2050})
 
     write.assert_awaited_once_with({"occupied_heating_setpoint": 2050})
-    thermostat._start_temporary_manual_inference.assert_awaited_once()
     assert thermostat.get("temporary_manual_temperature") == 2050
     with pytest.raises(ValueError, match="0.5 C"):
         await thermostat.write_attributes({"temporary_manual_temperature": 2025})
@@ -487,110 +473,6 @@ async def test_etrv_zb01_schedule_fetches_selected_day_before_full_week(
     assert thermostat.get_weekly_schedule.await_args_list[0].kwargs[
         "days_to_return"
     ] == (SeqDayOfWeek.Friday)
-
-
-async def test_etrv_zb01_temporary_manual_uses_next_device_transition(
-    zigpy_device_from_v2_quirk,
-):
-    """Temporary manual state expires at the next transition reported by the valve."""
-
-    device = zigpy_device_from_v2_quirk(
-        manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
-    )
-    thermostat = device.endpoints[1].thermostat
-    now = dt.datetime(2026, 9, 14, 8, 0, tzinfo=dt.UTC)
-    thermostat.set_local_timezone(dt.UTC)
-    thermostat._temporary_manual_now = mock.Mock(return_value=now)
-    thermostat._weekly_schedule_device_cache = {
-        int(SeqDayOfWeek.Monday): [(360, 2000), (540, 1500)],
-        int(SeqDayOfWeek.Tuesday): [(420, 1900)],
-    }
-
-    assert thermostat._next_temporary_manual_transition() == now.replace(hour=9)
-    assert thermostat._current_weekly_schedule_temperature() == 2000
-
-    thermostat._temporary_manual_inference_active = True
-    thermostat._refresh_temporary_manual_expiry()
-    assert (
-        thermostat.get("temporary_manual_state")
-        == RtiTekTrvzbTemporaryManualState.Active
-    )
-    assert thermostat._temporary_manual_expiry_task is not None
-    thermostat._cancel_temporary_manual_expiry()
-
-    thermostat._weekly_schedule_device_cache[int(SeqDayOfWeek.Monday)] = [(360, 2000)]
-    assert thermostat._next_temporary_manual_transition() == (
-        now + dt.timedelta(days=1)
-    ).replace(hour=7, minute=0)
-
-
-async def test_etrv_zb01_temporary_manual_detection_requires_auto_capability(
-    zigpy_device_from_v2_quirk,
-):
-    """A reported setpoint activates temporary manual only for capable Auto mode."""
-
-    device = zigpy_device_from_v2_quirk(
-        manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
-    )
-    thermostat = device.endpoints[1].thermostat
-    private = device.endpoints[1].rti_tek_trvzb_private
-    private.read_attributes = mock.AsyncMock(
-        return_value=({"manual_temperature_in_auto_supported": True}, {})
-    )
-    thermostat.read_attributes = mock.AsyncMock(
-        return_value=({"system_mode": RtiTekTrvzbSystemMode.Auto}, {})
-    )
-
-    assert await thermostat._temporary_manual_is_supported_in_auto() is True
-
-    thermostat._current_weekly_schedule_temperature = mock.Mock(return_value=2000)
-    thermostat._refresh_temporary_manual_expiry = mock.Mock()
-    thermostat._request_temporary_manual_schedules = mock.AsyncMock()
-    await thermostat._detect_device_temporary_manual_mode(2050)
-    assert (
-        thermostat.get("temporary_manual_state")
-        == RtiTekTrvzbTemporaryManualState.Active
-    )
-    thermostat._request_temporary_manual_schedules.assert_awaited_once()
-
-    await thermostat._detect_device_temporary_manual_mode(2000)
-    assert (
-        thermostat.get("temporary_manual_state")
-        == RtiTekTrvzbTemporaryManualState.Inactive
-    )
-
-    private.read_attributes = mock.AsyncMock(
-        return_value=({"manual_temperature_in_auto_supported": False}, {})
-    )
-    await thermostat._start_temporary_manual_inference()
-    assert (
-        thermostat.get("temporary_manual_state")
-        == RtiTekTrvzbTemporaryManualState.Inactive
-    )
-
-
-def test_etrv_zb01_clearing_temporary_manual_cancels_expiry_task(
-    zigpy_device_from_v2_quirk,
-):
-    """Leaving Auto clears the inferred state and cancels its pending deadline."""
-
-    device = zigpy_device_from_v2_quirk(
-        manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
-    )
-    thermostat = device.endpoints[1].thermostat
-    expiry_task = mock.Mock()
-    thermostat._temporary_manual_expiry_task = expiry_task
-    thermostat._temporary_manual_inference_active = True
-
-    thermostat._clear_temporary_manual_mode()
-
-    expiry_task.cancel.assert_called_once()
-    assert thermostat._temporary_manual_expiry_task is None
-    assert thermostat._temporary_manual_inference_active is False
-    assert (
-        thermostat.get("temporary_manual_state")
-        == RtiTekTrvzbTemporaryManualState.Inactive
-    )
 
 
 async def test_etrv_zb01_mode_change_reads_and_clears_private_state(
@@ -647,10 +529,10 @@ async def test_etrv_zb01_mode_change_reads_and_clears_private_state(
     )
 
 
-async def test_etrv_zb01_system_mode_write_exits_temporary_manual(
+async def test_etrv_zb01_system_mode_write_preserves_reported_temporary_mode(
     zigpy_device_from_v2_quirk,
 ):
-    """A successful mode write ends the local temporary-manual inference."""
+    """A mode write waits for the device to report its temporary mode."""
 
     device = zigpy_device_from_v2_quirk(
         manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
@@ -666,7 +548,7 @@ async def test_etrv_zb01_system_mode_write_exits_temporary_manual(
         return_value=(private_cluster, True)
     )
     thermostat._finish_system_mode_change = mock.AsyncMock()
-    thermostat._temporary_manual_inference_active = True
+    private_cluster.update_attribute(0x101F, 1)
 
     with mock.patch.object(
         RtiTekTrvzbThermostat.__mro__[1],
@@ -676,10 +558,7 @@ async def test_etrv_zb01_system_mode_write_exits_temporary_manual(
         await thermostat.write_attributes({"system_mode": RtiTekTrvzbSystemMode.Manual})
 
     write.assert_awaited_once_with({"system_mode": RtiTekTrvzbSystemMode.Manual})
-    assert (
-        thermostat.get("temporary_manual_state")
-        == RtiTekTrvzbTemporaryManualState.Inactive
-    )
+    assert private_cluster.get("temporary_manual_mode") == 1
     thermostat._finish_system_mode_change.assert_awaited_once_with(
         private_cluster, True
     )
@@ -848,44 +727,6 @@ async def test_etrv_zb01_temperature_control_select_writes_enum8_value():
     assert entity.current_option is None
     with pytest.raises(ValueError, match="not supported"):
         await entity.async_select_option("invalid")
-
-
-async def test_etrv_zb01_temporary_manual_handles_missing_data_and_fetch_errors(
-    zigpy_device_from_v2_quirk,
-):
-    """Temporary mode stays local and degrades to Unknown when inputs are absent."""
-
-    device = zigpy_device_from_v2_quirk(
-        manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
-    )
-    thermostat = device.endpoints[1].thermostat
-    private = device.endpoints[1].rti_tek_trvzb_private
-
-    device.endpoints[1].in_clusters.pop(RtiTekTrvzbPrivateCluster.cluster_id)
-    assert await thermostat._temporary_manual_is_supported_in_auto() is None
-    device.endpoints[1].in_clusters[RtiTekTrvzbPrivateCluster.cluster_id] = private
-
-    private.read_attributes = mock.AsyncMock(side_effect=RuntimeError("read failed"))
-    assert await thermostat._temporary_manual_is_supported_in_auto() is None
-    await thermostat._start_temporary_manual_inference()
-    assert (
-        thermostat.get("temporary_manual_state")
-        == RtiTekTrvzbTemporaryManualState.Unknown
-    )
-
-    thermostat._temporary_manual_now = mock.Mock(
-        return_value=dt.datetime(2026, 9, 14, 8, 0, tzinfo=dt.UTC)
-    )
-    thermostat.get_weekly_schedule = mock.AsyncMock(side_effect=RuntimeError("offline"))
-    await thermostat._request_temporary_manual_schedules()
-    assert thermostat.get_weekly_schedule.await_count == 3
-
-    thermostat._weekly_schedule_device_cache = {}
-    await thermostat._detect_device_temporary_manual_mode(2000)
-    assert (
-        thermostat.get("temporary_manual_state")
-        == RtiTekTrvzbTemporaryManualState.Unknown
-    )
 
 
 @pytest.mark.parametrize(
@@ -1092,24 +933,18 @@ def test_etrv_zb01_schedule_build_requires_a_weekday_and_period(
 async def test_etrv_zb01_thermostat_reports_refresh_local_state(
     zigpy_device_from_v2_quirk,
 ):
-    """Standard setpoint and manual-mode reports keep local derived state aligned."""
+    """Standard setpoint reports and reads refresh the temperature editor."""
 
     device = zigpy_device_from_v2_quirk(
         manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
     )
     thermostat = device.endpoints[1].thermostat
-    thermostat._schedule_device_temporary_manual_detection = mock.Mock()
-    thermostat._temporary_manual_inference_active = True
     thermostat._update_attribute(
         Thermostat.AttributeDefs.occupied_heating_setpoint.id, 2050
     )
     assert thermostat.get("temporary_manual_temperature") == 2050
     thermostat._update_attribute(
         Thermostat.AttributeDefs.system_mode.id, RtiTekTrvzbSystemMode.Manual
-    )
-    assert (
-        thermostat.get("temporary_manual_state")
-        == RtiTekTrvzbTemporaryManualState.Inactive
     )
 
     success = {
@@ -1162,7 +997,7 @@ def test_etrv_zb01_schedule_editor_rejects_invalid_raw_times(
         thermostat._update_weekly_schedule_period_time(1, 24 * 60)
 
 
-async def test_etrv_zb01_initialization_reads_capability_and_full_schedule(
+async def test_etrv_zb01_initialization_reads_full_schedule(
     zigpy_device_from_v2_quirk,
 ):
     """An available device selects today then refreshes all schedule editor days."""
@@ -1181,11 +1016,8 @@ async def test_etrv_zb01_initialization_reads_capability_and_full_schedule(
     ):
         await wrapper.async_initialize()
 
-    private.read_attributes.assert_awaited_once_with(
-        ["manual_temperature_in_auto_supported"], allow_cache=True
-    )
+    private.read_attributes.assert_not_awaited()
     thermostat.schedule_fetch.assert_awaited_once()
-    assert thermostat._trvzb_timezone is dt.UTC
 
     thermostat.schedule_fetch.reset_mock()
     with mock.patch.object(
@@ -1195,10 +1027,10 @@ async def test_etrv_zb01_initialization_reads_capability_and_full_schedule(
     thermostat.schedule_fetch.assert_not_awaited()
 
 
-async def test_etrv_zb01_initialization_tolerates_read_and_fetch_failures(
+async def test_etrv_zb01_initialization_tolerates_fetch_failure(
     zigpy_device_from_v2_quirk,
 ):
-    """A transient capability or schedule read failure does not abort device setup."""
+    """A transient schedule read failure does not abort device setup."""
 
     zigpy_device = zigpy_device_from_v2_quirk(
         manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
@@ -1228,56 +1060,6 @@ def test_etrv_zb01_screen_direction_subscribes_to_product_name_updates():
 
     assert entity._cluster.on_event.call_count == 4
     assert len(entity._on_remove_callbacks) == 4
-
-
-async def test_etrv_zb01_temporary_manual_active_state_uses_schedule_context(
-    zigpy_device_from_v2_quirk,
-):
-    """Supported Auto mode marks temporary control active and refreshes schedules."""
-
-    device = zigpy_device_from_v2_quirk(
-        manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
-    )
-    thermostat = device.endpoints[1].thermostat
-    private = device.endpoints[1].rti_tek_trvzb_private
-    private.read_attributes = mock.AsyncMock(
-        return_value=({"manual_temperature_in_auto_supported": True}, {})
-    )
-    thermostat.read_attributes = mock.AsyncMock(
-        return_value=({"system_mode": RtiTekTrvzbSystemMode.Auto}, {})
-    )
-    thermostat._refresh_temporary_manual_expiry = mock.Mock()
-    thermostat._request_temporary_manual_schedules = mock.AsyncMock()
-
-    await thermostat._start_temporary_manual_inference()
-
-    assert thermostat._temporary_manual_inference_active is True
-    assert (
-        thermostat.get("temporary_manual_state")
-        == RtiTekTrvzbTemporaryManualState.Active
-    )
-    thermostat._refresh_temporary_manual_expiry.assert_called_once()
-    thermostat._request_temporary_manual_schedules.assert_awaited_once()
-
-
-def test_etrv_zb01_current_schedule_uses_previous_day_after_midnight(
-    zigpy_device_from_v2_quirk,
-):
-    """Before today's first transition, temporary control uses yesterday's final setpoint."""
-
-    device = zigpy_device_from_v2_quirk(
-        manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
-    )
-    thermostat = device.endpoints[1].thermostat
-    thermostat._temporary_manual_now = mock.Mock(
-        return_value=dt.datetime(2026, 9, 14, 1, 0, tzinfo=dt.UTC)
-    )
-    thermostat._weekly_schedule_device_cache = {
-        int(SeqDayOfWeek.Monday): [(360, 2000)],
-        int(SeqDayOfWeek.Sunday): [(1320, 1500)],
-    }
-
-    assert thermostat._current_weekly_schedule_temperature() == 1500
 
 
 def test_etrv_zb01_weekly_schedule_response_accepts_zcl_response_object(
@@ -1343,104 +1125,6 @@ def test_etrv_zb01_select_initializer_sets_documented_options():
         entity = RtiTekTrvzbTemperatureControlModeSelectEntity()
 
     assert entity._attr_options == ["PID", "ON-OFF"]
-
-
-def test_etrv_zb01_temporary_manual_handles_unknown_transitions(
-    zigpy_device_from_v2_quirk,
-):
-    """Missing current or following schedules leave temporary mode explicitly unknown."""
-
-    device = zigpy_device_from_v2_quirk(
-        manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
-    )
-    thermostat = device.endpoints[1].thermostat
-    now = dt.datetime(2026, 9, 14, 8, 0, tzinfo=dt.UTC)
-    thermostat._temporary_manual_now = mock.Mock(return_value=now)
-
-    assert thermostat._temporary_manual_now().tzinfo is dt.UTC
-    assert thermostat._next_temporary_manual_transition() is None
-    thermostat._weekly_schedule_device_cache = {int(SeqDayOfWeek.Monday): [(360, 2000)]}
-    assert thermostat._next_temporary_manual_transition() is None
-
-    thermostat._temporary_manual_inference_active = True
-    thermostat._refresh_temporary_manual_expiry()
-    assert (
-        thermostat.get("temporary_manual_state")
-        == RtiTekTrvzbTemporaryManualState.Unknown
-    )
-
-    thermostat._weekly_schedule_device_cache = {int(SeqDayOfWeek.Monday): []}
-    assert thermostat._current_weekly_schedule_temperature() is None
-
-
-async def test_etrv_zb01_device_temporary_manual_handles_unknown_capability(
-    zigpy_device_from_v2_quirk,
-):
-    """A device report remains unknown when current Auto capability cannot be read."""
-
-    device = zigpy_device_from_v2_quirk(
-        manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
-    )
-    thermostat = device.endpoints[1].thermostat
-    thermostat._current_weekly_schedule_temperature = mock.Mock(return_value=2000)
-    thermostat._temporary_manual_is_supported_in_auto = mock.AsyncMock(
-        return_value=None
-    )
-
-    await thermostat._detect_device_temporary_manual_mode(2050)
-
-    assert (
-        thermostat.get("temporary_manual_state")
-        == RtiTekTrvzbTemporaryManualState.Unknown
-    )
-
-
-def test_etrv_zb01_device_report_detection_handles_sync_and_task_replacement(
-    zigpy_device_from_v2_quirk,
-):
-    """Report handling tolerates startup without a loop and replaces stale work."""
-
-    device = zigpy_device_from_v2_quirk(
-        manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
-    )
-    thermostat = device.endpoints[1].thermostat
-    with mock.patch(
-        "zhaquirks.rti_tek.etrv_zb01.asyncio.get_running_loop",
-        side_effect=RuntimeError,
-    ):
-        thermostat._schedule_device_temporary_manual_detection(2000)
-
-    stale_task = mock.Mock()
-    loop = mock.Mock()
-    thermostat._temporary_manual_detection_task = stale_task
-    thermostat._detect_device_temporary_manual_mode = mock.Mock(
-        return_value=mock.Mock()
-    )
-    with mock.patch(
-        "zhaquirks.rti_tek.etrv_zb01.asyncio.get_running_loop", return_value=loop
-    ):
-        thermostat._schedule_device_temporary_manual_detection(2000)
-
-    stale_task.cancel.assert_called_once()
-    loop.create_task.assert_called_once()
-
-
-def test_etrv_zb01_thermostat_report_tolerates_invalid_system_mode(
-    zigpy_device_from_v2_quirk,
-):
-    """Malformed mode reports clear local temporary manual state without raising."""
-
-    device = zigpy_device_from_v2_quirk(
-        manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
-    )
-    thermostat = device.endpoints[1].thermostat
-    thermostat._temporary_manual_inference_active = True
-    thermostat._update_attribute(Thermostat.AttributeDefs.system_mode.id, "invalid")
-
-    assert (
-        thermostat.get("temporary_manual_state")
-        == RtiTekTrvzbTemporaryManualState.Inactive
-    )
 
 
 def test_etrv_zb01_weekly_schedule_response_rejects_nonstandard_formats(
@@ -1542,45 +1226,6 @@ async def test_etrv_zb01_private_mode_and_boost_validation_error_paths(
         await private.write_attributes({difference.name: 20})
 
 
-async def test_etrv_zb01_temporary_manual_fetches_and_stores_valid_schedules(
-    zigpy_device_from_v2_quirk,
-):
-    """Adjacent successful schedule reads are retained for temporary-mode inference."""
-
-    device = zigpy_device_from_v2_quirk(
-        manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
-    )
-    thermostat = device.endpoints[1].thermostat
-    thermostat._temporary_manual_now = mock.Mock(
-        return_value=dt.datetime(2026, 9, 14, 8, 0, tzinfo=dt.UTC)
-    )
-    thermostat.get_weekly_schedule = mock.AsyncMock(
-        side_effect=lambda **kwargs: (
-            1,
-            kwargs["days_to_return"],
-            SeqMode.Heat,
-            [360, 2000],
-        )
-    )
-
-    await thermostat._request_temporary_manual_schedules()
-
-    assert len(thermostat._weekly_schedule_device_cache) == 3
-
-
-def test_etrv_zb01_temporary_manual_uses_local_timezone_when_unconfigured(
-    zigpy_device_from_v2_quirk,
-):
-    """The temporary-mode clock falls back to the system local timezone."""
-
-    device = zigpy_device_from_v2_quirk(
-        manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
-    )
-    now = device.endpoints[1].thermostat._temporary_manual_now()
-
-    assert now.tzinfo is not None
-
-
 def test_etrv_zb01_invalid_schedule_command_delegates_to_thermostat(
     zigpy_device_from_v2_quirk,
 ):
@@ -1638,3 +1283,44 @@ async def test_etrv_zb01_initialize_tolerates_missing_endpoint_or_thermostat(
         await wrapper.async_initialize()
         wrapper.device.endpoints = {1: SimpleNamespace(in_clusters={})}
         await wrapper.async_initialize()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(0, "inactive"), (1, "active"), (2, None), (255, None), (None, None)],
+)
+def test_etrv_zb01_temporary_mode_status(value, expected):
+    """Only documented device values produce a temporary mode status."""
+
+    assert _temporary_manual_status(value) == expected
+
+
+async def test_etrv_zb01_setpoint_does_not_infer_temporary_mode(
+    zigpy_device_from_v2_quirk,
+):
+    """Setpoint writes and reports leave the device-reported state unchanged."""
+
+    device = zigpy_device_from_v2_quirk(
+        manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
+    )
+    thermostat = device.endpoints[1].thermostat
+    private = device.endpoints[1].rti_tek_trvzb_private
+    attr = private.AttributeDefs.temporary_manual_mode
+    assert private.get(attr.id) is None
+    private.update_attribute(attr.id, 1)
+    with mock.patch.object(
+        RtiTekTrvzbThermostat.__mro__[1],
+        "write_attributes",
+        mock.AsyncMock(
+            return_value=[
+                [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]
+            ]
+        ),
+    ):
+        await thermostat.write_attributes({"temporary_manual_temperature": 2050})
+    thermostat.update_attribute(
+        Thermostat.AttributeDefs.occupied_heating_setpoint.id, 2100
+    )
+    assert private.get(attr.id) == 1
+    private.update_attribute(attr.id, 0)
+    assert private.get(attr.id) == 0

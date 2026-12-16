@@ -354,14 +354,6 @@ RtiTekTrvzbScheduleMinute = enum.Enum(
 )
 
 
-class RtiTekTrvzbTemporaryManualState(t.enum8):
-    """Locally derived state of a TRVZB temporary manual setpoint."""
-
-    Inactive = 0x00
-    Active = 0x01
-    Unknown = 0x02
-
-
 TRVZB_WEEKLY_SCHEDULE_MAX_PERIODS = 6
 TRVZB_WEEKLY_SCHEDULE_NULL_TIME = 0xFFFF
 TRVZB_WEEKLY_SCHEDULE_DISABLED_HOUR = int(RtiTekTrvzbScheduleHour.Disabled)
@@ -385,7 +377,6 @@ TRVZB_WEEKLY_SCHEDULE_MINUTE_ATTRS = {
     for index in range(1, TRVZB_WEEKLY_SCHEDULE_MAX_PERIODS + 1)
 }
 TRVZB_TEMPORARY_MANUAL_TEMPERATURE_ATTR = 0xF119
-TRVZB_TEMPORARY_MANUAL_STATE_ATTR = 0xF11A
 
 
 def _trvzb_schedule_editor_defaults():
@@ -421,27 +412,10 @@ def _trvzb_today_schedule_day(timezone):
     return int(days[dt.datetime.now(timezone).weekday()].value)
 
 
-def _trvzb_next_schedule_day(day):
-    """Return the next standard Thermostat weekday."""
-
-    days = tuple(RtiTekTrvzbScheduleDay)
-    return int(days[(days.index(RtiTekTrvzbScheduleDay(day)) + 1) % len(days)].value)
-
-
-def _trvzb_previous_schedule_day(day):
-    """Return the previous standard Thermostat weekday."""
-
-    days = tuple(RtiTekTrvzbScheduleDay)
-    return int(days[(days.index(RtiTekTrvzbScheduleDay(day)) - 1) % len(days)].value)
-
-
 def _temporary_manual_status(value):
-    """Expose local inference without claiming a device-reported state."""
+    """Expose only the temporary mode reported by FD22/0x101F."""
 
-    try:
-        return RtiTekTrvzbTemporaryManualState(value).name
-    except (KeyError, TypeError, ValueError):
-        return RtiTekTrvzbTemporaryManualState.Unknown.name
+    return {0: "inactive", 1: "active"}.get(value)
 
 
 class RtiTekTrvzbWindowState(t.enum8):
@@ -655,245 +629,14 @@ class RtiTekTrvzbThermostat(CustomCluster, Thermostat):
             access="rw",
             manufacturer_code=None,
         )
-        temporary_manual_state = ZCLAttributeDef(
-            id=TRVZB_TEMPORARY_MANUAL_STATE_ATTR,
-            type=RtiTekTrvzbTemporaryManualState,
-            access="r",
-            manufacturer_code=None,
-        )
 
     def __init__(self, *args, **kwargs):
-        """Initialize local schedule and temporary-manual state."""
+        """Initialize the local weekly schedule editor."""
 
         super().__init__(*args, **kwargs)
         self._weekly_schedule_cache = {}
-        self._weekly_schedule_device_cache = {}
-        self._temporary_manual_expiry_task = None
-        self._temporary_manual_detection_task = None
-        self._temporary_manual_inference_active = False
-        self._trvzb_timezone = None
         for attrid, value in _trvzb_schedule_editor_defaults().items():
             self._update_attribute(attrid, value)
-        self._update_attribute(
-            TRVZB_TEMPORARY_MANUAL_STATE_ATTR,
-            RtiTekTrvzbTemporaryManualState.Unknown,
-        )
-
-    def set_local_timezone(self, timezone):
-        """Use ZHA's configured timezone for weekly-schedule transitions."""
-
-        self._trvzb_timezone = timezone
-
-    def _temporary_manual_now(self):
-        """Return the local time used by the weekly Thermostat schedule."""
-
-        timezone = self._trvzb_timezone or dt.datetime.now().astimezone().tzinfo
-        return dt.datetime.now(timezone)
-
-    def _set_temporary_manual_state(self, state):
-        """Publish the explicitly local temporary-manual state."""
-
-        super()._update_attribute(TRVZB_TEMPORARY_MANUAL_STATE_ATTR, state)
-
-    def _cancel_temporary_manual_expiry(self):
-        """Cancel the currently inferred schedule-transition deadline."""
-
-        if self._temporary_manual_expiry_task is not None:
-            self._temporary_manual_expiry_task.cancel()
-            self._temporary_manual_expiry_task = None
-
-    def _clear_temporary_manual_mode(self):
-        """End the local temporary-manual inference."""
-
-        self._cancel_temporary_manual_expiry()
-        self._temporary_manual_inference_active = False
-        self._set_temporary_manual_state(RtiTekTrvzbTemporaryManualState.Inactive)
-
-    def _next_temporary_manual_transition(self):
-        """Return the next device-reported weekly transition, if known."""
-
-        now = self._temporary_manual_now()
-        today = _trvzb_today_schedule_day(now.tzinfo)
-        today_transitions = self._weekly_schedule_device_cache.get(today)
-        if today_transitions is None:
-            return None
-
-        minutes = now.hour * 60 + now.minute
-        for transition_minutes, _temperature in today_transitions:
-            if transition_minutes > minutes:
-                return now.replace(
-                    hour=transition_minutes // 60,
-                    minute=transition_minutes % 60,
-                    second=0,
-                    microsecond=0,
-                )
-
-        tomorrow = _trvzb_next_schedule_day(today)
-        tomorrow_transitions = self._weekly_schedule_device_cache.get(tomorrow)
-        if not tomorrow_transitions:
-            return None
-
-        transition_minutes = tomorrow_transitions[0][0]
-        return (now + dt.timedelta(days=1)).replace(
-            hour=transition_minutes // 60,
-            minute=transition_minutes % 60,
-            second=0,
-            microsecond=0,
-        )
-
-    def _refresh_temporary_manual_expiry(self):
-        """Derive temporary-manual expiry only from device-reported schedules."""
-
-        if not self._temporary_manual_inference_active:
-            return
-
-        transition = self._next_temporary_manual_transition()
-        self._cancel_temporary_manual_expiry()
-        if transition is None:
-            self._set_temporary_manual_state(RtiTekTrvzbTemporaryManualState.Unknown)
-            return
-
-        self._set_temporary_manual_state(RtiTekTrvzbTemporaryManualState.Active)
-        delay = max(0, (transition - self._temporary_manual_now()).total_seconds())
-        loop = asyncio.get_running_loop()
-        self._temporary_manual_expiry_task = loop.call_later(
-            delay, self._clear_temporary_manual_mode
-        )
-
-    async def _request_temporary_manual_schedules(self):
-        """Fetch adjacent weekdays for temporary-manual inference."""
-
-        now = self._temporary_manual_now()
-        today = _trvzb_today_schedule_day(now.tzinfo)
-        for day in (
-            _trvzb_previous_schedule_day(today),
-            today,
-            _trvzb_next_schedule_day(today),
-        ):
-            try:
-                response = await self.get_weekly_schedule(
-                    days_to_return=SeqDayOfWeek(day),
-                    mode_to_return=SeqMode.Heat,
-                )
-                self._store_weekly_schedule_response(response)
-            except Exception as exc:
-                self.debug("TRVZB temporary manual schedule fetch failed: %s", exc)
-
-    async def _temporary_manual_is_supported_in_auto(self):
-        """Return whether the device currently supports Auto temporary manual."""
-
-        private_cluster = self.endpoint.in_clusters.get(
-            RtiTekTrvzbPrivateCluster.cluster_id
-        )
-        if private_cluster is None:
-            return None
-
-        capability_name = RtiTekTrvzbPrivateCluster.AttributeDefs.manual_temperature_in_auto_supported.name
-        system_mode_name = self.AttributeDefs.system_mode.name
-        try:
-            capability_values, _ = await private_cluster.read_attributes(
-                [capability_name], only_cache=True
-            )
-            system_mode_values, _ = await self.read_attributes(
-                [system_mode_name], allow_cache=False
-            )
-        except Exception as exc:
-            self.debug("TRVZB temporary manual state read failed: %s", exc)
-            return None
-
-        capability = capability_values.get(
-            capability_name,
-            capability_values.get(
-                RtiTekTrvzbPrivateCluster.AttributeDefs.manual_temperature_in_auto_supported.id
-            ),
-        )
-        system_mode = system_mode_values.get(
-            system_mode_name,
-            system_mode_values.get(self.AttributeDefs.system_mode.id),
-        )
-        return (
-            bool(capability)
-            and system_mode is not None
-            and int(system_mode) == int(RtiTekTrvzbSystemMode.Auto)
-        )
-
-    async def _start_temporary_manual_inference(self):
-        """Infer temporary manual state after an acknowledged setpoint write."""
-
-        supported = await self._temporary_manual_is_supported_in_auto()
-        if supported is None:
-            self._temporary_manual_inference_active = False
-            self._set_temporary_manual_state(RtiTekTrvzbTemporaryManualState.Unknown)
-            return
-        if supported:
-            self._temporary_manual_inference_active = True
-            self._set_temporary_manual_state(RtiTekTrvzbTemporaryManualState.Active)
-            self._refresh_temporary_manual_expiry()
-            await self._request_temporary_manual_schedules()
-            return
-
-        self._clear_temporary_manual_mode()
-
-    def _current_weekly_schedule_temperature(self):
-        """Return the scheduled setpoint effective at the current local time."""
-
-        now = self._temporary_manual_now()
-        today = _trvzb_today_schedule_day(now.tzinfo)
-        transitions = self._weekly_schedule_device_cache.get(today)
-        if transitions is None:
-            return None
-
-        minute_of_day = now.hour * 60 + now.minute
-        active_temperature = None
-        for transition_time, temperature in transitions:
-            if transition_time > minute_of_day:
-                break
-            active_temperature = temperature
-        if active_temperature is not None:
-            return active_temperature
-
-        previous_transitions = self._weekly_schedule_device_cache.get(
-            _trvzb_previous_schedule_day(today)
-        )
-        if previous_transitions:
-            return previous_transitions[-1][1]
-        return None
-
-    async def _detect_device_temporary_manual_mode(self, reported_temperature):
-        """Infer a device-side temporary override from one setpoint report."""
-
-        expected_temperature = self._current_weekly_schedule_temperature()
-        if expected_temperature is None:
-            self._temporary_manual_inference_active = False
-            self._set_temporary_manual_state(RtiTekTrvzbTemporaryManualState.Unknown)
-            return
-
-        supported = await self._temporary_manual_is_supported_in_auto()
-        if supported is None:
-            self._temporary_manual_inference_active = False
-            self._set_temporary_manual_state(RtiTekTrvzbTemporaryManualState.Unknown)
-            return
-        if not supported or int(reported_temperature) == int(expected_temperature):
-            self._clear_temporary_manual_mode()
-            return
-
-        self._temporary_manual_inference_active = True
-        self._set_temporary_manual_state(RtiTekTrvzbTemporaryManualState.Active)
-        self._refresh_temporary_manual_expiry()
-        await self._request_temporary_manual_schedules()
-
-    def _schedule_device_temporary_manual_detection(self, reported_temperature):
-        """Schedule one non-blocking inference for a setpoint report."""
-
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        if self._temporary_manual_detection_task is not None:
-            self._temporary_manual_detection_task.cancel()
-        self._temporary_manual_detection_task = loop.create_task(
-            self._detect_device_temporary_manual_mode(reported_temperature)
-        )
 
     @staticmethod
     def _write_succeeded(result, attrid):
@@ -954,31 +697,20 @@ class RtiTekTrvzbThermostat(CustomCluster, Thermostat):
         await self._write_private_mode_attribute(private_cluster, holiday_attr, 0)
 
     def _update_attribute(self, attrid, value):
-        """Keep local temporary-manual values aligned with device reports."""
+        """Keep the temperature editor aligned with the device setpoint."""
 
         super()._update_attribute(attrid, value)
         if attrid == self.AttributeDefs.occupied_heating_setpoint.id:
             super()._update_attribute(TRVZB_TEMPORARY_MANUAL_TEMPERATURE_ATTR, value)
-            self._schedule_device_temporary_manual_detection(value)
-        elif attrid == self.AttributeDefs.system_mode.id:
-            try:
-                is_auto = int(value) == int(RtiTekTrvzbSystemMode.Auto)
-            except (TypeError, ValueError):
-                is_auto = False
-            if not is_auto:
-                self._clear_temporary_manual_mode()
 
     async def read_attributes(self, attributes, *args, **kwargs):
-        """Mirror standard setpoint and mode reads into local derived state."""
+        """Mirror standard setpoint reads into the temperature editor."""
 
         success, failure = await super().read_attributes(attributes, *args, **kwargs)
-        for attr_def in (
-            self.AttributeDefs.occupied_heating_setpoint,
-            self.AttributeDefs.system_mode,
-        ):
-            value = success.get(attr_def.name, success.get(attr_def.id))
-            if value is not None:
-                self._update_attribute(attr_def.id, value)
+        attr_def = self.AttributeDefs.occupied_heating_setpoint
+        value = success.get(attr_def.name, success.get(attr_def.id))
+        if value is not None:
+            self._update_attribute(attr_def.id, value)
         return success, failure
 
     @staticmethod
@@ -1245,14 +977,12 @@ class RtiTekTrvzbThermostat(CustomCluster, Thermostat):
         for day in RtiTekTrvzbScheduleDay:
             if response_day & int(day.value):
                 self._weekly_schedule_cache[int(day.value)] = transitions
-                self._weekly_schedule_device_cache[int(day.value)] = transitions
 
         selected_day = int(
             self._weekly_schedule_editor_value(TRVZB_WEEKLY_SCHEDULE_DAY_ATTR)
         )
         if response_day & selected_day:
             self._load_weekly_schedule_editor(transitions)
-        self._refresh_temporary_manual_expiry()
         return True
 
     def handle_cluster_request(self, hdr, args, *super_args, **kwargs):
@@ -1411,11 +1141,9 @@ class RtiTekTrvzbThermostat(CustomCluster, Thermostat):
                     TRVZB_TEMPORARY_MANUAL_TEMPERATURE_ATTR,
                     temporary_manual_temperature,
                 )
-                await self._start_temporary_manual_inference()
             if written_system_mode is not None and self._write_succeeded(
                 result, self.AttributeDefs.system_mode.id
             ):
-                self._clear_temporary_manual_mode()
                 self._update_attribute(
                     self.AttributeDefs.system_mode.id, written_system_mode
                 )
@@ -1574,7 +1302,7 @@ class RtiTekTrvzbPrivateCluster(CustomCluster):
         motor_type = ZCLAttributeDef(
             id=0x101D, type=t.uint8_t, access="r", manufacturer_code=None
         )
-        motor_adaptive_force_percentage = ZCLAttributeDef(
+        temporary_manual_mode = ZCLAttributeDef(
             id=0x101F, type=t.uint8_t, access="r", manufacturer_code=None
         )
 
@@ -1716,18 +1444,8 @@ class RtiTekTrvzbDevice(QuirkV2Device):
         thermostat = endpoint.in_clusters.get(RtiTekTrvzbThermostat.cluster_id)
         if thermostat is None:
             return
-        private_cluster = endpoint.in_clusters.get(RtiTekTrvzbPrivateCluster.cluster_id)
-        thermostat.set_local_timezone(self.gateway.config.local_timezone)
         if from_cache or not self.available:
             return
-        if private_cluster is not None:
-            capability_attr = RtiTekTrvzbPrivateCluster.AttributeDefs.manual_temperature_in_auto_supported
-            try:
-                await private_cluster.read_attributes(
-                    [capability_attr.name], allow_cache=True
-                )
-            except Exception as exc:
-                self.debug("TRVZB temporary-manual capability read failed: %s", exc)
 
         today = _trvzb_today_schedule_day(self.gateway.config.local_timezone)
         thermostat._update_attribute(TRVZB_WEEKLY_SCHEDULE_DAY_ATTR, today)
@@ -1909,9 +1627,10 @@ TRVZB_QUIRK_BUILDER = (
         fallback_name="Temporary manual temperature",
     )
     .sensor(
-        RtiTekTrvzbThermostat.AttributeDefs.temporary_manual_state.name,
-        RtiTekTrvzbThermostat.cluster_id,
-        attribute_initialized_from_cache=True,
+        RtiTekTrvzbPrivateCluster.AttributeDefs.temporary_manual_mode.name,
+        RtiTekTrvzbPrivateCluster.cluster_id,
+        attribute_initialized_from_cache=False,
+        unique_id_suffix="temporary_manual_state",
         entity_type=EntityType.STANDARD,
         attribute_converter=_temporary_manual_status,
         translation_key="temporary_manual_mode",
