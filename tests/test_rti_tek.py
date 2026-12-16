@@ -7,7 +7,7 @@ from unittest import mock
 import pytest
 from zha.quirks import DEVICE_REGISTRY
 from zigpy.zcl import ClusterType, foundation
-from zigpy.zcl.clusters.general import PowerConfiguration
+from zigpy.zcl.clusters.general import Basic, PowerConfiguration
 from zigpy.zcl.clusters.hvac import SeqDayOfWeek, SeqMode, Thermostat
 
 import zhaquirks
@@ -141,11 +141,12 @@ def test_etrv_zb01_entities_have_declared_attributes():
 
     definition = _etrv_zb01_entry().zha_device_factory.quirk_definition
     clusters = {
+        Basic.cluster_id: Basic,
         Thermostat.cluster_id: RtiTekTrvzbThermostat,
         RtiTekTrvzbPrivateCluster.cluster_id: RtiTekTrvzbPrivateCluster,
     }
 
-    assert len(definition.entity_metadata) == 44
+    assert len(definition.entity_metadata) == 45
     for entity_metadata in definition.entity_metadata:
         attribute_name = getattr(entity_metadata, "attribute_name", None)
         if attribute_name is None:

@@ -22,7 +22,7 @@ from zigpy.zcl import (
     AttributeUpdatedEvent,
     AttributeWrittenEvent,
 )
-from zigpy.zcl.clusters.general import Ota, PowerConfiguration
+from zigpy.zcl.clusters.general import Basic, Ota, PowerConfiguration
 from zigpy.zcl.clusters.hvac import SeqDayOfWeek, SeqMode, Thermostat
 from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, Status, ZCLAttributeDef
 
@@ -1478,6 +1478,13 @@ TRVZB_QUIRK_BUILDER = (
         unique_id_suffix="temperature_offset",
         translation_key="temperature_offset",
         fallback_name="Temperature offset",
+    )
+    .sensor(
+        Basic.AttributeDefs.manufacturer_version_details.name,
+        Basic.cluster_id,
+        attribute_initialized_from_cache=False,
+        translation_key="version",
+        fallback_name="Version",
     )
     .switch(
         RtiTekTrvzbPrivateCluster.AttributeDefs.child_lock.name,
