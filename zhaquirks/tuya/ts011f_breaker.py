@@ -539,6 +539,8 @@ class TongouProtectionCluster(
     never optimistically from writes, so entities reflect confirmed hardware state.
     """
 
+    VERIFY_WITH_READBACK: bool = True
+
     class AttributeDefs(TuyaZBExternalSwitchTypeCluster.AttributeDefs):
         """Stock external switch type plus one threshold and enabled flag per setting."""
 

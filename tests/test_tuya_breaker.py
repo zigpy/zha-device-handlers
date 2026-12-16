@@ -128,13 +128,16 @@ async def test_write_refuses_when_companion_drifted_from_cache(breaker_device):
     cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
 
     # On the actual breaker, threshold was changed externally to 50A
+    live_record = bytes([1, 1, 0x00, 50])
     calls: list[tuple[int, bytes]] = []
 
     async def fake_command(command_id: int, payload: bytes):
+        nonlocal live_record
         calls.append((command_id, payload))
         if payload == b"":
-            cluster.report_received(CURR_VOLT_CMD, bytes([1, 1, 0x00, 50]))
+            cluster.report_received(CURR_VOLT_CMD, live_record)
         else:
+            live_record = payload
             cluster.report_received(command_id, payload)
         return foundation.Status.SUCCESS
 
@@ -165,6 +168,7 @@ async def test_write_refuses_when_companion_drifted_from_cache(breaker_device):
     assert calls == [
         (CURR_VOLT_CMD, b""),
         (CURR_VOLT_CMD, bytes([1, 0, 0x00, 50])),
+        (CURR_VOLT_CMD, b""),
     ]
     assert res_ok == [
         [
@@ -181,20 +185,22 @@ async def test_write_refuses_when_companion_drifted_from_cache(breaker_device):
 async def test_write_idempotent_noop_and_whole_float(breaker_device):
     """Test that unchanged writes skip the write frame and whole-number floats work."""
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    live_e7 = bytearray(SAMPLE_E7_REPORT)
     calls: list[tuple[int, bytes]] = []
 
     async def fake_command(command_id: int, payload: bytes):
         calls.append((command_id, payload))
         if payload == b"":
-            cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+            cluster.report_received(CURR_VOLT_CMD, bytes(live_e7))
         else:
+            live_e7[:4] = payload
             cluster.report_received(command_id, payload)
         return foundation.Status.SUCCESS
 
     with mock.patch.object(cluster, "command", side_effect=fake_command):
         # Writing the already-active value (32.0 as ZHA Number sends) only queries
         res_noop = await cluster.write_attributes({"over_current_threshold": 32.0})
-        # Writing a new whole-number float (40.0) queries then writes
+        # Writing a new whole-number float (40.0) queries, writes, and reads back
         res_write = await cluster.write_attributes({"over_current_threshold": 40.0})
 
     assert res_noop[0][0].status == foundation.Status.SUCCESS
@@ -203,6 +209,7 @@ async def test_write_idempotent_noop_and_whole_float(breaker_device):
         (CURR_VOLT_CMD, b""),
         (CURR_VOLT_CMD, b""),
         (CURR_VOLT_CMD, bytes([1, 1, 0x00, 40])),
+        (CURR_VOLT_CMD, b""),
     ]
     assert cluster.get("over_current_threshold") == 40
 
@@ -268,25 +275,24 @@ async def test_write_rejection_and_readback_recovery(breaker_device, monkeypatch
         (CURR_VOLT_CMD, b""),
     ]
 
-    # 3. Unconditional read-back when VERIFY_WITH_READBACK = True
-    monkeypatch.setattr(TongouProtectionCluster, "VERIFY_WITH_READBACK", True)
-    rb_calls: list[tuple[int, bytes]] = []
+    # 3. Skipping unconditional read-back when VERIFY_WITH_READBACK = False
+    monkeypatch.setattr(TongouProtectionCluster, "VERIFY_WITH_READBACK", False)
+    no_rb_calls: list[tuple[int, bytes]] = []
 
-    async def fake_readback(command_id: int, payload: bytes):
-        rb_calls.append((command_id, payload))
-        if len(rb_calls) == 1:
+    async def fake_no_readback(command_id: int, payload: bytes):
+        no_rb_calls.append((command_id, payload))
+        if len(no_rb_calls) == 1:
             cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
         else:
             cluster.report_received(CURR_VOLT_CMD, bytes([1, 1, 0x00, 45]))
         return foundation.Status.SUCCESS
 
-    with mock.patch.object(cluster, "command", side_effect=fake_readback):
+    with mock.patch.object(cluster, "command", side_effect=fake_no_readback):
         res = await cluster.write_attributes({"over_current_threshold": 45})
     assert res[0][0].status == foundation.Status.SUCCESS
-    assert rb_calls == [
+    assert no_rb_calls == [
         (CURR_VOLT_CMD, b""),
         (CURR_VOLT_CMD, bytes([1, 1, 0x00, 45])),
-        (CURR_VOLT_CMD, b""),
     ]
 
 
@@ -449,15 +455,18 @@ async def test_cross_group_report_mid_write_updates_cache_without_waking_waiter(
     """Test that a 0xE6 report during a 0xE7 write updates 0xE6 cache without resolving 0xE7."""
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
 
+    live_e7 = bytearray(SAMPLE_E7_REPORT)
+
     async def fake_command(command_id: int, payload: bytes):
         if payload == b"":
-            cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+            cluster.report_received(CURR_VOLT_CMD, bytes(live_e7))
         else:
             # Unrelated 0xE6 report arrives first; must not prematurely wake 0xE7 waiter
             cluster.report_received(TEMP_POWER_CMD, SAMPLE_E6_REPORT)
             assert cluster._pending_report is not None
             assert not cluster._pending_report.event.is_set()
             # Then the actual 0xE7 confirmation arrives
+            live_e7[:4] = payload
             cluster.report_received(CURR_VOLT_CMD, bytes([1, 1, 0x00, 42]))
         return foundation.Status.SUCCESS
 
@@ -639,7 +648,9 @@ async def test_breaker_end_to_end(monkeypatch, diagnostics_file, ieee):
             (CURR_VOLT_CMD, b""),
             (CURR_VOLT_CMD, bytes([1, 1, 0x00, 40])),
             (CURR_VOLT_CMD, b""),
+            (CURR_VOLT_CMD, b""),
             (CURR_VOLT_CMD, bytes([1, 0, 0x00, 40])),
+            (CURR_VOLT_CMD, b""),
         ]
         assert threshold_entity.native_value == 40
         assert enabled_entity.is_on is False
