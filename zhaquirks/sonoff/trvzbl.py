@@ -3238,6 +3238,6 @@ for _index in range(1, SONOFF_TRVZBL_SCHEDULE_EDITOR_MAX_PERIODS + 1):
         attribute_value=0x01,
         unique_id_suffix="start_motor_travel_calibration",
         translation_key="calibrate_valve",
-        fallback_name="Calibrate Valve",
+        fallback_name="Calibrate valve",
     ).add_to_registry()
 )
