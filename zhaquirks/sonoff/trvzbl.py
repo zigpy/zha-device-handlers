@@ -4,7 +4,7 @@ import asyncio
 from datetime import datetime
 import logging
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import weakref
 
 from zha.exceptions import ZHAException
@@ -18,18 +18,30 @@ except ImportError:
 
 # The zigpy quirk replaces the device's original cluster with a custom cluster;
 # QuirkBuilder exposes the cluster attributes as Home Assistant entities.
-try:
+if TYPE_CHECKING:
     from zha.application import EntityType
     from zha.application.platforms.number.device_class import NumberDeviceClass
     from zha.units import UnitOfTemperature, UnitOfTime
 
     from zhaquirks.builder import QuirkBuilder
     from zhaquirks.clusters import CustomCluster
-except ImportError:
-    # Preserve compatibility with older ZHA/zigpy releases.
-    from zigpy.quirks import CustomCluster
-    from zigpy.quirks.v2 import NumberDeviceClass, QuirkBuilder
-    from zigpy.quirks.v2.homeassistant import EntityType, UnitOfTemperature, UnitOfTime
+else:
+    try:
+        from zha.application import EntityType
+        from zha.application.platforms.number.device_class import NumberDeviceClass
+        from zha.units import UnitOfTemperature, UnitOfTime
+
+        from zhaquirks.builder import QuirkBuilder
+        from zhaquirks.clusters import CustomCluster
+    except ImportError:
+        # Preserve compatibility with older ZHA/zigpy releases.
+        from zigpy.quirks import CustomCluster
+        from zigpy.quirks.v2 import NumberDeviceClass, QuirkBuilder
+        from zigpy.quirks.v2.homeassistant import (
+            EntityType,
+            UnitOfTemperature,
+            UnitOfTime,
+        )
 from zigpy.zcl import foundation
 from zigpy.zcl.clusters.general import Basic
 from zigpy.zcl.clusters.hvac import Thermostat
