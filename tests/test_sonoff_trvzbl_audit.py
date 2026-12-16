@@ -15,8 +15,6 @@ from zhaquirks.sonoff.trvzbl import (
 )
 
 
-
-
 def _dispatch_trvzbl_schedule_response(cluster, payload, caplog):
     with caplog.at_level(logging.DEBUG):
         frame = (
@@ -232,7 +230,6 @@ async def test_trvzbl_schedule_fetch_accepts_edits_existing_before_fetch(
     assert applied is True
     assert cluster._attr_cache[temperature_attr.id] == 1900
     assert cluster._sonoff_trvzbl_editor_dirty is False
-
 
 
 def test_trvzbl_schedule_read_response_preserves_raw_payload(
