@@ -1325,3 +1325,64 @@ async def test_etrv_zb01_setpoint_does_not_infer_temporary_mode(
     assert private.get(attr.id) == 1
     private.update_attribute(attr.id, 0)
     assert private.get(attr.id) == 0
+
+
+@pytest.mark.parametrize("by_id", [False, True])
+@pytest.mark.parametrize("ota_in_progress", [False, True])
+async def test_etrv_zb01_calibration_ota_interlock(
+    zigpy_device_from_v2_quirk,
+    by_id,
+    ota_in_progress,
+):
+    """Calibration reaches the device only when no OTA transfer is active."""
+
+    device = zigpy_device_from_v2_quirk(
+        manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
+    )
+    private = device.endpoints[1].rti_tek_trvzb_private
+    attr = private.AttributeDefs.motor_travel_calibration
+    attributes = {attr.id if by_id else attr.name: 1}
+    with (
+        mock.patch.object(
+            device,
+            "ota_in_progress",
+            ota_in_progress,
+        ),
+        mock.patch.object(
+            RtiTekTrvzbPrivateCluster.__mro__[1],
+            "write_attributes",
+            new_callable=mock.AsyncMock,
+        ) as write,
+    ):
+        if ota_in_progress:
+            with pytest.raises(ValueError, match="firmware update"):
+                await private.write_attributes(attributes)
+            write.assert_not_awaited()
+        else:
+            await private.write_attributes(attributes)
+            write.assert_awaited_once_with(attributes)
+
+
+async def test_etrv_zb01_ota_does_not_block_unrelated_writes(
+    zigpy_device_from_v2_quirk,
+):
+    """The OTA interlock affects calibration without blocking other settings."""
+
+    device = zigpy_device_from_v2_quirk(
+        manufacturer="Rti-Tek", model="eTRV-ZB01", cluster_ids=TRVZB_CLUSTERS
+    )
+    private = device.endpoints[1].rti_tek_trvzb_private
+    with (
+        mock.patch.object(
+            device,
+            "ota_in_progress",
+            True,
+        ),
+        mock.patch.object(
+            RtiTekTrvzbPrivateCluster.__mro__[1],
+            "write_attributes",
+            new_callable=mock.AsyncMock,
+        ) as write,
+    ):
+        await private.write_attributes({"child_lock": 1})
+        write.assert_awaited_once_with({"child_lock": 1})

@@ -72,6 +72,7 @@ TRVZB_FAULT_CODE_TEXT = {
 TRVZB_KNOWN_FAULT_CODE_MASK = sum(1 << bit for bit in TRVZB_FAULT_CODE_TEXT)
 TRVZB_OTA_MINIMUM_BATTERY_PERCENT = 50
 TRVZB_OTA_MINIMUM_BATTERY_RAW = TRVZB_OTA_MINIMUM_BATTERY_PERCENT * 2
+TRVZB_OTA_CALIBRATION_BLOCKING_ENABLED = True
 
 
 def _fault_code_status(value):
@@ -1388,6 +1389,19 @@ class RtiTekTrvzbPrivateCluster(CustomCluster):
         """Apply TRVZB mode-specific configuration write restrictions."""
 
         attributes = dict(attributes)
+        calibration_attr = self.AttributeDefs.motor_travel_calibration
+        if (
+            any(
+                attribute in attributes
+                for attribute in (calibration_attr.name, calibration_attr.id)
+            )
+            and TRVZB_OTA_CALIBRATION_BLOCKING_ENABLED
+            and self.endpoint.device.ota_in_progress
+        ):
+            raise ValueError(
+                "Motor travel calibration is unavailable while firmware update "
+                "is in progress"
+            )
         boost_value = self._attribute_input_value(
             attributes, self.AttributeDefs.boost_duration
         )
