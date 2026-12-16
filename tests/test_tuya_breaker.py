@@ -219,9 +219,9 @@ async def test_write_validation_rejects_bad_types_and_ranges(breaker_device):
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
 
     invalid_writes = [
-        {"under_voltage_threshold": 75},  # below 76V min
+        {"under_voltage_threshold": 39},  # below 40V min
         {"under_voltage_threshold": 241},  # above 240V max
-        {"over_voltage_threshold": 219},  # below 220V min
+        {"over_voltage_threshold": 89},  # below 90V min
         {"over_current_threshold": True},  # bool is not a valid threshold
         {"over_current_threshold": 32.5},  # fractional float
         {"over_current_enabled": 2},  # invalid bool int

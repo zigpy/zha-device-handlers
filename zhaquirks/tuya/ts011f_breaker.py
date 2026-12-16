@@ -569,6 +569,14 @@ class TongouProtectionCluster(
             id=0xE7, schema=RAW_PAYLOAD
         )
 
+    # Hardware-enforced limits vary by manufacturer/firmware (verified live):
+    #   _TZ3000_zrm3oxsh (EARU):   OC 0..82 A, OV 220..265 V, UV 76..240 V,
+    #                              Temp 0..>=200 C, Power 1..26 kW
+    #   _TZ3000_cayepv1a (Tongou): OC 0..82 A, OV 90..265 V,  UV 40..240 V,
+    #                              Temp 0..>=200 C, Power 1..22 kW
+    # Use the union across models (with practical safety floors for OC/Temp) so
+    # 120 V and 240 V models are both supported; verified read-back rejects any
+    # value outside a specific device's narrower firmware range.
     OVER_CURRENT: Final = _WireSetting(
         command_id=ServerCommandDefs.current_voltage_settings.id,
         setting_id=1,
@@ -582,7 +590,7 @@ class TongouProtectionCluster(
         setting_id=3,
         enabled_attr=AttributeDefs.over_voltage_enabled,
         threshold_attr=AttributeDefs.over_voltage_threshold,
-        min_value=220,
+        min_value=90,
         max_value=265,
     )
     UNDER_VOLTAGE: Final = _WireSetting(
@@ -590,7 +598,7 @@ class TongouProtectionCluster(
         setting_id=4,
         enabled_attr=AttributeDefs.under_voltage_enabled,
         threshold_attr=AttributeDefs.under_voltage_threshold,
-        min_value=76,
+        min_value=40,
         max_value=240,
     )
     TEMPERATURE: Final = _WireSetting(
