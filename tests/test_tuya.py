@@ -968,6 +968,25 @@ async def test_valve_send_attribute(zigpy_device_from_quirk, quirk):
         )
         assert status == foundation.Status.SUCCESS
 
+        # the same with keyword arguments, as ZHA sends a command with parameters
+        tuya_cluster.handle_message(hdr, args)
+        _, status = await thermostat_cluster.setpoint_raise_lower(mode=0x00, amount=20)
+        m1.assert_called_with(
+            cluster=0xEF00,
+            sequence=6,
+            data=b"\x01\x06\x00\x00\x06\x02\x02\x00\x04\x00\x00\x00F",
+            command_id=0,
+            timeout=5,
+            expect_reply=False,
+            use_ieee=False,
+            ask_for_ack=None,
+            priority=None,
+            retries=None,
+            retry_delay=None,
+            aps_encryption=False,
+        )
+        assert status == foundation.Status.SUCCESS
+
         _, status = await thermostat_cluster.command(0x0002)
         assert status == foundation.Status.UNSUP_CLUSTER_COMMAND
 
@@ -2272,3 +2291,67 @@ async def test_ts000f_attribute_report(
     attr_id = onoff_cluster.attributes_by_name[attribute].id
     assert listener.attribute_updates == [(attr_id, expected_value)]
     assert isinstance(listener.attribute_updates[0][1], type(expected_value))
+
+
+@pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_trv.ZonnsmartTV01_ZG,))
+async def test_zonnsmart_writes_go_to_own_device(zigpy_device_from_quirk, quirk):
+    """Writes on helper clusters are sent to the device they belong to.
+
+    Regression test for https://github.com/zigpy/zha-device-handlers/issues/5639:
+    a module-level reference to the last instantiated manufacturer cluster
+    routed writes to whichever device was added last.
+    """
+
+    valve_dev_1 = zigpy_device_from_quirk(quirk, nwk=t.NWK(0x1234))
+    valve_dev_2 = zigpy_device_from_quirk(quirk, nwk=t.NWK(0x5678))
+
+    async def async_success(*args, **kwargs):
+        return foundation.Status.SUCCESS
+
+    request_1 = mock.patch.object(
+        valve_dev_1.endpoints[1].tuya_manufacturer.endpoint,
+        "request",
+        side_effect=async_success,
+    )
+    request_2 = mock.patch.object(
+        valve_dev_2.endpoints[1].tuya_manufacturer.endpoint,
+        "request",
+        side_effect=async_success,
+    )
+
+    with request_1 as m1, request_2 as m2:
+        # child lock switch lives on endpoint 2
+        (status,) = await valve_dev_1.endpoints[2].on_off.write_attributes(
+            {"on_off": 1}
+        )
+        assert status == [
+            foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
+        ]
+        m1.assert_called_once()
+        m2.assert_not_called()
+
+        m1.reset_mock()
+        m2.reset_mock()
+
+        # online mode switch lives on endpoint 3
+        (status,) = await valve_dev_2.endpoints[3].on_off.write_attributes(
+            {"on_off": 0}
+        )
+        assert status == [
+            foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
+        ]
+        m2.assert_called_once()
+        m1.assert_not_called()
+
+        m1.reset_mock()
+        m2.reset_mock()
+
+        # opened-window temperature analog output lives on endpoint 2
+        (status,) = await valve_dev_1.endpoints[2].analog_output.write_attributes(
+            {"present_value": 19}
+        )
+        assert status == [
+            foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
+        ]
+        m1.assert_called_once()
+        m2.assert_not_called()

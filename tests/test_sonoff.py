@@ -278,7 +278,7 @@ async def test_snzb01m_non_button_attribute_update(zigpy_device_from_v2_quirk):
 
 @pytest.mark.parametrize("model", ["ZBM5-1C-80/86", "ZBM5-1C-120"])
 async def test_zbm5_1c_registration(zigpy_device_from_v2_quirk, model):
-    """Test the 1-gang ZBM5 quirk, registered as a clone, applies to both models."""
+    """Test the 1-gang ZBM5 quirk applies to both models."""
     device = zigpy_device_from_v2_quirk(
         "SONOFF",
         model,
