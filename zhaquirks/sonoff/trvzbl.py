@@ -2114,6 +2114,15 @@ class CustomSonoffCluster(CustomCluster):
             manufacturer_code=None,
         )
 
+    class ClientCommandDefs(BaseCommandDefs):
+        """Commands sent from the device to HA."""
+
+        schedule_group_response = ZCLCommandDef(
+            id=0x13,
+            schema={"data": SonoffRawBytes},
+            manufacturer_code=None,
+        )
+
     async def schedule_apply(self, expect_reply=False):
         """Write the schedule currently configured in the local editor."""
 

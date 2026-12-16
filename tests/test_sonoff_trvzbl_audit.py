@@ -1,5 +1,6 @@
 """Regression tests for the Sonoff TRV-ZBL quirk audit fixes."""
 
+import logging
 from unittest import mock
 
 import pytest
@@ -12,6 +13,28 @@ from zhaquirks.sonoff.trvzbl import (
     SonoffTemporaryModeEditor,
     SonoffThermostat,
 )
+
+
+
+
+def _dispatch_trvzbl_schedule_response(cluster, payload, caplog):
+    with caplog.at_level(logging.DEBUG):
+        frame = (
+            foundation.ZCLHeader.cluster(
+                tsn=1,
+                command_id=0x13,
+                direction=foundation.Direction.Server_to_Client,
+            ).serialize()
+            + payload
+        )
+        hdr, args = cluster.deserialize(frame)
+
+        assert isinstance(args.data, trvzbl.SonoffRawBytes)
+        assert bytes(args.data) == payload
+
+        cluster.handle_message(hdr, args)
+
+    assert "Unknown cluster command 19" not in caplog.text
 
 
 async def test_trvzbl_offset_read_failure_diagnostic(
@@ -209,3 +232,41 @@ async def test_trvzbl_schedule_fetch_accepts_edits_existing_before_fetch(
     assert applied is True
     assert cluster._attr_cache[temperature_attr.id] == 1900
     assert cluster._sonoff_trvzbl_editor_dirty is False
+
+
+
+def test_trvzbl_schedule_read_response_preserves_raw_payload(
+    zigpy_device_from_v2_quirk,
+    caplog,
+):
+    """Decode a schedule response and preserve its complete raw payload."""
+    device = zigpy_device_from_v2_quirk(
+        "SONOFF",
+        "TRV-ZBL",
+        cluster_ids={1: {CustomSonoffCluster.cluster_id: ClusterType.Server}},
+    )
+    cluster = device.endpoints[1].in_clusters[CustomSonoffCluster.cluster_id]
+    payload = bytes.fromhex("01 00 02 02 01 00 00 00 5c 07 68 01 d0 07")
+
+    _dispatch_trvzbl_schedule_response(cluster, payload, caplog)
+
+    schedule_attr = trvzbl.SONOFF_TRVZBL_SCHEDULE_ATTR_BY_DAY[0x01]
+    assert cluster.get(schedule_attr) == "00:00/18.84 06:00/20"
+
+
+def test_trvzbl_schedule_write_ack_preserves_raw_payload(
+    zigpy_device_from_v2_quirk,
+    caplog,
+):
+    """Decode a successful schedule write acknowledgement."""
+    device = zigpy_device_from_v2_quirk(
+        "SONOFF",
+        "TRV-ZBL",
+        cluster_ids={1: {CustomSonoffCluster.cluster_id: ClusterType.Server}},
+    )
+    cluster = device.endpoints[1].in_clusters[CustomSonoffCluster.cluster_id]
+    payload = bytes.fromhex("01 01 02 00")
+
+    _dispatch_trvzbl_schedule_response(cluster, payload, caplog)
+
+    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_STATUS_ATTR) == "success"
