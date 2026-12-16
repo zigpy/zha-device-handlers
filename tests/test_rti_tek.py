@@ -145,7 +145,7 @@ def test_etrv_zb01_entities_have_declared_attributes():
         RtiTekTrvzbPrivateCluster.cluster_id: RtiTekTrvzbPrivateCluster,
     }
 
-    assert len(definition.entity_metadata) == 42
+    assert len(definition.entity_metadata) == 43
     for entity_metadata in definition.entity_metadata:
         attribute_name = getattr(entity_metadata, "attribute_name", None)
         if attribute_name is None:

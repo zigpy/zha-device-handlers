@@ -1500,6 +1500,21 @@ TRVZB_QUIRK_BUILDER = (
         translation_key="frost_protection_enabled",
         fallback_name="Frost protection",
     )
+    .number(
+        RtiTekTrvzbPrivateCluster.AttributeDefs.comfort_temperature.name,
+        RtiTekTrvzbPrivateCluster.cluster_id,
+        attribute_initialized_from_cache=False,
+        min_value=5.0,
+        max_value=35.0,
+        step=0.5,
+        device_class=NumberDeviceClass.TEMPERATURE,
+        unit=UnitOfTemperature.CELSIUS,
+        multiplier=0.01,
+        mode="slider",
+        entity_type=EntityType.CONFIG,
+        translation_key="comfort_temperature",
+        fallback_name="Comfort temperature",
+    )
     .enum(
         RtiTekTrvzbPrivateCluster.AttributeDefs.screen_brightness.name,
         RtiTekTrvzbScreenBrightness,
