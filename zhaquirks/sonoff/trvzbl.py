@@ -75,7 +75,9 @@ def _sonoff_trvzbl_write_succeeded(
     )
 
 
-def _sonoff_trvzbl_success_result() -> list[list[foundation.WriteAttributesStatusRecord]]:
+def _sonoff_trvzbl_success_result() -> list[
+    list[foundation.WriteAttributesStatusRecord]
+]:
     """Return a write-style result for operations that only touched local state."""
 
     return [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
@@ -140,9 +142,7 @@ class Uint8ArrayPayload(bytes):
         if len(data) < 3:
             raise ValueError("Data is too short to contain a uint8 array payload")
         if data[0] != int(DataTypeId.uint8):
-            raise ValueError(
-                f"Expected uint8 array element type, got 0x{data[0]:02X}"
-            )
+            raise ValueError(f"Expected uint8 array element type, got 0x{data[0]:02X}")
 
         payload_len = int.from_bytes(data[1:3], "little")
         end = 3 + payload_len
@@ -587,7 +587,9 @@ class SonoffScheduleGroupCommand:
             return payload
 
         if self.read_or_write != 0x01:
-            raise ValueError(f"Unsupported schedule read_or_write: {self.read_or_write}")
+            raise ValueError(
+                f"Unsupported schedule read_or_write: {self.read_or_write}"
+            )
 
         transition_count = self._required("transition_count", self.transition_count)
         day_of_week = self._required("day_of_week", self.day_of_week)
@@ -952,7 +954,9 @@ def parse_sonoff_trvzbl_schedule_group(value):
         "active_num": active_num,
         "transition_count": transition_count,
         "day_of_week": day_of_week,
-        "day_name": ", ".join(day_names) if day_names else f"unknown_0x{day_of_week:02x}",
+        "day_name": ", ".join(day_names)
+        if day_names
+        else f"unknown_0x{day_of_week:02x}",
         "mode": mode,
         "schedule": _sonoff_trvzbl_format_schedule(deduped_transitions),
         "editor_transitions": transitions[:SONOFF_TRVZBL_SCHEDULE_EDITOR_MAX_PERIODS],
@@ -1067,9 +1071,7 @@ def _sonoff_trvzbl_build_editor_payload(cluster):
     """Build a schedule write payload from the local HA editor entities."""
 
     active_num = _sonoff_trvzbl_uint8(
-        _sonoff_trvzbl_get_attr(
-            cluster, SONOFF_TRVZBL_SCHEDULE_EDITOR_GROUP_ATTR
-        ),
+        _sonoff_trvzbl_get_attr(cluster, SONOFF_TRVZBL_SCHEDULE_EDITOR_GROUP_ATTR),
         "schedule_group",
     )
     day_of_week = _sonoff_trvzbl_uint8(
@@ -1102,9 +1104,7 @@ def _sonoff_trvzbl_build_editor_payload(cluster):
             f"schedule_period_{index}_temperature",
         )
         if heat_setpoint < 500 or heat_setpoint > 3000:
-            raise ValueError(
-                f"schedule_period_{index}_temperature must be 5.0-30.0 C"
-            )
+            raise ValueError(f"schedule_period_{index}_temperature must be 5.0-30.0 C")
 
         transitions.append((transition_time, heat_setpoint))
         previous_time = transition_time
@@ -1115,9 +1115,7 @@ def _sonoff_trvzbl_build_editor_payload(cluster):
     if transitions[0][0] != 0:
         raise ValueError("the first schedule period must start at 00:00")
 
-    payload = bytes(
-        (0x01, 0x01, active_num, len(transitions), day_of_week, 0x01)
-    )
+    payload = bytes((0x01, 0x01, active_num, len(transitions), day_of_week, 0x01))
     for transition_time, heat_setpoint in transitions:
         payload += transition_time.to_bytes(2, "little")
         payload += heat_setpoint.to_bytes(2, "little", signed=True)
@@ -1133,15 +1131,11 @@ def _sonoff_trvzbl_update_editor_from_schedule(cluster, schedule, force=False):
         return False
 
     selected_day = _sonoff_trvzbl_uint8(
-        _sonoff_trvzbl_get_attr(
-            cluster, SONOFF_TRVZBL_SCHEDULE_EDITOR_DAY_ATTR
-        ),
+        _sonoff_trvzbl_get_attr(cluster, SONOFF_TRVZBL_SCHEDULE_EDITOR_DAY_ATTR),
         "schedule_editor_day",
     )
     selected_group = _sonoff_trvzbl_uint8(
-        _sonoff_trvzbl_get_attr(
-            cluster, SONOFF_TRVZBL_SCHEDULE_EDITOR_GROUP_ATTR
-        ),
+        _sonoff_trvzbl_get_attr(cluster, SONOFF_TRVZBL_SCHEDULE_EDITOR_GROUP_ATTR),
         "schedule_editor_group",
     )
     if (
@@ -1210,9 +1204,7 @@ def _sonoff_trvzbl_update_editor_from_schedule(cluster, schedule, force=False):
         )
         cluster._update_attribute(
             SONOFF_TRVZBL_SCHEDULE_EDITOR_PERIOD_TEMP_ATTRS[index],
-            _sonoff_trvzbl_int16(
-                heat_setpoint, f"schedule_period_{index}_temperature"
-            ),
+            _sonoff_trvzbl_int16(heat_setpoint, f"schedule_period_{index}_temperature"),
         )
 
     for index in range(
@@ -1224,9 +1216,7 @@ def _sonoff_trvzbl_update_editor_from_schedule(cluster, schedule, force=False):
         )
         cluster._update_attribute(
             SONOFF_TRVZBL_SCHEDULE_EDITOR_PERIOD_TEMP_ATTRS[index],
-            _sonoff_trvzbl_int16(
-                500, f"schedule_period_{index}_temperature"
-            ),
+            _sonoff_trvzbl_int16(500, f"schedule_period_{index}_temperature"),
         )
 
     cluster._sonoff_trvzbl_editor_loaded_key = (selected_group, selected_day)
@@ -1264,7 +1254,9 @@ def _sonoff_trvzbl_reset_editor_slots(cluster):
     """Blank the editor slots so stale values of another day are never shown."""
 
     for attrid in SONOFF_TRVZBL_SCHEDULE_EDITOR_SLOT_ATTRS:
-        cluster._update_attribute(attrid, SONOFF_TRVZBL_SCHEDULE_EDITOR_DEFAULTS[attrid])
+        cluster._update_attribute(
+            attrid, SONOFF_TRVZBL_SCHEDULE_EDITOR_DEFAULTS[attrid]
+        )
 
 
 def _sonoff_trvzbl_invalidate_group(cluster, group):
@@ -1341,7 +1333,9 @@ def _sonoff_trvzbl_is_replaced_default_entity(entity):
     return False
 
 
-async def _sonoff_trvzbl_read_later(cluster_ref, attr_name, label, delay=60, attempts=3):
+async def _sonoff_trvzbl_read_later(
+    cluster_ref, attr_name, label, delay=60, attempts=3
+):
     """Read an attribute after join/startup because the device may not report it."""
 
     for attempt in range(1, attempts + 1):
@@ -1351,7 +1345,9 @@ async def _sonoff_trvzbl_read_later(cluster_ref, attr_name, label, delay=60, att
             LOGGER.debug("TRV-ZBL %s read skipped: device is gone", label)
             return
         try:
-            success, failure = await cluster.read_attributes([attr_name], allow_cache=False)
+            success, failure = await cluster.read_attributes(
+                [attr_name], allow_cache=False
+            )
         except ControllerException:
             LOGGER.debug(
                 "TRV-ZBL %s read skipped: ApplicationController is not running", label
@@ -1383,7 +1379,9 @@ async def _sonoff_trvzbl_read_later(cluster_ref, attr_name, label, delay=60, att
         del cluster
 
     LOGGER.warning(
-        "TRV-ZBL %s read failed after %s attempts; keeping current value", label, attempts
+        "TRV-ZBL %s read failed after %s attempts; keeping current value",
+        label,
+        attempts,
     )
 
 
@@ -1453,9 +1451,7 @@ class SonoffThermostat(CustomCluster, Thermostat):
                 setpoint = success.get(setpoint_attr.id)
 
         if setpoint is None:
-            raise ValueError(
-                "cannot determine the current occupied_heating_setpoint"
-            )
+            raise ValueError("cannot determine the current occupied_heating_setpoint")
 
         setpoint = _sonoff_trvzbl_int16(setpoint, "occupied_heating_setpoint")
         result = await super().write_attributes(
@@ -1694,14 +1690,18 @@ class CustomSonoffCluster(CustomCluster):
         self._sonoff_trvzbl_schedule_temporary_mode_read(delay=5)
         self._sonoff_trvzbl_schedule_device_work_mode_read(delay=5)
 
-    async def _sonoff_trvzbl_raw_write(self, attributes, what, manufacturer=None, **kwargs):
+    async def _sonoff_trvzbl_raw_write(
+        self, attributes, what, manufacturer=None, **kwargs
+    ):
         """Write real attributes and raise when the device rejects any of them."""
 
         result = await super().write_attributes(
             attributes, manufacturer=manufacturer, **kwargs
         )
         if not _sonoff_trvzbl_write_succeeded(result):
-            raise ValueError(f"TRV-ZBL {what} write was rejected by the device: {result}")
+            raise ValueError(
+                f"TRV-ZBL {what} write was rejected by the device: {result}"
+            )
         return result
 
     async def _sonoff_trvzbl_capture_pre_temporary_state(self, manufacturer=None):
@@ -1751,7 +1751,9 @@ class CustomSonoffCluster(CustomCluster):
                 LOGGER.warning("TRV-ZBL pre-temporary state read failed: %s", exc)
                 success = {}
             if setpoint is None:
-                setpoint = success.get(setpoint_attr.name, success.get(setpoint_attr.id))
+                setpoint = success.get(
+                    setpoint_attr.name, success.get(setpoint_attr.id)
+                )
             if system_mode is None:
                 system_mode = success.get(
                     system_mode_attr.name, success.get(system_mode_attr.id)
@@ -2117,15 +2119,11 @@ class CustomSonoffCluster(CustomCluster):
 
         async with self._sonoff_trvzbl_op_lock:
             group = _sonoff_trvzbl_uint8(
-                _sonoff_trvzbl_get_attr(
-                    self, SONOFF_TRVZBL_SCHEDULE_EDITOR_GROUP_ATTR
-                ),
+                _sonoff_trvzbl_get_attr(self, SONOFF_TRVZBL_SCHEDULE_EDITOR_GROUP_ATTR),
                 "schedule_group",
             )
             day = _sonoff_trvzbl_uint8(
-                _sonoff_trvzbl_get_attr(
-                    self, SONOFF_TRVZBL_SCHEDULE_EDITOR_DAY_ATTR
-                ),
+                _sonoff_trvzbl_get_attr(self, SONOFF_TRVZBL_SCHEDULE_EDITOR_DAY_ATTR),
                 "schedule_operating_day",
             )
             if self._sonoff_trvzbl_editor_loaded_key != (group, day):
@@ -2193,15 +2191,11 @@ class CustomSonoffCluster(CustomCluster):
 
         async with self._sonoff_trvzbl_op_lock:
             active_num = _sonoff_trvzbl_uint8(
-                _sonoff_trvzbl_get_attr(
-                    self, SONOFF_TRVZBL_SCHEDULE_EDITOR_GROUP_ATTR
-                ),
+                _sonoff_trvzbl_get_attr(self, SONOFF_TRVZBL_SCHEDULE_EDITOR_GROUP_ATTR),
                 "schedule_group",
             )
             selected_day = _sonoff_trvzbl_uint8(
-                _sonoff_trvzbl_get_attr(
-                    self, SONOFF_TRVZBL_SCHEDULE_EDITOR_DAY_ATTR
-                ),
+                _sonoff_trvzbl_get_attr(self, SONOFF_TRVZBL_SCHEDULE_EDITOR_DAY_ATTR),
                 "schedule_operating_day",
             )
             payload = bytes((0x01, 0x00, active_num))
@@ -2277,7 +2271,9 @@ class CustomSonoffCluster(CustomCluster):
         if duration_seconds < 0:
             raise ValueError("temporary_mode_duration must not be negative")
         if duration_seconds % 60 != 0:
-            raise ValueError("temporary_mode_duration must be a whole number of minutes")
+            raise ValueError(
+                "temporary_mode_duration must be a whole number of minutes"
+            )
 
         await self._sonoff_trvzbl_capture_pre_temporary_state()
 
@@ -2414,9 +2410,7 @@ class CustomSonoffCluster(CustomCluster):
             self.AttributeDefs.temporary_mode.id, SonoffTemporaryMode.None_
         )
         self._update_attribute(self.AttributeDefs.temporary_mode_duration.id, 0)
-        self._update_attribute(
-            SONOFF_TRVZBL_TEMPORARY_MODE_EDITOR_DURATION_ATTR, 0
-        )
+        self._update_attribute(SONOFF_TRVZBL_TEMPORARY_MODE_EDITOR_DURATION_ATTR, 0)
         self._update_attribute(
             SONOFF_TRVZBL_TEMPORARY_MODE_EDITOR_APPLY_STATUS_ATTR, "exit sent"
         )
@@ -2436,9 +2430,7 @@ class CustomSonoffCluster(CustomCluster):
     ):
         """Write and mirror one acknowledged 0x601E panel linkage state."""
 
-        payload = _sonoff_trvzbl_encode_panel_linkage(
-            int(bind_state), int(target_x100)
-        )
+        payload = _sonoff_trvzbl_encode_panel_linkage(int(bind_state), int(target_x100))
         result = await super().write_attributes(
             {self.AttributeDefs.remote_attribute_linkage.name: payload},
             manufacturer=manufacturer,
@@ -2525,9 +2517,7 @@ class CustomSonoffCluster(CustomCluster):
             *SONOFF_TRVZBL_SCHEDULE_EDITOR_PERIOD_TIME_ATTRS.values(),
             *SONOFF_TRVZBL_SCHEDULE_EDITOR_PERIOD_TEMP_ATTRS.values(),
         }
-        local_temperature_offset_name = (
-            self.AttributeDefs.local_temperature_offset.name
-        )
+        local_temperature_offset_name = self.AttributeDefs.local_temperature_offset.name
 
         success = {}
         failure = {}
@@ -2541,7 +2531,8 @@ class CustomSonoffCluster(CustomCluster):
             if attrid in local_attr_ids:
                 default = (
                     False
-                    if attrid in (
+                    if attrid
+                    in (
                         SONOFF_TRVZBL_PANEL_LINKAGE_ENABLED_ATTR,
                         SONOFF_TRVZBL_EXTERNAL_TEMPERATURE_SENSOR_ATTR,
                     )
@@ -2566,9 +2557,7 @@ class CustomSonoffCluster(CustomCluster):
                     SonoffThermostat.cluster_id
                 )
                 if thermostat_cluster is None:
-                    failure[local_temperature_offset_name] = (
-                        foundation.Status.FAILURE
-                    )
+                    failure[local_temperature_offset_name] = foundation.Status.FAILURE
                     continue
 
                 real_attr_name = (
@@ -2589,9 +2578,7 @@ class CustomSonoffCluster(CustomCluster):
                         real_attr_name
                     ]
                 else:
-                    failure[local_temperature_offset_name] = (
-                        foundation.Status.FAILURE
-                    )
+                    failure[local_temperature_offset_name] = foundation.Status.FAILURE
             else:
                 remaining.append(attr)
 
@@ -2676,9 +2663,7 @@ class CustomSonoffCluster(CustomCluster):
             if active_num not in SONOFF_TRVZBL_SCHEDULE_GROUP_VALUES:
                 raise ValueError("schedule_group must be 0, 1 or 2")
             active_attr = defs.weekly_schedule_active_num
-            old_group = self._attr_cache.get(
-                SONOFF_TRVZBL_SCHEDULE_EDITOR_GROUP_ATTR
-            )
+            old_group = self._attr_cache.get(SONOFF_TRVZBL_SCHEDULE_EDITOR_GROUP_ATTR)
             result = await super().write_attributes(
                 {active_attr.name: active_num},
                 manufacturer=manufacturer,
@@ -2764,7 +2749,9 @@ class CustomSonoffCluster(CustomCluster):
                     )
                 )
         elif found_remote_temp:
-            if self._attr_cache.get(SONOFF_TRVZBL_EXTERNAL_TEMPERATURE_SENSOR_ATTR, False):
+            if self._attr_cache.get(
+                SONOFF_TRVZBL_EXTERNAL_TEMPERATURE_SENSOR_ATTR, False
+            ):
                 results.extend(
                     await self._sonoff_trvzbl_write_remote_temperature(
                         0x01,
@@ -2795,7 +2782,9 @@ class CustomSonoffCluster(CustomCluster):
             )
             results.extend(result)
             if _sonoff_trvzbl_write_succeeded(result):
-                self._update_attribute(SONOFF_TRVZBL_LOCAL_TEMPERATURE_OFFSET_ATTR, value)
+                self._update_attribute(
+                    SONOFF_TRVZBL_LOCAL_TEMPERATURE_OFFSET_ATTR, value
+                )
             else:
                 LOGGER.warning("TRV-ZBL local temperature offset write rejected")
 
@@ -2876,7 +2865,9 @@ class CustomSonoffCluster(CustomCluster):
             # reaches this handler, so parse it manually in the quirk and update the local virtual attributes.
             schedule = parse_sonoff_trvzbl_schedule_group(args)
             if schedule is None:
-                LOGGER.debug("TRV-ZBL schedule group response: unable to decode %r", args)
+                LOGGER.debug(
+                    "TRV-ZBL schedule group response: unable to decode %r", args
+                )
             elif schedule["response_type"] == "write":
                 self._update_attribute(
                     SONOFF_TRVZBL_SCHEDULE_STATUS_ATTR, schedule["status_name"]
@@ -2894,7 +2885,10 @@ class CustomSonoffCluster(CustomCluster):
                             "applied",
                         )
                         _sonoff_trvzbl_cache_schedule(self, applied)
-                        for day_bit, attrid in SONOFF_TRVZBL_SCHEDULE_ATTR_BY_DAY.items():
+                        for (
+                            day_bit,
+                            attrid,
+                        ) in SONOFF_TRVZBL_SCHEDULE_ATTR_BY_DAY.items():
                             if applied["day_of_week"] & day_bit:
                                 self._update_attribute(attrid, applied["schedule"])
                         self._sonoff_trvzbl_editor_dirty = False
@@ -2910,8 +2904,7 @@ class CustomSonoffCluster(CustomCluster):
                     if future is not None and not future.done():
                         future.set_result(schedule["status"])
                 LOGGER.info(
-                    "TRV-ZBL schedule group write response: active=%s status=%s "
-                    "raw=%s",
+                    "TRV-ZBL schedule group write response: active=%s status=%s raw=%s",
                     schedule["active_num"],
                     schedule["status_name"],
                     schedule["raw"],
@@ -2950,9 +2943,7 @@ SONOFF_TRVZBL_QUIRK_BUILDER = (
     .replaces(SonoffBasicCluster)
     .replaces(SonoffThermostat)
     .replaces(CustomSonoffCluster)
-    .prevent_default_entity_creation(
-        function=_sonoff_trvzbl_is_replaced_default_entity
-    )
+    .prevent_default_entity_creation(function=_sonoff_trvzbl_is_replaced_default_entity)
     # The standard Thermostat/Basic clusters handle system modes and firmware diagnostics;
     # private cluster 0xFC11 handles the TRV-ZBL advanced parameters.
     .enum(
@@ -3214,45 +3205,39 @@ SONOFF_TRVZBL_QUIRK_BUILDER = (
 
 
 for _index in range(1, SONOFF_TRVZBL_SCHEDULE_EDITOR_MAX_PERIODS + 1):
-    SONOFF_TRVZBL_QUIRK_BUILDER = (
-        SONOFF_TRVZBL_QUIRK_BUILDER
-        .enum(
-            getattr(
-                CustomSonoffCluster.AttributeDefs,
-                f"schedule_period_{_index}_time",
-            ).name,
-            SonoffScheduleTime,
-            CustomSonoffCluster.cluster_id,
-            translation_key=f"schedule_period_{_index}_time",
-            fallback_name=f"Schedule period {_index} start time",
-        )
-        .number(
-            getattr(
-                CustomSonoffCluster.AttributeDefs,
-                f"schedule_period_{_index}_temperature",
-            ).name,
-            CustomSonoffCluster.cluster_id,
-            min_value=5.0,
-            max_value=30.0,
-            step=0.5,
-            device_class=NumberDeviceClass.TEMPERATURE,
-            unit=UnitOfTemperature.CELSIUS,
-            multiplier=0.01,
-            translation_key=f"schedule_period_{_index}_temperature",
-            fallback_name=f"Schedule period {_index} temperature",
-        )
+    SONOFF_TRVZBL_QUIRK_BUILDER = SONOFF_TRVZBL_QUIRK_BUILDER.enum(
+        getattr(
+            CustomSonoffCluster.AttributeDefs,
+            f"schedule_period_{_index}_time",
+        ).name,
+        SonoffScheduleTime,
+        CustomSonoffCluster.cluster_id,
+        translation_key=f"schedule_period_{_index}_time",
+        fallback_name=f"Schedule period {_index} start time",
+    ).number(
+        getattr(
+            CustomSonoffCluster.AttributeDefs,
+            f"schedule_period_{_index}_temperature",
+        ).name,
+        CustomSonoffCluster.cluster_id,
+        min_value=5.0,
+        max_value=30.0,
+        step=0.5,
+        device_class=NumberDeviceClass.TEMPERATURE,
+        unit=UnitOfTemperature.CELSIUS,
+        multiplier=0.01,
+        translation_key=f"schedule_period_{_index}_temperature",
+        fallback_name=f"Schedule period {_index} temperature",
     )
 
 
 (
-    SONOFF_TRVZBL_QUIRK_BUILDER
-    .write_attr_button(
+    SONOFF_TRVZBL_QUIRK_BUILDER.write_attr_button(
         attribute_name=CustomSonoffCluster.AttributeDefs.motor_travel_calibration.name,
         cluster_id=CustomSonoffCluster.cluster_id,
         attribute_value=0x01,
         unique_id_suffix="start_motor_travel_calibration",
         translation_key="calibrate_valve",
         fallback_name="Calibrate Valve",
-    )
-    .add_to_registry()
+    ).add_to_registry()
 )

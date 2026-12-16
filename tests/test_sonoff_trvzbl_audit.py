@@ -41,9 +41,7 @@ async def test_trvzbl_offset_read_failure_diagnostic(
     with mock.patch.object(
         thermostat_cluster,
         "read_attributes",
-        mock.AsyncMock(
-            return_value=({}, {real_attr.name: foundation.Status.FAILURE})
-        ),
+        mock.AsyncMock(return_value=({}, {real_attr.name: foundation.Status.FAILURE})),
     ):
         success, failure = await private_cluster.read_attributes(
             [attr.name],
@@ -101,15 +99,11 @@ async def test_trvzbl_temporary_editor_invalid_duration_does_not_change_cache(
         },
     )
 
-    cluster = device.endpoints[1].in_clusters[
-        CustomSonoffCluster.cluster_id
-    ]
+    cluster = device.endpoints[1].in_clusters[CustomSonoffCluster.cluster_id]
     defs = CustomSonoffCluster.AttributeDefs
 
     original_mode = cluster._attr_cache.get(defs.temporary_mode_editor_mode.id)
-    original_duration = cluster._attr_cache.get(
-        defs.temporary_mode_editor_duration.id
-    )
+    original_duration = cluster._attr_cache.get(defs.temporary_mode_editor_duration.id)
 
     with pytest.raises(
         ValueError,
@@ -117,18 +111,14 @@ async def test_trvzbl_temporary_editor_invalid_duration_does_not_change_cache(
     ):
         await cluster.write_attributes(
             {
-                defs.temporary_mode_editor_mode.name:
-                    SonoffTemporaryModeEditor.Boost,
+                defs.temporary_mode_editor_mode.name: SonoffTemporaryModeEditor.Boost,
                 defs.temporary_mode_editor_duration.name: 60,
                 defs.temporary_mode.name: SonoffTemporaryMode.Boost,
                 defs.temporary_mode_duration.name: -60,
             }
         )
 
-    assert (
-        cluster._attr_cache.get(defs.temporary_mode_editor_mode.id)
-        == original_mode
-    )
+    assert cluster._attr_cache.get(defs.temporary_mode_editor_mode.id) == original_mode
     assert (
         cluster._attr_cache.get(defs.temporary_mode_editor_duration.id)
         == original_duration
@@ -149,9 +139,7 @@ async def test_trvzbl_schedule_fetch_does_not_overwrite_newer_editor_changes(
         },
     )
 
-    cluster = device.endpoints[1].in_clusters[
-        CustomSonoffCluster.cluster_id
-    ]
+    cluster = device.endpoints[1].in_clusters[CustomSonoffCluster.cluster_id]
     defs = CustomSonoffCluster.AttributeDefs
 
     cluster._update_attribute(defs.schedule_editor_group.id, 0)
@@ -173,9 +161,7 @@ async def test_trvzbl_schedule_fetch_does_not_overwrite_newer_editor_changes(
     }
 
     with mock.patch.object(trvzbl.time, "monotonic", return_value=100.0):
-        applied = trvzbl._sonoff_trvzbl_update_editor_from_schedule(
-            cluster, schedule
-        )
+        applied = trvzbl._sonoff_trvzbl_update_editor_from_schedule(cluster, schedule)
 
     assert applied is False
     assert cluster._attr_cache[temperature_attr.id] == 2100
@@ -196,9 +182,7 @@ async def test_trvzbl_schedule_fetch_accepts_edits_existing_before_fetch(
         },
     )
 
-    cluster = device.endpoints[1].in_clusters[
-        CustomSonoffCluster.cluster_id
-    ]
+    cluster = device.endpoints[1].in_clusters[CustomSonoffCluster.cluster_id]
     defs = CustomSonoffCluster.AttributeDefs
 
     cluster._update_attribute(defs.schedule_editor_group.id, 0)
@@ -220,9 +204,7 @@ async def test_trvzbl_schedule_fetch_accepts_edits_existing_before_fetch(
     }
 
     with mock.patch.object(trvzbl.time, "monotonic", return_value=100.0):
-        applied = trvzbl._sonoff_trvzbl_update_editor_from_schedule(
-            cluster, schedule
-        )
+        applied = trvzbl._sonoff_trvzbl_update_editor_from_schedule(cluster, schedule)
 
     assert applied is True
     assert cluster._attr_cache[temperature_attr.id] == 1900
