@@ -4,44 +4,13 @@ import asyncio
 from datetime import datetime
 import logging
 import time
-from typing import TYPE_CHECKING, Any
+from typing import Any
 import weakref
 
+from zha.application.platforms.number.device_class import NumberMode
 from zha.exceptions import ZHAException
+from zigpy.exceptions import ControllerException
 import zigpy.types as t
-
-try:
-    from zha.application.platforms.number import NumberMode
-except ImportError:
-    # Keep custom quirks compatible with older ZHA releases.
-    from zha.application.platforms.number.device_class import NumberMode
-
-# The zigpy quirk replaces the device's original cluster with a custom cluster;
-# QuirkBuilder exposes the cluster attributes as Home Assistant entities.
-if TYPE_CHECKING:
-    from zha.application import EntityType
-    from zha.application.platforms.number.device_class import NumberDeviceClass
-    from zha.units import UnitOfTemperature, UnitOfTime
-
-    from zhaquirks.builder import QuirkBuilder
-    from zhaquirks.clusters import CustomCluster
-else:
-    try:
-        from zha.application import EntityType
-        from zha.application.platforms.number.device_class import NumberDeviceClass
-        from zha.units import UnitOfTemperature, UnitOfTime
-
-        from zhaquirks.builder import QuirkBuilder
-        from zhaquirks.clusters import CustomCluster
-    except ImportError:
-        # Preserve compatibility with older ZHA/zigpy releases.
-        from zigpy.quirks import CustomCluster
-        from zigpy.quirks.v2 import NumberDeviceClass, QuirkBuilder
-        from zigpy.quirks.v2.homeassistant import (
-            EntityType,
-            UnitOfTemperature,
-            UnitOfTime,
-        )
 from zigpy.zcl import foundation
 from zigpy.zcl.clusters.general import Basic
 from zigpy.zcl.clusters.hvac import Thermostat
@@ -53,13 +22,14 @@ from zigpy.zcl.foundation import (
     ZCLCommandDef,
 )
 
-try:
-    from zigpy.exceptions import ControllerException
-except ImportError:  # pragma: no cover - very old zigpy
-
-    class ControllerException(Exception):  # type: ignore[no-redef]
-        """Fallback so the except clauses below stay valid."""
-
+from zhaquirks.builder import (
+    EntityType,
+    NumberDeviceClass,
+    QuirkBuilder,
+    UnitOfTemperature,
+    UnitOfTime,
+)
+from zhaquirks.clusters import CustomCluster
 
 LOGGER = logging.getLogger(__name__)
 
@@ -2525,7 +2495,12 @@ class CustomSonoffCluster(CustomCluster):
         return int(sample)
 
     async def read_attributes(
-        self, attributes, allow_cache=False, only_cache=False, manufacturer=None
+        self,
+        attributes,
+        allow_cache=False,
+        only_cache=False,
+        manufacturer=None,
+        **kwargs,
     ):
         """Return local virtual attributes from cache instead of reading the device."""
 
@@ -2598,6 +2573,7 @@ class CustomSonoffCluster(CustomCluster):
                     allow_cache=allow_cache,
                     only_cache=only_cache,
                     manufacturer=manufacturer,
+                    **kwargs,
                 )
                 if real_attr_name in real_success:
                     value = real_success[real_attr_name]
@@ -2618,6 +2594,7 @@ class CustomSonoffCluster(CustomCluster):
                 allow_cache=allow_cache,
                 only_cache=only_cache,
                 manufacturer=manufacturer,
+                **kwargs,
             )
             success.update(real_success)
             failure.update(real_failure)
@@ -3164,8 +3141,7 @@ SONOFF_TRVZBL_QUIRK_BUILDER = (
         min_value=-1.0,
         max_value=-0.2,
         step=0.2,
-        # Older ZHA/zigpy enums lack temperature_delta; keep a plain Celsius number.
-        device_class=getattr(NumberDeviceClass, "TEMPERATURE_DELTA", None),
+        device_class=NumberDeviceClass.TEMPERATURE_DELTA,
         unit=UnitOfTemperature.CELSIUS,
         # The differential is also stored in 0.01 C units, but the UI step is 0.1 C.
         multiplier=0.01,
