@@ -1,7 +1,7 @@
 """TS011F smart circuit breaker for ZHA.
 
 This DIN-rail format contactor/switch is sold as a white-label product under various
-brand names (Tongou, EARU, TOMZN, UNSH, Chayo). It is a contactor rated at up to 63A,
+brand names (Tongou, EARU, TOMZN, Manhot, UNSH, Chayo). It is a contactor rated at up to 63A,
 and provides secondary protections for over-current, over-power, under- and
 over-voltage situations.
 
@@ -23,7 +23,7 @@ This ZHA quirk exposes the contactor's protection settings:
 a threshold and an on/off "breaker" flag each for over-current, over-voltage,
 under-voltage, temperature, and power.
 
-The TOMZN TOB9Z-VAP contactor does not support temperature sensing.
+The TOMZN TOB9Z-VAP and Manhot contactors do not support temperature sensing.
 
 Protocol details:
 The protocol runs on cluster 0xE001 of endpoint 1 (verified on hardware):
