@@ -257,7 +257,11 @@ async def test_write_rejection_and_readback_recovery(breaker_device, monkeypatch
     monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.01)
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
 
-    # 1. Breaker refuses the new value and reports back the old value (180V instead of 190V)
+    # 1. Breaker refuses the new value and reports back the old value (180V instead of 190V);
+    #    cluster must re-emit the confirmed 180V even when 180V was already cached.
+    cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+    listener = ClusterListener(cluster)
+
     async def fake_refuse(command_id: int, payload: bytes):
         cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
         return foundation.Status.SUCCESS
@@ -266,6 +270,10 @@ async def test_write_rejection_and_readback_recovery(breaker_device, monkeypatch
         res = await cluster.write_attributes({"under_voltage_threshold": 190})
     assert res[0][0].status == foundation.Status.FAILURE
     assert cluster.get("under_voltage_threshold") == 180
+    assert (
+        cluster.AttributeDefs.under_voltage_threshold.id,
+        180,
+    ) in listener.attribute_updates
 
     # 2. Write reply is dropped (timeout), but fallback read-back confirms hardware applied 40A
     calls: list[tuple[int, bytes]] = []

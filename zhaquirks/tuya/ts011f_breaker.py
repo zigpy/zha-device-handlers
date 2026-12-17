@@ -441,6 +441,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
             coalesce_key, {}
         )
         self._suppress_update_for = coalesce_key
+        write_failed = False
         try:
             required_ids = self._required_attr_ids(primary_attr)
             check_drift = any(
@@ -514,12 +515,18 @@ class VerifiedCommandClusterMixin(CustomCluster):
                         f"device reports attr 0x{expected_id:04X}={reported!r}, "
                         f"not {expected_val!r}"
                     )
+        except BaseException:
+            write_failed = True
+            raise
         finally:
             self._suppress_update_for = frozenset()
             if last_reported:
                 if self._write_seq.get(coalesce_key) == seq:
                     for attr_id, val in last_reported.items():
-                        self._publish_if_changed(attr_id, val)
+                        if write_failed:
+                            self._update_attribute(attr_id, val)
+                        else:
+                            self._publish_if_changed(attr_id, val)
                 else:
                     self._pending_target_values[coalesce_key] = last_reported
 
