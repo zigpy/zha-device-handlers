@@ -11,6 +11,7 @@ Matches the following DIN rail smart circuit breakers:
 - _TZ3000_zrm3oxsh TS011F (EARU EAYCBM 2P)
 - _TZ3000_303avxxt TS011F (TOMZN TOB9Z-VAP)
 - _TZ3000_ibefeicf TS011F (TOMZN TOB9Z-VAP)
+- _TZ3000_h22yyzcz TS011F (Manhot)
 - _TZ3000_qystbcjg TS011F (UNSH SMKG-1KNL-EU-Z)
 - _TZ3000_zjchz7pd TS011F (Immax NEO 07573L)
 - _TZ3000_zv6x8bt2 TS011F (Tuya DIN rail smart circuit breaker)
@@ -826,11 +827,12 @@ base_breaker = (
     )
 )
 
-# TOMZN TOB9Z-VAP variants without temperature sensing
+# Variants without temperature sensing (no 0x0402 cluster)
 (
     base_breaker.clone()
     .applies_to("_TZ3000_303avxxt", "TS011F")
     .applies_to("_TZ3000_ibefeicf", "TS011F")
+    .applies_to("_TZ3000_h22yyzcz", "TS011F")
     .add_to_registry()
 )
 
