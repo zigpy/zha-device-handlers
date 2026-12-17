@@ -426,7 +426,6 @@ class VerifiedCommandClusterMixin(CustomCluster):
                 before = await self._await_report(
                     group_id, self._send_query(group_id), wait_for_key=key
                 )
-                self._last_refresh[group_id] = time.monotonic()
                 if any(attr_id not in before for attr_id in required_ids):
                     raise ValueError(f"pre-write report incomplete for {attr_def.name}")
 
@@ -459,13 +458,11 @@ class VerifiedCommandClusterMixin(CustomCluster):
                     after = await self._await_report(
                         group_id, self._send_query(group_id), wait_for_key=key
                     )
-                    self._last_refresh[group_id] = time.monotonic()
                 else:
                     if self.VERIFY_WITH_READBACK:
                         after = await self._await_report(
                             group_id, self._send_query(group_id), wait_for_key=key
                         )
-                        self._last_refresh[group_id] = time.monotonic()
 
                 # 5. Publish attr_def's live value once (unless a newer write is queued)
                 #    and confirm every field written in the record matches hardware.
