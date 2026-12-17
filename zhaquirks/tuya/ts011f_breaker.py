@@ -79,10 +79,10 @@ RAW_PAYLOAD: Final = {"data": t.Bytes}
 class _PendingReport:
     """Waiter for an in-flight command awaiting a correlated report."""
 
-    def __init__(self, group_id: int, wait_for_key: int | None) -> None:
-        """Initialize waiter for group_id and optional wait_for_key."""
+    def __init__(self, group_id: int, required_keys: set[int] | None) -> None:
+        """Initialize waiter for group_id and optional required_keys."""
         self.group_id = group_id
-        self.wait_for_key = wait_for_key
+        self.required_keys = required_keys
         self.event = asyncio.Event()
         self.updates: dict[int, Any] = {}
 
@@ -90,7 +90,7 @@ class _PendingReport:
         """Return True if a report for group_id satisfies this waiter."""
         if self.group_id != group_id or not reported_keys:
             return False
-        return self.wait_for_key is None or self.wait_for_key in reported_keys
+        return self.required_keys is None or self.required_keys.issubset(reported_keys)
 
 
 class VerifiedCommandClusterMixin(CustomCluster):
@@ -110,24 +110,31 @@ class VerifiedCommandClusterMixin(CustomCluster):
       over-current (``key=1``) and over-voltage (``key=3``), each exposing an
       enabled switch and a threshold number.
     - **Caching and freshness:** Decoded reports populate zigpy's attribute
-      cache. Each group stays fresh for ``REFRESH_COOLDOWN`` seconds; reads
-      serve cached values when allowed and only query stale groups from the
-      device.
+      cache. Each group stays fresh for ``REFRESH_COOLDOWN`` seconds; within
+      that window, reads (including ``allow_cache=False``) serve cached values
+      to avoid startup/polling storms, while failed writes invalidate the
+      group's freshness immediately.
     - **Verified writes:** Writes are never applied optimistically. Before
       writing, incoming values are validated and the live group is refreshed
-      from the device; if any cached companion attribute in the same record
-      disagrees with the device, the write is refused (after updating the cache
-      to the live hardware state). After writing, the change succeeds only when
-      confirmed by a matching report from the device (with a fallback read-back
-      on timeout, or an unconditional read-back when ``VERIFY_WITH_READBACK``
-      is ``True``).
+      from the device; if a guarded write's cached companion attribute disagrees
+      with the device (controlled by ``_should_check_companion_drift()``), the
+      write is refused after updating the cache. After writing, the change
+      succeeds only when confirmed by a matching report from the device (with a
+      fallback read-back on any write transport/timeout error, or an
+      unconditional read-back when ``VERIFY_WITH_READBACK`` is ``True``).
+    - **Reply correlation:** If the device returns a TSN-matched report as the
+      reply to ``command()``, passing it to ``_record_group_report()`` before
+      ``_send_query()``/``_send_write()`` returns makes that TSN-matched reply
+      authoritative; otherwise ``_await_report()`` correlates asynchronous
+      reports by ``(group_id, required_keys)``.
 
     Subclass contract:
     - Implement ``_virtual_group_for()``, ``_send_query()``,
       ``_send_write()``, and ``_encode_write()``.
     - Call ``_record_group_report()`` whenever a device report is decoded (from
       ``handle_cluster_request()`` or a synchronous command reply).
-    - Optionally override ``_required_attr_ids()``, ``_bounds_for()``, or
+    - Optionally override ``_required_attr_ids()``, ``_required_group_keys()``,
+      ``_should_check_companion_drift()``, ``_bounds_for()``, or
       ``_validate_value()``.
     - Optionally tune ``REFRESH_COOLDOWN``, ``REPORT_TIMEOUT``, and
       ``VERIFY_WITH_READBACK``.
@@ -135,7 +142,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
 
     REFRESH_COOLDOWN: float = 30.0  # seconds a successful refresh stays fresh
     REPORT_TIMEOUT: float = 5.0  # seconds to wait for a correlated report
-    VERIFY_WITH_READBACK: bool = False  # if True, always read back after write
+    VERIFY_WITH_READBACK: bool = True  # if True, always read back after write
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize lock, refresh timestamps, and pending exchange state."""
@@ -143,8 +150,10 @@ class VerifiedCommandClusterMixin(CustomCluster):
         self._lock = asyncio.Lock()
         self._last_refresh: dict[int, float] = {}
         self._pending_report: _PendingReport | None = None
-        self._write_seq: dict[int, int] = {}
-        self._suppress_update_for: int | None = None
+        self._write_seq: dict[frozenset[int], int] = {}
+        self._latest_write_future: dict[frozenset[int], asyncio.Future[None]] = {}
+        self._pending_target_values: dict[frozenset[int], dict[int, Any]] = {}
+        self._suppress_update_for: frozenset[int] = frozenset()
 
     def _virtual_group_for(self, attr_def: ZCLAttributeDef) -> tuple[int, int] | None:
         """Map a virtual attribute to its ``(group_id, key)`` pair.
@@ -217,6 +226,23 @@ class VerifiedCommandClusterMixin(CustomCluster):
         """
         return (attr_def.id,)  # pragma: no cover
 
+    def _required_group_keys(self, group_id: int) -> set[int] | None:
+        """Return keys that must appear in a refresh report for ``group_id``.
+
+        Return ``None`` (default) to accept any non-empty report for ``group_id``.
+        """
+        return None  # pragma: no cover
+
+    def _should_check_companion_drift(
+        self, attr_def: ZCLAttributeDef, value: Any
+    ) -> bool:
+        """Return True if writing ``attr_def=value`` should refuse when a cached companion drifted.
+
+        Override to guard safety-sensitive writes (e.g. enabling a protection
+        whose cached threshold disagrees with hardware). Defaults to ``False``.
+        """
+        return False  # pragma: no cover
+
     def _encode_write(self, attr_def: ZCLAttributeDef, values: dict[int, Any]) -> bytes:
         """Encode ``values`` (all ``_required_attr_ids``) into a wire payload."""
         raise NotImplementedError  # pragma: no cover
@@ -240,7 +266,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
         ``reported_keys``.
         """
         for attr_id, value in updates.items():
-            if attr_id == self._suppress_update_for:
+            if attr_id in self._suppress_update_for:
                 continue
             self._publish_if_changed(attr_id, value)
         pending = self._pending_report
@@ -253,24 +279,31 @@ class VerifiedCommandClusterMixin(CustomCluster):
         group_id: int,
         send_coro: Awaitable[None],
         *,
-        wait_for_key: int | None = None,
+        required_keys: set[int] | None = None,
     ) -> dict[int, Any]:
         """Run ``send_coro`` and return the matching report's ``{attr_id: value}`` updates.
 
-        Waits for a report on ``group_id`` containing ``wait_for_key`` (or any
-        valid key when ``None``). Raises ``TimeoutError`` after
-        ``self.REPORT_TIMEOUT``. Caller must hold ``self._lock``.
+        Waits for a report on ``group_id`` containing ``required_keys`` (or any
+        valid key when ``None``). If ``send_coro`` raises a transport error
+        after a matching report already arrived, returns the received updates.
+        Raises ``TimeoutError`` after ``self.REPORT_TIMEOUT``. Caller must hold
+        ``self._lock``.
         """
-        pending = _PendingReport(group_id, wait_for_key)
+        pending = _PendingReport(group_id, required_keys)
         self._pending_report = pending
         try:
-            await send_coro
             try:
-                await asyncio.wait_for(pending.event.wait(), self.REPORT_TIMEOUT)
-            except TimeoutError:
-                raise TimeoutError(
-                    f"no correlated report for group 0x{group_id:02X}"
-                ) from None
+                await send_coro
+            except Exception:
+                if not pending.event.is_set():
+                    raise
+            if not pending.event.is_set():
+                try:
+                    await asyncio.wait_for(pending.event.wait(), self.REPORT_TIMEOUT)
+                except TimeoutError:
+                    raise TimeoutError(
+                        f"no correlated report for group 0x{group_id:02X}"
+                    ) from None
             return pending.updates
         finally:
             self._pending_report = None
@@ -291,7 +324,11 @@ class VerifiedCommandClusterMixin(CustomCluster):
                 if not self._is_group_stale(group_id):
                     continue
                 try:
-                    await self._await_report(group_id, self._send_query(group_id))
+                    await self._await_report(
+                        group_id,
+                        self._send_query(group_id),
+                        required_keys=self._required_group_keys(group_id),
+                    )
                 except Exception as exc:  # noqa: BLE001
                     _LOGGER.warning(
                         "%s: reading group 0x%02X failed: %r",
@@ -389,100 +426,153 @@ class VerifiedCommandClusterMixin(CustomCluster):
 
         return success, failure
 
-    async def _write_virtual_verified(
+    async def _execute_record_write(
         self,
-        attr_def: ZCLAttributeDef,
         group_id: int,
         key: int,
-        raw_value: Any,
+        target_defs: list[ZCLAttributeDef],
+        target_values: dict[int, Any],
+        coalesce_key: frozenset[int],
+        seq: int,
     ) -> None:
-        """Validate, verify live device state, write ``attr_def``, and confirm the result.
+        """Execute a verified write for one ``(group_id, key)`` record under ``self._lock``."""
+        primary_attr = target_defs[0]
+        last_reported: dict[int, Any] = self._pending_target_values.pop(
+            coalesce_key, {}
+        )
+        self._suppress_update_for = coalesce_key
+        try:
+            required_ids = self._required_attr_ids(primary_attr)
+            check_drift = any(
+                self._should_check_companion_drift(attr_def, target_values[attr_def.id])
+                for attr_def in target_defs
+            )
+            cached_companions = {
+                attr_id: self.get(attr_id)
+                for attr_id in required_ids
+                if attr_id not in target_values
+            }
 
-        If a newer valid write for ``attr_def`` arrives while this call is waiting
-        on ``self._lock``, this call is coalesced and returns without writing.
+            # 1. Query the group; abort if any attribute of this setting is missing.
+            before = await self._await_report(
+                group_id, self._send_query(group_id), required_keys={key}
+            )
+            for attr_id in target_values:
+                if attr_id in before:
+                    last_reported[attr_id] = before[attr_id]
+            if any(attr_id not in before for attr_id in required_ids):
+                raise ValueError(f"pre-write report incomplete for {primary_attr.name}")
 
-        Raises ``ValueError`` on invalid input, incomplete pre-write report,
-        companion attribute mismatch (device's state with respect to any attribute
-        in this command group does not reflect what is in cache and intended), or
-        unconfirmed post-write state.
-        Raises ``TimeoutError`` if the device does not respond.
-        """
-        value = self._validate_value(attr_def, raw_value)
-        seq = self._write_seq.get(attr_def.id, 0) + 1
-        self._write_seq[attr_def.id] = seq
-
-        async with self._lock:
-            if self._write_seq.get(attr_def.id) != seq:
-                return
-
-            # Suppress emitting attr_def.id during the pre-write query so an
-            # in-flight UI edit isn't snapped back to the previous value.
-            self._suppress_update_for = attr_def.id
-            try:
-                required_ids = self._required_attr_ids(attr_def)
-                cached_companions = {
-                    attr_id: self.get(attr_id)
-                    for attr_id in required_ids
-                    if attr_id != attr_def.id
-                }
-
-                # 1. Query the group; abort if any attribute of this setting is missing.
-                before = await self._await_report(
-                    group_id, self._send_query(group_id), wait_for_key=key
-                )
-                if any(attr_id not in before for attr_id in required_ids):
-                    raise ValueError(f"pre-write report incomplete for {attr_def.name}")
-
-                # 2. Refuse the write if any cached companion attribute drifted from hardware.
-                #    The cache is already updated to the live device values above.
+            # 2. For guarded writes, refuse if any cached companion drifted from hardware.
+            if check_drift:
                 for companion_id, cached_val in cached_companions.items():
                     if cached_val is not None and before[companion_id] != cached_val:
-                        if self._write_seq.get(attr_def.id) == seq:
-                            self._publish_if_changed(attr_def.id, before[attr_def.id])
                         raise ValueError(
                             f"companion attr 0x{companion_id:04X} out of sync: "
                             f"cached={cached_val!r}, device={before[companion_id]!r}"
                         )
 
-                # 3. Skip the write if the device already holds the requested value.
-                if before[attr_def.id] == value:
-                    if self._write_seq.get(attr_def.id) == seq:
-                        self._publish_if_changed(attr_def.id, value)
-                    return
+            # 3. Skip the write if the device already holds all requested values.
+            if all(before[aid] == val for aid, val in target_values.items()):
+                return
 
-                # 4. Merge new value with confirmed companion fields, encode, and write.
-                expected_values = {attr_id: before[attr_id] for attr_id in required_ids}
-                expected_values[attr_def.id] = value
-                payload = self._encode_write(attr_def, expected_values)
+            # 4. Merge new values with confirmed companion fields, encode, and write.
+            #    Any exception after sending the write leaves device state indeterminate,
+            #    so fall back to a read-back query and invalidate group freshness on failure.
+            expected_values = {attr_id: before[attr_id] for attr_id in required_ids}
+            expected_values.update(target_values)
+            payload = self._encode_write(primary_attr, expected_values)
+            try:
                 try:
                     after = await self._await_report(
                         group_id,
                         self._send_write(group_id, payload),
-                        wait_for_key=key,
+                        required_keys={key},
                     )
-                except TimeoutError:
+                except Exception:  # noqa: BLE001
                     after = await self._await_report(
-                        group_id, self._send_query(group_id), wait_for_key=key
+                        group_id, self._send_query(group_id), required_keys={key}
                     )
                 else:
                     if self.VERIFY_WITH_READBACK:
                         after = await self._await_report(
-                            group_id, self._send_query(group_id), wait_for_key=key
+                            group_id, self._send_query(group_id), required_keys={key}
                         )
+            except Exception:
+                self._last_refresh.pop(group_id, None)
+                raise
 
-                # 5. Publish attr_def's live value once (unless a newer write is queued)
-                #    and confirm every field written in the record matches hardware.
-                if self._write_seq.get(attr_def.id) == seq and attr_def.id in after:
-                    self._publish_if_changed(attr_def.id, after[attr_def.id])
-                for expected_id, expected_val in expected_values.items():
-                    reported = after.get(expected_id)
-                    if reported != expected_val:
-                        raise ValueError(
-                            f"device reports attr 0x{expected_id:04X}={reported!r}, "
-                            f"not {expected_val!r}"
-                        )
-            finally:
-                self._suppress_update_for = None
+            for attr_id in target_values:
+                if attr_id in after:
+                    last_reported[attr_id] = after[attr_id]
+
+            # 5. Confirm every field written in the record matches the device's report.
+            for expected_id, expected_val in expected_values.items():
+                reported = after.get(expected_id)
+                if reported != expected_val:
+                    raise ValueError(
+                        f"device reports attr 0x{expected_id:04X}={reported!r}, "
+                        f"not {expected_val!r}"
+                    )
+        finally:
+            self._suppress_update_for = frozenset()
+            if last_reported:
+                if self._write_seq.get(coalesce_key) == seq:
+                    for attr_id, val in last_reported.items():
+                        self._publish_if_changed(attr_id, val)
+                else:
+                    self._pending_target_values[coalesce_key] = last_reported
+
+    async def _write_virtual_verified(
+        self,
+        group_id: int,
+        key: int,
+        attr_values: list[tuple[ZCLAttributeDef, Any]],
+    ) -> None:
+        """Validate, verify live device state, write record attributes, and confirm.
+
+        Multiple attributes belonging to the same ``(group_id, key)`` record are
+        merged into a single atomic wire write. If a newer valid write for the
+        same attribute set arrives while this call is waiting on ``self._lock``,
+        this call is coalesced and awaits the superseding write's outcome.
+
+        Raises ``ValueError`` on invalid input, incomplete pre-write report,
+        companion attribute mismatch (when ``_should_check_companion_drift()``
+        is ``True``), or unconfirmed post-write state.
+        Raises ``TimeoutError`` if the device does not respond.
+        """
+        target_defs: list[ZCLAttributeDef] = []
+        target_values: dict[int, Any] = {}
+        for attr_def, raw_value in attr_values:
+            target_defs.append(attr_def)
+            target_values[attr_def.id] = self._validate_value(attr_def, raw_value)
+
+        coalesce_key = frozenset(target_values)
+        seq = self._write_seq.get(coalesce_key, 0) + 1
+        self._write_seq[coalesce_key] = seq
+        my_future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._latest_write_future[coalesce_key] = my_future
+
+        superseded_by: asyncio.Future[None] | None = None
+        async with self._lock:
+            if self._write_seq.get(coalesce_key) != seq:
+                superseded_by = self._latest_write_future[coalesce_key]
+            else:
+                try:
+                    await self._execute_record_write(
+                        group_id, key, target_defs, target_values, coalesce_key, seq
+                    )
+                except BaseException as exc:
+                    if not my_future.done():
+                        my_future.set_exception(exc)
+                        my_future.exception()
+                    raise
+                else:
+                    if not my_future.done():
+                        my_future.set_result(None)
+
+        if superseded_by is not None:
+            await asyncio.shield(superseded_by)
 
     async def write_attributes(
         self,
@@ -492,12 +582,14 @@ class VerifiedCommandClusterMixin(CustomCluster):
     ) -> list[list[foundation.WriteAttributesStatusRecord]]:
         """Write attributes, handling command-backed ones transparently.
 
-        Command-backed attributes are validated, refreshed, written, and
-        verified independently (reporting failures as ``Status.FAILURE``);
-        standard ZCL attributes are forwarded to ``super()``.
+        Command-backed attributes sharing a ``(group_id, key)`` record are
+        validated and written atomically as one wire command (reporting
+        failures as ``Status.FAILURE``); standard ZCL attributes are forwarded
+        to ``super()``.
         """
         records: list[foundation.WriteAttributesStatusRecord] = []
         remote_attrs: dict[str | int | foundation.ZCLAttributeDef, Any] = {}
+        grouped_virtual: dict[tuple[int, int], list[tuple[ZCLAttributeDef, Any]]] = {}
 
         for attribute, value in attributes.items():
             try:
@@ -513,20 +605,24 @@ class VerifiedCommandClusterMixin(CustomCluster):
                 remote_attrs[attribute] = value
                 continue
 
-            group_id, key = group
+            grouped_virtual.setdefault(group, []).append((attr_def, value))
+
+        for (group_id, key), attr_values in grouped_virtual.items():
             status = foundation.Status.SUCCESS
             try:
-                await self._write_virtual_verified(attr_def, group_id, key, value)
+                await self._write_virtual_verified(group_id, key, attr_values)
             except Exception as exc:  # noqa: BLE001
                 _LOGGER.warning(
-                    "%s: writing %s=%r failed: %r",
+                    "%s: writing %s failed: %r",
                     type(self).__name__,
-                    attr_def.name,
-                    value,
+                    ", ".join(f"{a.name}={v!r}" for a, v in attr_values),
                     exc,
                 )
                 status = foundation.Status.FAILURE
-            records.append(foundation.WriteAttributesStatusRecord(status, attr_def.id))
+            for attr_def, _ in attr_values:
+                records.append(
+                    foundation.WriteAttributesStatusRecord(status, attr_def.id)
+                )
 
         if remote_attrs:
             remote_res = await super().write_attributes(
@@ -556,6 +652,12 @@ def encode_record(setting_id: int, enabled: bool, threshold: int) -> bytes:
 
 def decode_records(data: bytes) -> Iterator[tuple[int, bool, int]]:
     """Yield (setting_id, enabled, threshold) for each 4-byte record in a report."""
+    if len(data) % 4 != 0:
+        _LOGGER.debug(
+            "Tongou breaker report has %d trailing byte(s): %s",
+            len(data) % 4,
+            data.hex(),
+        )
     for offset in range(0, len(data) - 3, 4):
         setting_id, enabled = data[offset], data[offset + 1]
         threshold = int.from_bytes(data[offset + 2 : offset + 4], "big")
@@ -570,8 +672,6 @@ class TongouProtectionCluster(
     Protection attribute values are populated strictly from the breaker's own reports,
     never optimistically from writes, so entities reflect confirmed hardware state.
     """
-
-    VERIFY_WITH_READBACK: bool = True
 
     class AttributeDefs(TuyaZBExternalSwitchTypeCluster.AttributeDefs):
         """Stock external switch type plus one threshold and enabled flag per setting."""
@@ -696,6 +796,27 @@ class TongouProtectionCluster(
         """Return both the enabled and threshold attribute IDs for this setting."""
         setting = self._BY_ATTR_ID[attr_def.id]
         return (setting.enabled_attr.id, setting.threshold_attr.id)
+
+    def _required_group_keys(self, group_id: int) -> set[int] | None:
+        """Require all always-present setting IDs before marking a group fresh.
+
+        ``current_voltage_settings`` (0xE7) always carries over-current,
+        over-voltage, and under-voltage. ``temp_power_settings`` (0xE6) always
+        carries power (temperature is omitted on variants without 0x0402).
+        """
+        if group_id == self.ServerCommandDefs.current_voltage_settings.id:
+            return {
+                self.OVER_CURRENT.setting_id,
+                self.OVER_VOLTAGE.setting_id,
+                self.UNDER_VOLTAGE.setting_id,
+            }
+        return {self.POWER.setting_id}
+
+    def _should_check_companion_drift(
+        self, attr_def: ZCLAttributeDef, value: Any
+    ) -> bool:
+        """Refuse enabling a protection if its cached threshold drifted."""
+        return attr_def.type is t.Bool and bool(value)
 
     def _encode_write(self, attr_def: ZCLAttributeDef, values: dict[int, Any]) -> bytes:
         """Encode the setting's enabled flag and threshold into a 4-byte record."""
