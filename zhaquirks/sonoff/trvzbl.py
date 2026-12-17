@@ -1290,15 +1290,13 @@ def _sonoff_trvzbl_load_cached_schedule(cluster):
 
 
 def _sonoff_trvzbl_is_replaced_default_entity(entity):
-    """Match default ZHA entities replaced by custom definitions."""
+    """Match default ZHA Thermostat entities replaced by custom definitions."""
 
-    cluster_id = getattr(entity, "cluster_id", None)
-    unique_id_suffix = getattr(entity, "unique_id_suffix", None)
-    if unique_id_suffix == "local_temperature_calibration" and cluster_id in (
-        None,
-        SonoffThermostat.cluster_id,
-    ):
-        return True
+    # ZHA entities expose their backing cluster object rather than a `cluster_id`.
+    cluster = getattr(entity, "cluster", None)
+    cluster_id = getattr(cluster, "cluster_id", getattr(entity, "cluster_id", None))
+    if cluster_id not in (None, SonoffThermostat.cluster_id):
+        return False
 
     needles = (
         "local_temperature_calibration",
