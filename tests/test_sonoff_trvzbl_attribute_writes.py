@@ -326,9 +326,7 @@ async def test_external_temperature_rejection_does_not_update_linkage_cache(
     assert private.get(SONOFF.external_temperature_sensor.id) is None
 
 
-async def test_local_temperature_offset_is_forwarded_to_thermostat(
-    clusters, valve
-):
+async def test_local_temperature_offset_is_forwarded_to_thermostat(clusters, valve):
     """Forward the virtual offset to Thermostat calibration and mirror success."""
     private, thermostat = clusters
 
@@ -384,9 +382,7 @@ async def test_schedule_editor_invalid_day_uses_today(clusters, valve, invalid_d
         mock.patch.object(
             trvzbl, "_sonoff_trvzbl_today_schedule_day", return_value=expected_day
         ),
-        mock.patch.object(
-            trvzbl, "_sonoff_trvzbl_load_cached_schedule", load_schedule
-        ),
+        mock.patch.object(trvzbl, "_sonoff_trvzbl_load_cached_schedule", load_schedule),
     ):
         await private.write_attributes({SONOFF.schedule_editor_day.name: invalid_day})
 
@@ -411,9 +407,7 @@ async def test_schedule_editor_period_time_updates_revision_and_dirty_state(
     assert valve.writes == []
 
 
-async def test_schedule_editor_invalid_period_time_restores_old_value(
-    clusters, valve
-):
+async def test_schedule_editor_invalid_period_time_restores_old_value(clusters, valve):
     """Roll back an invalid time slot without changing the editor revision."""
     private, _ = clusters
     period_time = SONOFF.schedule_period_2_time
@@ -461,9 +455,7 @@ async def test_none_temporary_mode_is_only_updated_locally(clusters, valve):
 async def test_raw_remote_linkage_write_is_forwarded_and_mirrored(clusters, valve):
     """Forward a raw linkage frame and update its decoded virtual attributes."""
     private, _ = clusters
-    payload = trvzbl.Uint8ArrayPayload(
-        bytes.fromhex("01 01 00 01 03 01 d0 07")
-    )
+    payload = trvzbl.Uint8ArrayPayload(bytes.fromhex("01 01 00 01 03 01 d0 07"))
 
     await private.write_attributes({SONOFF.remote_attribute_linkage.name: payload})
 
@@ -482,9 +474,7 @@ async def test_raw_remote_linkage_rejection_does_not_update_cache(clusters, valv
     """Do not mirror a raw linkage frame when its write is rejected."""
     private, _ = clusters
     valve.rejected.add(SONOFF.remote_attribute_linkage.name)
-    payload = trvzbl.Uint8ArrayPayload(
-        bytes.fromhex("01 01 00 01 03 01 d0 07")
-    )
+    payload = trvzbl.Uint8ArrayPayload(bytes.fromhex("01 01 00 01 03 01 d0 07"))
 
     result = await private.write_attributes(
         {SONOFF.remote_attribute_linkage.name: payload}
