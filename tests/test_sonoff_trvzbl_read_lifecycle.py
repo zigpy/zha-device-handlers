@@ -376,9 +376,7 @@ async def test_capture_pre_temporary_state_keeps_cached_state_on_mode_read_error
     caplog.set_level(logging.DEBUG)
     private, thermostat = clusters
     private._update_attribute(PRIVATE.temporary_mode.id, SonoffTemporaryMode.None_)
-    thermostat._update_attribute(
-        THERMOSTAT.occupied_heating_setpoint.id, 2050
-    )
+    thermostat._update_attribute(THERMOSTAT.occupied_heating_setpoint.id, 2050)
     thermostat._update_attribute(THERMOSTAT.system_mode.id, SonoffSystemMode.Auto)
     monkeypatch.setattr(
         private,
@@ -555,9 +553,7 @@ async def test_send_setpoint_signal_reads_setpoint_when_cache_is_empty(clusters)
         )
 
     assert result == 2200
-    read.assert_awaited_once_with(
-        [attr.name], allow_cache=False, manufacturer=0x1234
-    )
+    read.assert_awaited_once_with([attr.name], allow_cache=False, manufacturer=0x1234)
 
 
 async def test_send_setpoint_signal_fails_when_setpoint_cannot_be_read(
@@ -580,13 +576,16 @@ async def test_send_setpoint_signal_raises_when_device_rejects_write(clusters):
     attr = THERMOSTAT.occupied_heating_setpoint
     thermostat._update_attribute(attr.id, 2100)
 
-    with mock.patch.object(
-        zigpy.zcl.Cluster,
-        "write_attributes",
-        autospec=True,
-        return_value=_write_result(foundation.Status.FAILURE),
-    ), pytest.raises(
-        ValueError, match="device rejected occupied_heating_setpoint write"
+    with (
+        mock.patch.object(
+            zigpy.zcl.Cluster,
+            "write_attributes",
+            autospec=True,
+            return_value=_write_result(foundation.Status.FAILURE),
+        ),
+        pytest.raises(
+            ValueError, match="device rejected occupied_heating_setpoint write"
+        ),
     ):
         await thermostat.sonoff_trvzbl_send_setpoint_signal()
 
@@ -599,10 +598,11 @@ async def test_thermostat_setpoint_write_is_blocked_during_boost(clusters, monke
         thermostat, "_is_boost_mode_active", mock.AsyncMock(return_value=True)
     )
 
-    with mock.patch.object(
-        zigpy.zcl.Cluster, "write_attributes", autospec=True
-    ) as write, pytest.raises(
-        ValueError, match="cannot be changed while Boost mode is active"
+    with (
+        mock.patch.object(
+            zigpy.zcl.Cluster, "write_attributes", autospec=True
+        ) as write,
+        pytest.raises(ValueError, match="cannot be changed while Boost mode is active"),
     ):
         await thermostat.write_attributes({attr.name: 2200})
 

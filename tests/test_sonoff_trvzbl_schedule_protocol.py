@@ -219,11 +219,7 @@ def test_schedule_group_read_response_rejects_all_padding_slots():
 def test_schedule_group_read_response_deduplicates_display_and_keeps_editor_data():
     """Collapse repeated display entries while retaining the decoded editor list."""
     payload = bytes.fromhex(
-        "01 00 02 04 03 01 "
-        "00 00 d0 07 "
-        "3c 00 66 08 "
-        "3c 00 66 08 "
-        "ff ff 00 00"
+        "01 00 02 04 03 01 00 00 d0 07 3c 00 66 08 3c 00 66 08 ff ff 00 00"
     )
 
     result = trvzbl.parse_sonoff_trvzbl_schedule_group(payload)

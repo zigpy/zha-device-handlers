@@ -33,7 +33,6 @@ class FakeEditorCluster:
 
 
 @pytest.fixture
-
 def cluster():
     """Return an isolated in-memory schedule editor cluster."""
     return FakeEditorCluster()
@@ -174,19 +173,26 @@ def test_build_editor_payload_rejects_invalid_fields(cluster, attrid, value, mes
 
 def test_update_editor_from_schedule_returns_false_for_empty_transitions(cluster):
     """Do not load a schedule without any transition data."""
-    assert trvzbl._sonoff_trvzbl_update_editor_from_schedule(
-        cluster, _schedule([])
-    ) is False
+    assert (
+        trvzbl._sonoff_trvzbl_update_editor_from_schedule(cluster, _schedule([]))
+        is False
+    )
 
 
 def test_update_editor_from_schedule_ignores_other_group_or_day(cluster):
     """Do not load a response for a different group or operating day."""
-    assert trvzbl._sonoff_trvzbl_update_editor_from_schedule(
-        cluster, _schedule([(0, 2000)], active_num=1)
-    ) is False
-    assert trvzbl._sonoff_trvzbl_update_editor_from_schedule(
-        cluster, _schedule([(0, 2000)], day=0x04)
-    ) is False
+    assert (
+        trvzbl._sonoff_trvzbl_update_editor_from_schedule(
+            cluster, _schedule([(0, 2000)], active_num=1)
+        )
+        is False
+    )
+    assert (
+        trvzbl._sonoff_trvzbl_update_editor_from_schedule(
+            cluster, _schedule([(0, 2000)], day=0x04)
+        )
+        is False
+    )
 
 
 def test_update_editor_from_schedule_keeps_unsaved_edits_outside_fetch_window(
