@@ -1827,6 +1827,7 @@ async def test_eheat_send_attribute(zigpy_device_from_quirk, quirk):
             zhaquirks.tuya.ts0043.TuyaSmartRemote0043TOPlusC,
             "another random manufacturer",
         ),
+        (zhaquirks.tuya.ts0041.TuyaSmartRemote0042TOPlusB, "_TZ3000_tzvbimpq"),
         (zhaquirks.tuya.ts0044.TuyaSmartRemote0044TI, "_TZ3000_hjgcnkgs"),
         (zhaquirks.tuya.ts0044.TuyaSmartRemote0044TI, "_TZ3000_ojgcnkkl"),
         (zhaquirks.tuya.ts0044.TuyaSmartRemote0044TI, "_some_random_manuf"),
