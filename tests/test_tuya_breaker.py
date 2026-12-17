@@ -513,6 +513,26 @@ async def test_fallback_readback_failures(breaker_device, monkeypatch):
     assert len(calls2) == 3
     assert cluster.get("over_current_threshold") == 32
 
+    # 3. Write reply arrives (45A), then VERIFY_WITH_READBACK query times out
+    calls3: list[tuple[int, bytes]] = []
+
+    async def fake_verify_readback_timeout(command_id: int, payload: bytes):
+        calls3.append((command_id, payload))
+        if len(calls3) == 1:
+            cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+        elif len(calls3) == 2:
+            cluster.report_received(CURR_VOLT_CMD, bytes([1, 1, 0x00, 45]))
+        # 3rd call (VERIFY_WITH_READBACK query) gets no response
+        return foundation.Status.SUCCESS
+
+    with mock.patch.object(
+        cluster, "command", side_effect=fake_verify_readback_timeout
+    ):
+        res = await cluster.write_attributes({"over_current_threshold": 45})
+    assert res[0][0].status == foundation.Status.FAILURE
+    assert len(calls3) == 3
+    assert cluster.get("over_current_threshold") == 32
+
 
 async def test_multi_attribute_write_in_single_call(breaker_device):
     """Test writing both threshold and enabled in one write_attributes call."""
