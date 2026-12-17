@@ -594,6 +594,73 @@ async def test_timeout_and_missing_setting_errors(breaker_device, monkeypatch):
         assert res[0][0].status == foundation.Status.FAILURE
 
 
+async def test_unchanged_report_suppresses_redundant_events_and_coalesces_writes(
+    breaker_device,
+):
+    """Test redundant report events are suppressed and superseded writes coalesce."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    listener = ClusterListener(cluster)
+
+    # First report populates cache and emits updates
+    cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+    initial_event_count = len(listener.attribute_updates)
+    assert initial_event_count == 6
+
+    # Identical repeat report must not emit redundant attribute update events
+    cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+    assert len(listener.attribute_updates) == initial_event_count
+
+    # Rapid concurrent writes (33 -> 34 -> 35) while 33 holds the lock:
+    # 34 must be coalesced (skipped), 35 must run, and an invalid write (999)
+    # must not supersede 35.
+    live_e7 = bytearray(SAMPLE_E7_REPORT)
+    writes_sent: list[int] = []
+    first_write_started = asyncio.Event()
+    release_first_write = asyncio.Event()
+
+    async def fake_command(command_id: int, payload: bytes):
+        if payload == b"":
+            cluster.report_received(CURR_VOLT_CMD, bytes(live_e7))
+        else:
+            threshold = int.from_bytes(payload[2:4], "big")
+            writes_sent.append(threshold)
+            if threshold == 33:
+                first_write_started.set()
+                await release_first_write.wait()
+            live_e7[:4] = payload
+            cluster.report_received(CURR_VOLT_CMD, bytes(live_e7))
+        return foundation.Status.SUCCESS
+
+    with mock.patch.object(cluster, "command", side_effect=fake_command):
+        task_33 = asyncio.create_task(
+            cluster.write_attributes({"over_current_threshold": 33})
+        )
+        await first_write_started.wait()
+
+        # Queue 34, then supersede it with 35, then send an invalid write (999)
+        task_34 = asyncio.create_task(
+            cluster.write_attributes({"over_current_threshold": 34})
+        )
+        task_35 = asyncio.create_task(
+            cluster.write_attributes({"over_current_threshold": 35})
+        )
+        res_bad = await cluster.write_attributes({"over_current_threshold": 999})
+        assert res_bad[0][0].status == foundation.Status.FAILURE
+
+        release_first_write.set()
+        res_33, res_34, res_35 = await asyncio.gather(task_33, task_34, task_35)
+
+    assert res_33[0][0].status == foundation.Status.SUCCESS
+    assert res_34[0][0].status == foundation.Status.SUCCESS
+    assert res_35[0][0].status == foundation.Status.SUCCESS
+    assert writes_sent == [33, 35]
+    assert cluster.get("over_current_threshold") == 35
+    # Only the final value (35) was emitted; superseded intermediate (33) did not snap UI back
+    assert listener.attribute_updates[initial_event_count:] == [
+        (cluster.AttributeDefs.over_current_threshold.id, 35)
+    ]
+
+
 @pytest.mark.parametrize(
     ("diagnostics_file", "ieee"),
     [

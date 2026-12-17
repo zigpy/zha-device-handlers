@@ -142,6 +142,8 @@ class VerifiedCommandClusterMixin(CustomCluster):
         self._lock = asyncio.Lock()
         self._last_refresh: dict[int, float] = {}
         self._pending_report: _PendingReport | None = None
+        self._write_seq: dict[int, int] = {}
+        self._suppress_update_for: int | None = None
 
     def _virtual_group_for(self, attr_def: ZCLAttributeDef) -> tuple[int, int] | None:
         """Map a virtual attribute to its ``(group_id, key)`` pair.
@@ -218,20 +220,28 @@ class VerifiedCommandClusterMixin(CustomCluster):
         """Encode ``values`` (all ``_required_attr_ids``) into a wire payload."""
         raise NotImplementedError  # pragma: no cover
 
+    def _publish_if_changed(self, attr_id: int, value: Any) -> None:
+        """Update attribute cache and notify listeners only when value changed."""
+        if self.get(attr_id) != value:
+            self._update_attribute(attr_id, value)
+
     def _record_group_report(
         self,
         group_id: int,
         updates: dict[int, Any],
         reported_keys: set[int],
     ) -> None:
-        """Apply decoded attribute updates and wake any matching waiter.
+        """Apply changed decoded attribute updates and wake any matching waiter.
 
-        Updates the ZCL attribute cache for each ``(attr_id, value)`` in
-        ``updates``, and signals ``self._pending_report`` if ``group_id``
-        matches and ``wait_for_key`` (if set) is present in ``reported_keys``.
+        Updates the ZCL attribute cache (emitting attribute events) only for
+        entries whose value changed, and signals ``self._pending_report`` if
+        ``group_id`` matches and ``wait_for_key`` (if set) is present in
+        ``reported_keys``.
         """
         for attr_id, value in updates.items():
-            self._update_attribute(attr_id, value)
+            if attr_id == self._suppress_update_for:
+                continue
+            self._publish_if_changed(attr_id, value)
         pending = self._pending_report
         if pending is not None and pending.matches(group_id, reported_keys):
             pending.updates = updates
@@ -394,63 +404,79 @@ class VerifiedCommandClusterMixin(CustomCluster):
         Raises ``TimeoutError`` if the device does not respond.
         """
         value = self._validate_value(attr_def, raw_value)
+        seq = self._write_seq.get(attr_def.id, 0) + 1
+        self._write_seq[attr_def.id] = seq
 
         async with self._lock:
-            required_ids = self._required_attr_ids(attr_def)
-            cached_companions = {
-                attr_id: self.get(attr_id)
-                for attr_id in required_ids
-                if attr_id != attr_def.id
-            }
-
-            # 1. Query the group; abort if any attribute of this setting is missing.
-            before = await self._await_report(
-                group_id, self._send_query(group_id), wait_for_key=key
-            )
-            if any(attr_id not in before for attr_id in required_ids):
-                raise ValueError(f"pre-write report incomplete for {attr_def.name}")
-
-            # 2. Refuse the write if any cached companion attribute drifted from hardware.
-            #    The cache is already updated to the live device values above.
-            for companion_id, cached_val in cached_companions.items():
-                if cached_val is not None and before[companion_id] != cached_val:
-                    raise ValueError(
-                        f"companion attr 0x{companion_id:04X} out of sync: "
-                        f"cached={cached_val!r}, device={before[companion_id]!r}"
-                    )
-
-            # 3. Skip the write if the device already holds the requested value.
-            if before[attr_def.id] == value:
+            if self._write_seq.get(attr_def.id) != seq:
                 return
 
-            # 4. Merge new value with confirmed companion fields, encode, and write.
-            expected_values = {attr_id: before[attr_id] for attr_id in required_ids}
-            expected_values[attr_def.id] = value
-            payload = self._encode_write(attr_def, expected_values)
+            # Suppress emitting attr_def.id during the pre-write query so an
+            # in-flight UI edit isn't snapped back to the previous value.
+            self._suppress_update_for = attr_def.id
             try:
-                after = await self._await_report(
-                    group_id,
-                    self._send_write(group_id, payload),
-                    wait_for_key=key,
-                )
-            except TimeoutError:
-                after = await self._await_report(
+                required_ids = self._required_attr_ids(attr_def)
+                cached_companions = {
+                    attr_id: self.get(attr_id)
+                    for attr_id in required_ids
+                    if attr_id != attr_def.id
+                }
+
+                # 1. Query the group; abort if any attribute of this setting is missing.
+                before = await self._await_report(
                     group_id, self._send_query(group_id), wait_for_key=key
                 )
-            else:
-                if self.VERIFY_WITH_READBACK:
+                if any(attr_id not in before for attr_id in required_ids):
+                    raise ValueError(f"pre-write report incomplete for {attr_def.name}")
+
+                # 2. Refuse the write if any cached companion attribute drifted from hardware.
+                #    The cache is already updated to the live device values above.
+                for companion_id, cached_val in cached_companions.items():
+                    if cached_val is not None and before[companion_id] != cached_val:
+                        self._publish_if_changed(attr_def.id, before[attr_def.id])
+                        raise ValueError(
+                            f"companion attr 0x{companion_id:04X} out of sync: "
+                            f"cached={cached_val!r}, device={before[companion_id]!r}"
+                        )
+
+                # 3. Skip the write if the device already holds the requested value.
+                if before[attr_def.id] == value:
+                    self._publish_if_changed(attr_def.id, value)
+                    return
+
+                # 4. Merge new value with confirmed companion fields, encode, and write.
+                expected_values = {attr_id: before[attr_id] for attr_id in required_ids}
+                expected_values[attr_def.id] = value
+                payload = self._encode_write(attr_def, expected_values)
+                try:
+                    after = await self._await_report(
+                        group_id,
+                        self._send_write(group_id, payload),
+                        wait_for_key=key,
+                    )
+                except TimeoutError:
                     after = await self._await_report(
                         group_id, self._send_query(group_id), wait_for_key=key
                     )
+                else:
+                    if self.VERIFY_WITH_READBACK:
+                        after = await self._await_report(
+                            group_id, self._send_query(group_id), wait_for_key=key
+                        )
 
-            # 5. Confirm every field written in the record matches the device's report.
-            for expected_id, expected_val in expected_values.items():
-                reported = after.get(expected_id)
-                if reported != expected_val:
-                    raise ValueError(
-                        f"device reports attr 0x{expected_id:04X}={reported!r}, "
-                        f"not {expected_val!r}"
-                    )
+                # 5. Publish attr_def's live value once (unless a newer write is queued)
+                #    and confirm every field written in the record matches hardware.
+                if self._write_seq.get(attr_def.id) == seq and attr_def.id in after:
+                    self._publish_if_changed(attr_def.id, after[attr_def.id])
+                for expected_id, expected_val in expected_values.items():
+                    reported = after.get(expected_id)
+                    if reported != expected_val:
+                        raise ValueError(
+                            f"device reports attr 0x{expected_id:04X}={reported!r}, "
+                            f"not {expected_val!r}"
+                        )
+            finally:
+                self._suppress_update_for = None
 
     async def write_attributes(
         self,
