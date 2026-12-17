@@ -397,6 +397,9 @@ class VerifiedCommandClusterMixin(CustomCluster):
     ) -> None:
         """Validate, verify live device state, write ``attr_def``, and confirm the result.
 
+        If a newer valid write for ``attr_def`` arrives while this call is waiting
+        on ``self._lock``, this call is coalesced and returns without writing.
+
         Raises ``ValueError`` on invalid input, incomplete pre-write report,
         companion attribute mismatch (device's state with respect to any attribute
         in this command group does not reflect what is in cache and intended), or
@@ -433,7 +436,8 @@ class VerifiedCommandClusterMixin(CustomCluster):
                 #    The cache is already updated to the live device values above.
                 for companion_id, cached_val in cached_companions.items():
                     if cached_val is not None and before[companion_id] != cached_val:
-                        self._publish_if_changed(attr_def.id, before[attr_def.id])
+                        if self._write_seq.get(attr_def.id) == seq:
+                            self._publish_if_changed(attr_def.id, before[attr_def.id])
                         raise ValueError(
                             f"companion attr 0x{companion_id:04X} out of sync: "
                             f"cached={cached_val!r}, device={before[companion_id]!r}"
@@ -441,7 +445,8 @@ class VerifiedCommandClusterMixin(CustomCluster):
 
                 # 3. Skip the write if the device already holds the requested value.
                 if before[attr_def.id] == value:
-                    self._publish_if_changed(attr_def.id, value)
+                    if self._write_seq.get(attr_def.id) == seq:
+                        self._publish_if_changed(attr_def.id, value)
                     return
 
                 # 4. Merge new value with confirmed companion fields, encode, and write.
