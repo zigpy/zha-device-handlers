@@ -452,15 +452,16 @@ thermostat_zxkwaztm = (
     )
     .tuya_number(
         dp_id=112,
-        attribute_name="regulator_set_point",
+        attribute_name="temperature_delta",
         type=t.uint16_t,
         unit=UnitOfTemperature.CELSIUS,
-        min_value=0,
-        max_value=100,
-        step=1,
-        device_class=NumberDeviceClass.TEMPERATURE,
-        translation_key="regulator_set_point",
-        fallback_name="Regulator set point",
+        min_value=0.1,
+        max_value=10,
+        step=0.1,
+        multiplier=0.1,
+        device_class=NumberDeviceClass.TEMPERATURE_DELTA,
+        translation_key="temperature_delta",
+        fallback_name="Temperature delta",
     )
     .tuya_enum(
         dp_id=31,
