@@ -1,0 +1,298 @@
+"""Tests for Sonoff TRV-ZBL Boost, timer and temporary mode exit."""
+
+from unittest import mock
+
+import pytest
+import zigpy.zcl
+from zigpy.zcl import ClusterType, foundation
+
+from zhaquirks.sonoff.trvzbl import (
+    CustomSonoffCluster,
+    SonoffSystemMode,
+    SonoffTemporaryMode,
+    SonoffTemporaryModeEditor,
+    SonoffThermostat,
+)
+
+SONOFF = CustomSonoffCluster.AttributeDefs
+THERMOSTAT = SonoffThermostat.AttributeDefs
+
+
+class FakeValve:
+    """Stand in for the radio: record writes and answer reads."""
+
+    def __init__(self):
+        """Start outside any temporary mode and accept every write."""
+        self.writes = []
+        self.rejected = set()
+        self.values = {SONOFF.temporary_mode.name: SonoffTemporaryMode.None_}
+
+    async def read(self, cluster, attributes, *args, **kwargs):
+        """Return the values the valve knows about."""
+        success = {a: self.values[a] for a in attributes if a in self.values}
+        failure = {
+            a: foundation.Status.FAILURE for a in attributes if a not in self.values
+        }
+        return success, failure
+
+    async def write(self, cluster, attributes, *args, **kwargs):
+        """Record a write and accept or reject it."""
+        self.writes.append(dict(attributes))
+        if self.rejected.intersection(attributes):
+            record = foundation.WriteAttributesStatusRecord(
+                foundation.Status.FAILURE, 0
+            )
+        else:
+            record = foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
+        return [[record]]
+
+
+@pytest.fixture
+def valve():
+    """Replace the zigpy reads and writes underneath the quirk."""
+    fake = FakeValve()
+    with (
+        mock.patch.object(
+            zigpy.zcl.Cluster,
+            "read_attributes",
+            autospec=True,
+            side_effect=fake.read,
+        ),
+        mock.patch.object(
+            zigpy.zcl.Cluster,
+            "write_attributes",
+            autospec=True,
+            side_effect=fake.write,
+        ),
+    ):
+        yield fake
+
+
+@pytest.fixture
+async def clusters(zigpy_device_from_v2_quirk, valve):
+    """Return the private and thermostat clusters of a quirked device."""
+    device = zigpy_device_from_v2_quirk(
+        "SONOFF",
+        "TRV-ZBL",
+        cluster_ids={
+            1: {
+                SonoffThermostat.cluster_id: ClusterType.Server,
+                CustomSonoffCluster.cluster_id: ClusterType.Server,
+            }
+        },
+    )
+    private = device.endpoints[1].in_clusters[CustomSonoffCluster.cluster_id]
+    thermostat = device.endpoints[1].in_clusters[SonoffThermostat.cluster_id]
+    thermostat.update_attribute(THERMOSTAT.occupied_heating_setpoint.id, 2100)
+    thermostat.update_attribute(THERMOSTAT.system_mode.id, SonoffSystemMode.Auto)
+
+    yield private, thermostat
+
+    private.sonoff_trvzbl_cancel_tasks()
+
+
+async def _select(private, mode, duration=3600, temperature=2250):
+    """Set the local editor the way Home Assistant does."""
+    await private.write_attributes(
+        {
+            SONOFF.temporary_mode_editor_mode.name: mode,
+            SONOFF.temporary_mode_editor_duration.name: duration,
+            SONOFF.temporary_mode_editor_target_temperature.name: temperature,
+        }
+    )
+
+
+def _status(private):
+    return private.get(SONOFF.temporary_mode_editor_apply_status.name)
+
+
+@pytest.mark.parametrize(
+    ("requested", "first", "final"),
+    [
+        (1800, 1860, 1800),
+        (10800, 10740, 10800),
+        (14400, 10740, 10800),
+    ],
+)
+async def test_boost_apply(clusters, valve, requested, first, final):
+    """Write a different duration first, then the capped requested one."""
+    private, _ = clusters
+    await _select(private, SonoffTemporaryModeEditor.Boost, requested)
+    assert valve.writes == []
+
+    await private.temporary_mode_apply()
+
+    assert valve.writes == [
+        {
+            SONOFF.temporary_mode_duration.name: first,
+            SONOFF.temporary_mode.name: SonoffTemporaryMode.Boost,
+        },
+        {SONOFF.temporary_mode_duration.name: final},
+    ]
+    assert private.get(SONOFF.temporary_mode_duration.name) == final
+    assert private.get(SONOFF.temporary_mode_editor_duration.name) == final
+    assert _status(private) == "apply sent"
+
+
+async def test_boost_apply_with_zero_duration(clusters, valve):
+    """Send a zero duration in a single write."""
+    private, _ = clusters
+    await _select(private, SonoffTemporaryModeEditor.Boost, 0)
+
+    await private.temporary_mode_apply()
+
+    assert valve.writes == [
+        {
+            SONOFF.temporary_mode_duration.name: 0,
+            SONOFF.temporary_mode.name: SonoffTemporaryMode.Boost,
+        }
+    ]
+
+
+async def test_timer_apply(clusters, valve):
+    """Write the temperature and duration before enabling the timer."""
+    private, _ = clusters
+    await _select(private, SonoffTemporaryModeEditor.Timer)
+
+    await private.temporary_mode_apply()
+
+    assert valve.writes == [
+        {SONOFF.timer_mode_target_temperature.name: 2250},
+        {SONOFF.temporary_mode_duration.name: 3600},
+        {SONOFF.temporary_mode.name: SonoffTemporaryMode.Timer},
+    ]
+    assert _status(private) == "apply sent"
+
+
+@pytest.mark.parametrize(
+    ("duration", "temperature"),
+    [(86460, 2000), (90, 2000), (3600, 499), (3600, 3001)],
+)
+async def test_timer_apply_rejects_invalid_values(
+    clusters, valve, duration, temperature
+):
+    """Send nothing when the editor holds an invalid value."""
+    private, _ = clusters
+    await _select(private, SonoffTemporaryModeEditor.Timer, duration, temperature)
+
+    with pytest.raises(ValueError):
+        await private.temporary_mode_apply()
+
+    assert valve.writes == []
+    assert _status(private) == "apply failed"
+
+
+async def test_apply_stops_when_the_valve_rejects_a_write(clusters, valve):
+    """Do not enable the timer after a rejected duration."""
+    private, _ = clusters
+    valve.rejected.add(SONOFF.temporary_mode_duration.name)
+    await _select(private, SonoffTemporaryModeEditor.Timer)
+
+    with pytest.raises(ValueError, match="rejected"):
+        await private.temporary_mode_apply()
+
+    assert valve.writes == [
+        {SONOFF.timer_mode_target_temperature.name: 2250},
+        {SONOFF.temporary_mode_duration.name: 3600},
+    ]
+    assert _status(private) == "apply failed"
+
+
+async def test_exit_restores_the_previous_state(clusters, valve):
+    """Restore the setpoint and system mode captured before the timer."""
+    private, thermostat = clusters
+    await _select(private, SonoffTemporaryModeEditor.Timer)
+    await private.temporary_mode_apply()
+    thermostat.update_attribute(THERMOSTAT.occupied_heating_setpoint.id, 2250)
+    valve.writes.clear()
+
+    await _select(private, SonoffTemporaryModeEditor.None_)
+    await private.temporary_mode_apply()
+
+    assert valve.writes == [
+        {THERMOSTAT.occupied_heating_setpoint.name: 2100},
+        {THERMOSTAT.system_mode.name: SonoffSystemMode.Auto},
+    ]
+    assert private.get(SONOFF.temporary_mode.name) == SonoffTemporaryMode.None_
+    assert private.get(SONOFF.temporary_mode_duration.name) == 0
+    assert _status(private) == "exit sent"
+
+
+async def test_changing_mode_keeps_the_original_state(clusters, valve):
+    """Do not capture the temporary setpoint as the state to restore."""
+    private, thermostat = clusters
+    await _select(private, SonoffTemporaryModeEditor.Timer)
+    await private.temporary_mode_apply()
+
+    valve.values[SONOFF.temporary_mode.name] = SonoffTemporaryMode.Timer
+    thermostat.update_attribute(THERMOSTAT.occupied_heating_setpoint.id, 2250)
+    await _select(private, SonoffTemporaryModeEditor.Boost)
+    await private.temporary_mode_apply()
+    valve.writes.clear()
+
+    await private.temporary_mode_exit()
+
+    assert valve.writes[0] == {THERMOSTAT.occupied_heating_setpoint.name: 2100}
+
+
+async def test_exit_reports_a_rejected_setpoint(clusters, valve):
+    """Report a failed exit when the setpoint is rejected."""
+    private, _ = clusters
+    valve.rejected.add(THERMOSTAT.occupied_heating_setpoint.name)
+
+    with pytest.raises(ValueError, match="rejected"):
+        await private.temporary_mode_exit()
+
+    assert _status(private) == "exit failed"
+
+
+async def test_exit_retries_a_rejected_system_mode(clusters, valve):
+    """Keep the captured state so the next exit can restore the system mode."""
+    private, _ = clusters
+    await _select(private, SonoffTemporaryModeEditor.Timer)
+    await private.temporary_mode_apply()
+    valve.rejected.add(THERMOSTAT.system_mode.name)
+
+    await private.temporary_mode_exit()
+    assert private._sonoff_trvzbl_pre_temporary_state == {
+        "occupied_heating_setpoint": 2100,
+        "system_mode": SonoffSystemMode.Auto,
+    }
+
+    valve.rejected.clear()
+    valve.writes.clear()
+    await private.temporary_mode_exit()
+
+    assert valve.writes[1] == {THERMOSTAT.system_mode.name: SonoffSystemMode.Auto}
+    assert private._sonoff_trvzbl_pre_temporary_state is None
+
+
+async def test_setpoint_is_blocked_during_boost(clusters, valve):
+    """Refuse a setpoint change while the valve reports Boost."""
+    _, thermostat = clusters
+    valve.values[SONOFF.temporary_mode.name] = SonoffTemporaryMode.Boost
+
+    with pytest.raises(ValueError, match="Boost mode is active"):
+        await thermostat.write_attributes(
+            {THERMOSTAT.occupied_heating_setpoint.name: 2200}
+        )
+
+    assert valve.writes == []
+
+
+async def test_setpoint_is_blocked_when_the_mode_is_unknown(clusters, valve):
+    """Refuse a setpoint change when the mode cannot be read."""
+    _, thermostat = clusters
+    valve.values.clear()
+
+    with pytest.raises(ValueError, match="cannot verify"):
+        await thermostat.write_attributes(
+            {THERMOSTAT.occupied_heating_setpoint.name: 2200}
+        )
+
+    assert valve.writes == []
+
+
+async def test_setpoint_is_written_outside_boost(clusters, valve):
+    """Forward a setpoint change when Boost is not active."""
+    _, thermostat = clusters
