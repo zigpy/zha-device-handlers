@@ -1173,6 +1173,134 @@ async def test_mixed_group_and_concurrent_read_write_isolation(
     assert read_failure == {}
 
 
+async def test_concurrent_read_waits_for_second_queued_write(breaker_device):
+    """Test that a concurrent read waits for a queued second write after the first completes."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    state = bytearray(SAMPLE_E7_REPORT)
+    w1_writing = asyncio.Event()
+    w1_release = asyncio.Event()
+    w2_writing = asyncio.Event()
+    w2_release = asyncio.Event()
+
+    async def fake_command(command_id: int, payload: bytes):
+        if payload:
+            if payload[3] == 33:
+                w1_writing.set()
+                await w1_release.wait()
+            elif payload[3] == 34:
+                w2_writing.set()
+                await w2_release.wait()
+            state[:4] = payload
+        return cluster.client_commands[command_id].schema(data=bytes(state))
+
+    with mock.patch.object(cluster, "command", side_effect=fake_command):
+        w1 = asyncio.create_task(
+            cluster.write_attributes({"over_current_threshold": 33})
+        )
+        await w1_writing.wait()
+        w2 = asyncio.create_task(
+            cluster.write_attributes({"over_current_threshold": 34})
+        )
+        await asyncio.sleep(0)
+        w1_release.set()
+        await w1
+        await w2_writing.wait()
+
+        read_task = asyncio.create_task(
+            cluster.read_attributes(["over_current_threshold"])
+        )
+        try:
+            await asyncio.sleep(0)
+            assert not read_task.done()
+        finally:
+            w2_release.set()
+            await w2
+            await read_task
+
+
+async def test_cancelled_second_queued_write_leaves_record_stale(breaker_device):
+    """Test that cancelling a second queued write mid-flight leaves the record stale."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    state = bytearray(SAMPLE_E7_REPORT)
+    w1_writing = asyncio.Event()
+    w1_release = asyncio.Event()
+    w2_applied = asyncio.Event()
+    w2_hang = asyncio.Event()
+
+    async def fake_command(command_id: int, payload: bytes):
+        if payload:
+            if payload[3] == 33:
+                w1_writing.set()
+                await w1_release.wait()
+            elif payload[3] == 34:
+                state[:4] = payload
+                w2_applied.set()
+                await w2_hang.wait()
+            state[:4] = payload
+        return cluster.client_commands[command_id].schema(data=bytes(state))
+
+    with mock.patch.object(cluster, "command", side_effect=fake_command):
+        w1 = asyncio.create_task(
+            cluster.write_attributes({"over_current_threshold": 33})
+        )
+        await w1_writing.wait()
+        w2 = asyncio.create_task(
+            cluster.write_attributes({"over_current_threshold": 34})
+        )
+        await asyncio.sleep(0)
+        w1_release.set()
+        await w1
+        await w2_applied.wait()
+        w2.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await w2
+
+    assert not _is_fresh(cluster, OC_RECORD)
+
+
+async def test_write_queued_behind_refresh_reinvalidates_on_lock_entry(breaker_device):
+    """Test that a write queued behind _refresh() re-invalidates rid inside _lock."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    state = bytearray(SAMPLE_E7_REPORT)
+    refresh_in_flight = asyncio.Event()
+    refresh_release = asyncio.Event()
+    write_in_flight = asyncio.Event()
+    write_release = asyncio.Event()
+
+    async def fake_command(command_id: int, payload: bytes):
+        if payload == b"" and not refresh_in_flight.is_set():
+            refresh_in_flight.set()
+            await refresh_release.wait()
+        elif payload:
+            write_in_flight.set()
+            await write_release.wait()
+            state[:4] = payload
+        return cluster.client_commands[command_id].schema(data=bytes(state))
+
+    with mock.patch.object(cluster, "command", side_effect=fake_command):
+        refresh_task = asyncio.create_task(
+            cluster.read_attributes(["over_current_threshold"])
+        )
+        await refresh_in_flight.wait()
+
+        write_task = asyncio.create_task(
+            cluster.write_attributes({"over_current_threshold": 40})
+        )
+        await asyncio.sleep(0)
+        refresh_release.set()
+        await refresh_task
+        await write_in_flight.wait()
+
+        read2 = asyncio.create_task(cluster.read_attributes(["over_current_threshold"]))
+        try:
+            await asyncio.sleep(0)
+            assert not read2.done()
+        finally:
+            write_release.set()
+            await write_task
+            await read2
+
+
 async def test_non_protection_attributes_delegate_to_super(breaker_device):
     """Test that stock 0xE001 attributes (external_switch_type) delegate to super()."""
     cluster = breaker_device.endpoints[1].tuya_external_switch_type

@@ -437,6 +437,9 @@ class VerifiedCommandClusterMixin(CustomCluster):
         # concurrent reads wait for the write instead of serving the old value.
         self._mirror.invalidate(rid)
         async with self._lock:
+            # Re-invalidate after acquiring the lock in case an earlier queued
+            # write or refresh marked rid fresh while we waited.
+            self._mirror.invalidate(rid)
             displayed = {attr_id: self.get(attr_id) for attr_id in field_ids}
 
             mark = self._mirror.seq
