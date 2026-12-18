@@ -1355,6 +1355,28 @@ async def test_timeout_and_missing_setting_errors(breaker_device, monkeypatch):
         assert res[0][0].status == foundation.Status.FAILURE
 
 
+async def test_default_response_error_fails_fast(breaker_device, monkeypatch):
+    """Test that a non-SUCCESS ZCL DefaultResponse fails without waiting for REPORT_TIMEOUT."""
+    monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.25)
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    err_resp = foundation.GENERAL_COMMANDS[
+        foundation.GeneralCommand.Default_Response
+    ].schema(
+        command_id=CURR_VOLT_CMD,
+        status=foundation.Status.UNSUP_CLUSTER_COMMAND,
+    )
+
+    with mock.patch.object(
+        cluster, "command", new=mock.AsyncMock(return_value=err_resp)
+    ):
+        t0 = time.monotonic()
+        await cluster.read_attributes(["over_current_threshold"])
+        elapsed = time.monotonic() - t0
+
+    assert elapsed < 0.1
+    assert not _is_fresh(cluster, OC_RECORD)
+
+
 async def test_unchanged_report_suppresses_redundant_events_and_failed_write_reemits(
     breaker_device,
 ):

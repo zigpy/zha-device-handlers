@@ -724,6 +724,13 @@ class TongouProtectionCluster(
         reply = await self.command(group_id, payload)
         if isinstance(reply, self.client_commands[group_id].schema):
             return bytes(reply.data)
+        if (
+            isinstance(reply, foundation.DefaultResponse)
+            and reply.status != foundation.Status.SUCCESS
+        ):
+            raise RuntimeError(
+                f"command 0x{group_id:02X} rejected with status {reply.status!r}"
+            )
         return None
 
     def _bounds_for(self, attr_def: ZCLAttributeDef) -> tuple[int, int] | None:
