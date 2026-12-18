@@ -801,12 +801,13 @@ class TongouProtectionCluster(
         dst_addressing: t.AddrMode | None = None,
     ) -> None:
         """Feed incoming settings reports into the mirror."""
+        # Queue zigpy's DefaultResponse ACK before waking any waiting exchange.
+        super().handle_cluster_request(hdr, args, dst_addressing=dst_addressing)
         if hdr.command_id in (
             self.ClientCommandDefs.temperature_power_settings_report.id,
             self.ClientCommandDefs.current_voltage_settings_report.id,
         ):
             self.report_received(hdr.command_id, bytes(args.data))
-        super().handle_cluster_request(hdr, args, dst_addressing=dst_addressing)
 
 
 base_breaker = (
