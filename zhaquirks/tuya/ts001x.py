@@ -18,6 +18,11 @@ from zhaquirks.tuya import (
     TuyaZBExternalSwitchTypeCluster,
     TuyaZBOnOffAttributeCluster,
 )
+from zhaquirks.tuya.builder import TuyaQuirkBuilder
+
+# This variant has Identify on all three endpoints and needs the Tuya
+# initialization read for independent control of the three gangs.
+(TuyaQuirkBuilder("_TZ3000_lrgccsxm", "TS0013").tuya_enchantment().add_to_registry())
 
 
 # NoNeutralSwitch family = without tuya cluster and Identify.
