@@ -13,7 +13,6 @@ from zha.exceptions import ZHAException
 from zigpy.exceptions import ControllerException
 import zigpy.types as t
 from zigpy.zcl import foundation
-from zigpy.zcl.clusters.general import Basic
 from zigpy.zcl.clusters.hvac import Thermostat
 from zigpy.zcl.foundation import (
     BaseAttributeDefs,
@@ -24,6 +23,7 @@ from zigpy.zcl.foundation import (
 )
 
 from zhaquirks.builder import (
+    PERCENTAGE,
     EntityFilter,
     EntityType,
     NumberDeviceClass,
@@ -1244,18 +1244,15 @@ class SonoffThermostat(CustomCluster, Thermostat):
             mandatory=Thermostat.AttributeDefs.system_mode.mandatory,
             manufacturer_code=Thermostat.AttributeDefs.system_mode.manufacturer_code,
         )
-        # The device reports the configurable temperature range, but the product UI does not need the limits to be user-editable.
         min_heat_setpoint_limit = ZCLAttributeDef(
             id=Thermostat.AttributeDefs.min_heat_setpoint_limit.id,
             type=t.int16s,
-            access="r",
             mandatory=Thermostat.AttributeDefs.min_heat_setpoint_limit.mandatory,
             manufacturer_code=Thermostat.AttributeDefs.min_heat_setpoint_limit.manufacturer_code,
         )
         max_heat_setpoint_limit = ZCLAttributeDef(
             id=Thermostat.AttributeDefs.max_heat_setpoint_limit.id,
             type=t.int16s,
-            access="r",
             mandatory=Thermostat.AttributeDefs.max_heat_setpoint_limit.mandatory,
             manufacturer_code=Thermostat.AttributeDefs.max_heat_setpoint_limit.manufacturer_code,
         )
@@ -1335,10 +1332,6 @@ class SonoffThermostat(CustomCluster, Thermostat):
         return result
 
 
-class SonoffBasicCluster(CustomCluster, Basic):
-    """Basic cluster with firmware-related attributes exposed."""
-
-
 class CustomSonoffCluster(CustomCluster):
     """Custom Sonoff cluster."""
 
@@ -1379,6 +1372,22 @@ class CustomSonoffCluster(CustomCluster):
         )
         self._sonoff_trvzbl_schedule_temporary_mode_read(delay=60)
         self._sonoff_trvzbl_schedule_device_work_mode_read(delay=60)
+
+    def get(self, key, default=None):
+        """Return cached attributes, falling back to local editor defaults."""
+        try:
+            attr_def = self.find_attribute(key)
+        except KeyError:
+            return default
+
+        value = super().get(key)
+        if value is not None:
+            return value
+
+        if attr_def.id == SONOFF_TRVZBL_SCHEDULE_EDITOR_DAY_ATTR:
+            return _sonoff_trvzbl_today_schedule_day()
+
+        return SONOFF_TRVZBL_SCHEDULE_EDITOR_DEFAULTS.get(attr_def.id, default)
 
     def _update_attribute(self, attrid, value):
         """Keep local editor and linkage mirrors in sync with device state."""
@@ -1637,8 +1646,8 @@ class CustomSonoffCluster(CustomCluster):
     class AttributeDefs(BaseAttributeDefs):
         """Attribute definitions."""
 
-        # 0xFC11 is the SONOFF TRV-ZBL private cluster. The attributes below come from the protocol documentation
-        # and TRV-ZBL.js and cover child lock, window detection, valve parameters, temporary mode, weekly programming, and more.
+        # 0xFC11 is the SONOFF TRV-ZBL private cluster. The attributes below are based on the protocol documentation
+        # and cover child lock, window detection, valve parameters, temporary mode, weekly programming, and more.
         child_lock = ZCLAttributeDef(
             id=0x0000,
             type=t.Bool,
@@ -2644,7 +2653,8 @@ class CustomSonoffCluster(CustomCluster):
         ):
             found, value = _sonoff_trvzbl_pop(remaining_attributes, attr_def)
             if found:
-                self._sonoff_trvzbl_temporary_mode_editor_dirty = True
+                if attr_def == defs.temporary_mode_editor_mode:
+                    self._sonoff_trvzbl_temporary_mode_editor_dirty = True
                 self._update_attribute(attr_def.id, value)
 
         found, value = _sonoff_trvzbl_peek(remaining_attributes, defs.temporary_mode)
@@ -2753,32 +2763,11 @@ class CustomSonoffCluster(CustomCluster):
 
 SONOFF_TRVZBL_QUIRK_BUILDER = (
     QuirkBuilder("SONOFF", "TRV-ZBL")
-    .replaces(SonoffBasicCluster)
     .replaces(SonoffThermostat)
     .replaces(CustomSonoffCluster)
     .removes_entity(EntityFilter(entity_cls=ThermostatLocalTempCalibration))
-    # The standard Thermostat/Basic clusters handle system modes and firmware diagnostics;
+    # The standard Thermostat cluster handles system modes;
     # private cluster 0xFC11 handles the TRV-ZBL advanced parameters.
-    .enum(
-        SonoffThermostat.AttributeDefs.system_mode.name,
-        SonoffSystemMode,
-        SonoffThermostat.cluster_id,
-        translation_key="system_mode",
-        fallback_name="System mode",
-    )
-    .number(
-        SonoffThermostat.AttributeDefs.occupied_heating_setpoint.name,
-        SonoffThermostat.cluster_id,
-        min_value=5.0,
-        max_value=30.0,
-        step=0.5,
-        device_class=NumberDeviceClass.TEMPERATURE,
-        unit=UnitOfTemperature.CELSIUS,
-        # Standard Thermostat target temperature is stored in 0.01 C units.
-        multiplier=0.01,
-        translation_key="heating_target_temperature",
-        fallback_name="Heating Target Temperature",
-    )
     .number(
         SonoffThermostat.AttributeDefs.local_temperature_calibration.name,
         SonoffThermostat.cluster_id,
@@ -2787,6 +2776,7 @@ SONOFF_TRVZBL_QUIRK_BUILDER = (
         step=0.2,
         device_class=NumberDeviceClass.TEMPERATURE,
         unit=UnitOfTemperature.CELSIUS,
+        mode=NumberMode.BOX,
         multiplier=0.1,
         unique_id_suffix="513-local_temperature_calibration",
         translation_key="local_temperature_offset",
@@ -2925,10 +2915,10 @@ SONOFF_TRVZBL_QUIRK_BUILDER = (
         min_value=0,
         max_value=100,
         step=1,
-        unit="%",
+        unit=PERCENTAGE,
         entity_type=EntityType.CONFIG,
         translation_key="heating_valve_opening",
-        fallback_name="Heating Valve Opening",
+        fallback_name="Heating valve opening",
     )
     .number(
         CustomSonoffCluster.AttributeDefs.valve_closing_degree.name,
@@ -2936,10 +2926,10 @@ SONOFF_TRVZBL_QUIRK_BUILDER = (
         min_value=0,
         max_value=100,
         step=1,
-        unit="%",
+        unit=PERCENTAGE,
         entity_type=EntityType.CONFIG,
         translation_key="idle_valve_opening",
-        fallback_name="Idle Valve Opening",
+        fallback_name="Idle valve opening",
     )
     .number(
         CustomSonoffCluster.AttributeDefs.temperature_control_accuracy.name,
@@ -2952,7 +2942,7 @@ SONOFF_TRVZBL_QUIRK_BUILDER = (
         # The differential is also stored in 0.01 C units, but the UI step is 0.1 C.
         multiplier=0.01,
         translation_key="heating_on_offset",
-        fallback_name="Heating ON Offset",
+        fallback_name="Heating on offset",
     )
     .sensor(
         CustomSonoffCluster.AttributeDefs.fault_code.name,

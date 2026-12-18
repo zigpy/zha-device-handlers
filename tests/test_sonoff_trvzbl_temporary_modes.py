@@ -305,6 +305,28 @@ async def test_setpoint_is_written_when_the_mode_is_unknown(clusters, valve):
     assert valve.writes == [{THERMOSTAT.occupied_heating_setpoint.name: 2200}]
 
 
+@pytest.mark.parametrize(
+    ("attr", "expected"),
+    [
+        (SONOFF.temporary_mode_editor_mode, SonoffTemporaryModeEditor.Timer),
+        (SONOFF.temporary_mode_editor_duration, 3600),
+        (SONOFF.temporary_mode_editor_target_temperature, 2100),
+    ],
+)
+async def test_temporary_editor_defaults_are_available_without_cached_values(
+    clusters, attr, expected
+):
+    """Return temporary editor defaults when the attribute cache is empty."""
+    private, _ = clusters
+    private._attr_cache._cache.pop(attr.id, None)
+
+    success, failure = await private.read_attributes([attr.name])
+
+    assert not failure
+    assert success[attr.name] == expected
+    assert private.get(attr.name) == expected
+
+
 async def test_pending_timer_selection_survives_setpoint_mode_read(clusters, valve):
     """Keep the pending Timer selection when a setpoint write reads 0x6014."""
     private, thermostat = clusters
