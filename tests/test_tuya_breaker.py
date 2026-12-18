@@ -1541,6 +1541,24 @@ async def test_refresh_waits_for_requested_key_despite_unrelated_partial_report(
     assert _is_fresh(cluster, OC_RECORD)
 
 
+async def test_failed_write_republishes_db_restored_cache_when_mirror_cold(
+    breaker_device,
+):
+    """Test that a failed write re-emits DB-restored cached state when _mirror is cold."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    # Simulate zigpy.appdb.load_attribute_cache() restoring cache without _Mirror.observe()
+    cluster._attr_cache.set_value(cluster.AttributeDefs.over_current_threshold, 32)
+    listener = ClusterListener(cluster)
+
+    res = await cluster.write_attributes({"over_current_threshold": 999})
+
+    assert res[0][0].status == foundation.Status.FAILURE
+    assert (
+        cluster.AttributeDefs.over_current_threshold.id,
+        32,
+    ) in listener.attribute_updates
+
+
 @pytest.mark.parametrize(
     ("diagnostics_file", "ieee"),
     [

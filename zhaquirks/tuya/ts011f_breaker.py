@@ -141,11 +141,13 @@ class _Mirror:
         self._changed.set()
         self._changed = asyncio.Event()
 
-    def republish(self, rid: RecordId) -> None:
-        """Re-emit the newest reported fields of ``rid``, even if unchanged."""
+    def republish(self, rid: RecordId) -> bool:
+        """Re-emit the newest reported fields of ``rid``; return True if any were cached."""
         if (obs := self._latest.get(rid)) is not None:
             for attr_id, value in obs.fields.items():
                 self._publish(attr_id, value, True)
+            return True
+        return False
 
     def since(
         self, group_id: int, keys: Collection[int] | None, after: int
@@ -301,6 +303,13 @@ class VerifiedCommandClusterMixin(CustomCluster):
         """Update the attribute cache; emit an event if the value changed or ``force``."""
         if force or self.get(attr_id) != value:
             self._update_attribute(attr_id, value)
+
+    def _republish_record(self, rid: RecordId) -> None:
+        """Re-emit ``rid`` from the mirror, falling back to the attribute cache if cold."""
+        if not self._mirror.republish(rid):
+            for attr_id in self._fields_of(rid):
+                if (value := self.get(attr_id)) is not None:
+                    self._publish(attr_id, value, True)
 
     def report_received(self, group_id: int, data: bytes) -> None:
         """Feed an asynchronous device report into the mirror."""
@@ -546,7 +555,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
                 )
                 status = foundation.Status.FAILURE
                 # Re-emit the device's state so UIs drop the rejected value.
-                self._mirror.republish(rid)
+                self._republish_record(rid)
             records.extend(
                 foundation.WriteAttributesStatusRecord(status, d.id) for d, _ in items
             )
