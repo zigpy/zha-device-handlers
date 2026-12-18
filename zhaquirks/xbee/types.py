@@ -1,107 +1,159 @@
-"""Types used to serialize and deserialize XBee commands."""
+"""Types used to serialize and deserialize XBee frames."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from typing import Self
 
-class Bytes(bytes):
-    """Bytes serializable class."""
+import zigpy.types as t
 
-    def serialize(self):
-        """Serialize Bytes."""
+
+class ATCommandName(bytes):
+    """The two ASCII characters of an AT command, e.g. `b"D0"`."""
+
+    def serialize(self) -> bytes:
+        """Serialize the command name."""
         return self
 
     @classmethod
-    def deserialize(cls, data):
-        """Deserialize Bytes."""
-        return cls(data), b""
-
-
-class ATCommand(Bytes):
-    """AT command serializable class."""
-
-    @classmethod
-    def deserialize(cls, data):
-        """Deserialize ATCommand."""
+    def deserialize(cls, data: bytes) -> tuple[Self, bytes]:
+        """Deserialize the command name."""
         return cls(data[:2]), data[2:]
 
 
-class BinaryString(str):
-    """Class to parse and serialize binary data as string."""
+class BigEndianEUI64(t.EUI64):
+    """An IEEE address, serialized most significant byte first."""
 
-    def serialize(self):
-        """Serialize string into bytes."""
-        return bytes(self, encoding="latin1")
-
-    @classmethod
-    def deserialize(cls, data):
-        """Interpret data as string."""
-        data = str(data, encoding="latin1")
-        return (cls(data), b"")
-
-
-class IOSample(dict):
-    """Parse an XBee IO sample report."""
-
-    serialize = None
+    def serialize(self) -> bytes:
+        """Serialize the address."""
+        return super().serialize()[::-1]
 
     @classmethod
-    def deserialize(cls, data):
-        """Deserialize an xbee IO sample report.
+    def deserialize(cls, data: bytes) -> tuple[Self, bytes]:
+        """Deserialize the address."""
+        ieee, rest = t.EUI64.deserialize(data[:8][::-1])
+        return cls(ieee), data[8:]
 
-        xbee digital sample format
-        Sample set count byte 0
-        Digital mask byte 1, 2
-        Analog mask byte 3
-        Digital samples byte 4, 5 (if any sample exists)
-        Analog Sample, 2 bytes per
-        """
-        sample_sets = int.from_bytes(data[0:1], byteorder="big")
+
+class RemoteATCommandOptions(t.bitmap8):
+    """Options of a remote AT command request."""
+
+    ApplyChanges = 0x02
+
+
+class ATCommandStatus(t.enum8):
+    """Status of an AT command response."""
+
+    OK = 0
+    ERROR = 1
+    INVALID_COMMAND = 2
+    INVALID_PARAMETER = 3
+    TX_FAILURE = 4
+
+
+class RemoteATCommandRequest(t.Struct):
+    """Remote AT command request, as XBee modules send it to each other."""
+
+    frame_type: t.uint8_t
+    reserved: t.uint8_t
+    options: RemoteATCommandOptions
+    frame_id: t.uint8_t
+    src_ieee: BigEndianEUI64
+    src_nwk: t.uint16_t_be
+    command: ATCommandName
+    parameter: t.Bytes
+
+
+class RemoteATCommandResponse(t.Struct):
+    """Remote AT command response, as XBee modules send it to each other."""
+
+    frame_id: t.uint8_t
+    command: ATCommandName
+    status: ATCommandStatus
+    value: t.Bytes
+
+
+class ATString(str):
+    """A string of printable ASCII characters."""
+
+    def serialize(self) -> bytes:
+        """Serialize the string."""
+        return self.encode("ascii")
+
+    @classmethod
+    def deserialize(cls, data: bytes) -> tuple[Self, bytes]:
+        """Deserialize the string."""
+        return cls(data.decode("ascii")), b""
+
+
+class PinMode(t.enum8):
+    """Mode of an I/O pin."""
+
+    Disabled = 0x00
+    # A function of the pin itself, e.g. the commissioning button, RTS, CTS or SPI
+    Peripheral = 0x01
+    # ADC on D0 - D3, PWM output on P0 and P1
+    Analog = 0x02
+    DigitalInput = 0x03
+    DigitalOutputLow = 0x04
+    DigitalOutputHigh = 0x05
+
+
+class NetworkReset(t.enum8):
+    """Scope of a network reset."""
+
+    Node = 0x00
+    Network = 0x01
+
+
+DIGITAL_PIN_COUNT = 15
+ANALOG_SAMPLE_COUNT = 8
+
+
+@dataclass(frozen=True, kw_only=True)
+class IOSample:
+    """An I/O sample: the states of the digital pins and the analog samples."""
+
+    digital_samples: tuple[bool | None, ...]
+    analog_samples: tuple[int | None, ...]
+
+    @classmethod
+    def deserialize(cls, data: bytes) -> tuple[Self, bytes]:
+        """Deserialize a sample set, the states of unsampled pins are `None`."""
+        sample_sets, data = t.uint8_t.deserialize(data)
         if sample_sets != 1:
             raise ValueError("Number of sets is not 1")
-        digital_mask = data[1:3]
-        analog_mask = data[3:4]
-        digital_sample = data[4:6]
-        num_bits = 15
-        digital_pins = [
-            (int.from_bytes(digital_mask, byteorder="big") >> bit) & 1
-            for bit in range(num_bits - 1, -1, -1)
-        ]
-        digital_pins = list(reversed(digital_pins))
-        analog_pins = [
-            (int.from_bytes(analog_mask, byteorder="big") >> bit) & 1
-            for bit in range(8 - 1, -1, -1)
-        ]
-        analog_pins = list(reversed(analog_pins))
-        if 1 in digital_pins:
-            digital_samples: list[int | None] = [
-                (int.from_bytes(digital_sample, byteorder="big") >> bit) & 1
-                for bit in range(num_bits - 1, -1, -1)
-            ]
-            digital_samples = list(reversed(digital_samples))
-            sample_index = 6
-        else:
-            # skip digital samples block
-            digital_samples = digital_pins
-            sample_index = 4
-        analog_samples = []
-        for apin in analog_pins:
-            if apin == 1:
-                analog_samples.append(
-                    int.from_bytes(
-                        data[sample_index : sample_index + 2], byteorder="big"
-                    )
-                )
-                sample_index += 2
+
+        digital_mask, data = t.uint16_t_be.deserialize(data)
+        analog_mask, data = t.uint8_t.deserialize(data)
+
+        digital_values = 0
+        if digital_mask:
+            digital_values, data = t.uint16_t_be.deserialize(data)
+
+        digital_samples = tuple(
+            bool(digital_values >> pin & 1) if digital_mask >> pin & 1 else None
+            for pin in range(DIGITAL_PIN_COUNT)
+        )
+
+        analog_samples: list[int | None] = []
+        for pin in range(ANALOG_SAMPLE_COUNT):
+            if analog_mask >> pin & 1:
+                value, data = t.uint16_t_be.deserialize(data)
+                analog_samples.append(int(value))
             else:
                 analog_samples.append(None)
-        for dpin in range(len(digital_pins)):
-            if digital_pins[dpin] == 0:
-                digital_samples[dpin] = None
 
         return (
-            {
-                "digital_samples": digital_samples,
-                "analog_samples": analog_samples,
-            },
-            data[sample_index:],
+            cls(digital_samples=digital_samples, analog_samples=tuple(analog_samples)),
+            data,
         )
+
+    def as_legacy_dict(self) -> dict[str, list[int | None]]:
+        """Return the sample as the quirk exposed it in events before."""
+        return {
+            "digital_samples": [
+                None if value is None else int(value) for value in self.digital_samples
+            ],
+            "analog_samples": list(self.analog_samples),
+        }

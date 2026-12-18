@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from enum import Enum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import attrs
 from frozendict import frozendict
@@ -26,6 +26,9 @@ from zha.application.platforms.sensor.device_class import (
 )
 from zigpy.typing import UNDEFINED, UndefinedType
 from zigpy.zcl import ClusterType
+
+if TYPE_CHECKING:
+    from zhaquirks.builder.device import DeviceCommand
 
 # pylint: disable=too-many-instance-attributes
 
@@ -666,3 +669,4 @@ class QuirkDefinition:
     skip_configuration: bool = attrs.field(default=False)
     # `None` leaves child devices to ZHA, an empty tuple disables them
     child_devices: tuple[ChildDeviceMetadata, ...] | None = attrs.field(default=None)
+    device_commands: tuple[DeviceCommand, ...] = attrs.field(factory=tuple)
