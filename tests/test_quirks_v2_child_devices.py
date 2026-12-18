@@ -132,6 +132,109 @@ def test_disable_child_devices() -> None:
         )
 
 
+def _channel(child_device_id: str, endpoint_ids: set[int], index: int):
+    """Return the metadata of a channel of ZHA's automatic split."""
+    return ChildDeviceMetadata(
+        id=child_device_id,
+        endpoint_ids=frozenset(endpoint_ids),
+        translation_key="channel",
+        translation_placeholders=frozendict({"index": str(index)}),
+        fallback_name=f"Channel {index}",
+    )
+
+
+def test_channel_child_devices() -> None:
+    """Test channels get the ids, names and endpoints of ZHA's split."""
+    entry = (
+        QuirkBuilder("manufacturer", "model")
+        .channel_child_devices(1, 3, (5, 7))
+        .add_to_registry(DeviceRegistry())
+    )
+
+    # Numbered in the given order, each with the id of its first endpoint
+    assert entry.zha_device_factory.quirk_definition.child_devices == (
+        _channel("1", {1}, 1),
+        _channel("3", {3}, 2),
+        _channel("5", {5, 7}, 3),
+    )
+
+
+def test_channel_child_devices_count() -> None:
+    """Test channels without endpoints, for entities assigned explicitly."""
+    builder = QuirkBuilder("manufacturer", "model").channel_child_devices(count=2)
+    _switch(builder, 1, child_device_id="2")
+    entry = builder.add_to_registry(DeviceRegistry())
+
+    definition = entry.zha_device_factory.quirk_definition
+    assert definition.child_devices == (
+        _channel("1", set(), 1),
+        _channel("2", set(), 2),
+    )
+    assert definition.entity_metadata[0].child_device_id == "2"
+
+
+@pytest.mark.parametrize(
+    ("channels", "count", "match"),
+    [
+        ((), None, "at least two channels"),
+        ((1,), None, "at least two channels"),
+        (([1, 2],), None, "at least two channels"),
+        ((1, 2), 2, "either channel endpoints or count"),
+        ((), 1, "at least 2"),
+        ((), True, "at least 2"),
+        ((1, []), None, "non-empty list"),
+        ((1, "2"), None, "non-empty list"),
+        ((1, None), None, "non-empty list"),
+        ((1, 2.0), None, "non-empty list"),
+        ((1, {2, 3}), None, "non-empty list"),
+        ((1, [2, True]), None, "non-empty list"),
+        ((1, 1), None, "only be given once"),
+        (([1, 3], [2, 3]), None, "only be given once"),
+        ((1, [2, 2]), None, "only be given once"),
+    ],
+)
+def test_channel_child_devices_invalid(channels, count, match) -> None:
+    """Test invalid channel arguments are rejected before defining any channel."""
+    builder = QuirkBuilder("manufacturer", "model")
+
+    with pytest.raises(ValueError, match=match):
+        builder.channel_child_devices(*channels, count=count)
+
+    assert builder.child_devices is None
+
+
+def test_channel_child_devices_order() -> None:
+    """Test channels are numbered in the given order, with their first endpoint's id."""
+    entry = (
+        QuirkBuilder("manufacturer", "model")
+        .channel_child_devices([3, 1], range(4, 6))
+        .add_to_registry(DeviceRegistry())
+    )
+
+    assert entry.zha_device_factory.quirk_definition.child_devices == (
+        _channel("3", {1, 3}, 1),
+        _channel("4", {4, 5}, 2),
+    )
+
+
+def test_channel_child_devices_once() -> None:
+    """Test all channels are defined in one call, so their numbers don't repeat."""
+    builder = QuirkBuilder("manufacturer", "model").channel_child_devices(1, 2)
+
+    with pytest.raises(ValueError, match="already defines channels"):
+        builder.channel_child_devices(3, 4)
+
+    assert len(builder.child_devices) == 2
+
+
+def test_channel_child_devices_disabled() -> None:
+    """Test channels can't be defined once child devices are disabled."""
+    with pytest.raises(ValueError, match="Child devices are disabled"):
+        QuirkBuilder(
+            "manufacturer", "model"
+        ).disable_child_devices().channel_child_devices(1, 2)
+
+
 def test_child_device_duplicate_id() -> None:
     """Test child device ids must be unique."""
     builder = (

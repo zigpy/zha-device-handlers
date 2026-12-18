@@ -491,6 +491,14 @@ Expose logical parts of a device, e.g. the gangs of a wall switch, as child devi
     new_child_device_id=None,
 )
 ```
+For the "Channel 1", "Channel 2", ... child devices of ZHA's automatic split, use `.channel_child_devices()` instead of a `.child_device()` per channel. It uses ZHA's ids, translation key and names, so a quirk can take over the split of an allowlisted device without renaming its child devices, or give a device that can't be allowlisted by model (a generic model such as `TS0726`) the same channels:
+```python
+.channel_child_devices(1, 2)            # "Channel 1" on endpoint 1, "Channel 2" on endpoint 2
+.channel_child_devices([1, 3], [2, 4])  # each channel spans a relay endpoint and its input's endpoint
+.channel_child_devices(count=6)         # channels without endpoints, e.g. Tuya data points on endpoint 1
+.tuya_switch(dp_id=2, attribute_name="on_off_2", ..., child_device_id="2")
+```
+A channel gets the id of its first endpoint (`count=` channels get `"1"` to `"<count>"`) and is numbered in the given order. ZHA's split numbers channels by ascending endpoint id and uses the output endpoint's id, so list them in that order, output endpoint first, to match it. Define all channels in one call, at least two. Unlike ZHA's split, which only moves entities repeated on several channels, a channel takes every entity on its endpoints except those of device-level clusters, so keep the others on the main device with `child_device_id=None`.
 Defining child devices replaces the automatic split ZHA applies to allowlisted multi-channel devices; `.disable_child_devices()` turns that split off. The main device and each child device can have one primary entity; `add_to_registry()` checks this, including `change_entity_metadata` changes of the quirk's own entities (`new_child_device_id`, `new_primary`), skips entities `removes_entity` removes, and leaves an entity to ZHA when it can't tell whether such a change or removal applies to it (e.g. a `function` filter, or a `unique_id_suffix` filter after a `new_unique_id` change it can't place) or when a `new_primary=True` change promotes it on a quirk that leaves child devices to ZHA's automatic split. A new child device `translation_key` also needs a translation in Home Assistant, otherwise `fallback_name` is used.
 
 ### Tuya Devices (TuyaQuirkBuilder)

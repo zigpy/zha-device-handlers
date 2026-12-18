@@ -13,19 +13,6 @@ from zhaquirks.tuya.builder import TuyaQuirkBuilder
     TuyaQuirkBuilder("_TZ3000_icoxotza", "TS0726")
     .applies_to("_TZ3002_zjuvw9zf", "TS0726")
     .tuya_enchantment()
-    .child_device(
-        "1",
-        endpoint_id=1,
-        translation_key="channel",
-        translation_placeholders={"index": "1"},
-        fallback_name="Channel 1",
-    )
-    .child_device(
-        "2",
-        endpoint_id=2,
-        translation_key="channel",
-        translation_placeholders={"index": "2"},
-        fallback_name="Channel 2",
-    )
+    .channel_child_devices(1, 2)
     .add_to_registry()
 )  # fmt: skip
