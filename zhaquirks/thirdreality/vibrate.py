@@ -58,32 +58,35 @@ class ThirdRealityVibrationSensorCluster(CustomCluster):
         max_value=7200,
         unit=UnitOfTime.SECONDS,
         device_class=NumberDeviceClass.DURATION,
-        translation_key="cool_down_time",
-        fallback_name="Cool down time",
+        translation_key="detection_interval",
+        fallback_name="Detection interval",
     )
     .sensor(
         attribute_name=ThirdRealityVibrationSensorCluster.AttributeDefs.x_acceleration.name,
         cluster_id=ThirdRealityVibrationSensorCluster.cluster_id,
         state_class=SensorStateClass.MEASUREMENT,
-        unit="mg",
-        translation_key="x_acceleration",
-        fallback_name="X acceleration",
+        unit="g",  # g-force
+        divisor=1000,
+        translation_key="acceleration_x",
+        fallback_name="Acceleration X",
     )
     .sensor(
         attribute_name=ThirdRealityVibrationSensorCluster.AttributeDefs.y_acceleration.name,
         cluster_id=ThirdRealityVibrationSensorCluster.cluster_id,
         state_class=SensorStateClass.MEASUREMENT,
-        unit="mg",
-        translation_key="y_acceleration",
-        fallback_name="Y acceleration",
+        unit="g",  # g-force
+        divisor=1000,
+        translation_key="acceleration_y",
+        fallback_name="Acceleration Y",
     )
     .sensor(
         attribute_name=ThirdRealityVibrationSensorCluster.AttributeDefs.z_acceleration.name,
         cluster_id=ThirdRealityVibrationSensorCluster.cluster_id,
         state_class=SensorStateClass.MEASUREMENT,
-        unit="mg",
-        translation_key="z_acceleration",
-        fallback_name="Z acceleration",
+        unit="g",  # g-force
+        divisor=1000,
+        translation_key="acceleration_z",
+        fallback_name="Acceleration Z",
     )
     .add_to_registry()
 )
