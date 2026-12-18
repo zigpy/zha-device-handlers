@@ -380,8 +380,9 @@ class VerifiedCommandClusterMixin(CustomCluster):
 
     # --- Reads ------------------------------------------------------------------
 
-    async def _refresh(self, rids: set[RecordId]) -> None:
-        """Query each group that still has a stale record in ``rids``, logging failures."""
+    async def _refresh(self, rids: set[RecordId]) -> set[int]:
+        """Query each group that still has a stale record in ``rids``, returning failed groups."""
+        failed_groups: set[int] = set()
         async with self._lock:
             stale_by_group: dict[int, set[int]] = {}
             for group_id, key in rids:
@@ -391,12 +392,14 @@ class VerifiedCommandClusterMixin(CustomCluster):
                 try:
                     await self._query(group_id, keys)
                 except Exception as exc:  # noqa: BLE001
+                    failed_groups.add(group_id)
                     _LOGGER.warning(
                         "%s: reading group 0x%02X failed: %r",
                         type(self).__name__,
                         group_id,
                         exc,
                     )
+        return failed_groups
 
     async def read_attributes(
         self,
@@ -409,29 +412,28 @@ class VerifiedCommandClusterMixin(CustomCluster):
         """Read attributes, querying stale virtual records and delegating others.
 
         Virtual attributes are served from the cache after querying records not
-        confirmed within ``REFRESH_COOLDOWN`` (skipped with ``only_cache``, or
-        with ``allow_cache`` when every requested value is cached). If a query
-        fails, the last known value is returned; values never reported are
-        omitted. Standard attributes are forwarded to ``super()``.
+        confirmed within ``REFRESH_COOLDOWN`` (intentional cooldown to avoid
+        redundant group queries during init; skipped with ``only_cache``, or
+        with ``allow_cache`` when every requested value is cached). When a
+        query fails with ``allow_cache=False``, or a requested virtual
+        attribute has never been reported (and ``only_cache=False``), it is
+        reported in ``failure`` with ``Status.FAILURE``. Unknown attributes
+        raise ``KeyError`` before any I/O; standard attributes are forwarded
+        to ``super()``.
         """
         virtual: list[
             tuple[int | str | ZCLAttributeDef, ZCLAttributeDef, RecordId]
         ] = []
         remote: list[int | str | ZCLAttributeDef] = []
         for attribute in attributes:
-            try:
-                attr_def = self.find_attribute(
-                    attribute, manufacturer_code=manufacturer
-                )
-            except KeyError:
-                remote.append(attribute)
-                continue
+            attr_def = self.find_attribute(attribute, manufacturer_code=manufacturer)
             rid = self._record_for(attr_def)
             if rid is None:
                 remote.append(attribute)
             else:
                 virtual.append((attribute, attr_def, rid))
 
+        failed_groups: set[int] = set()
         if virtual and not only_cache:
             stale_records = {
                 rid
@@ -440,16 +442,20 @@ class VerifiedCommandClusterMixin(CustomCluster):
                 and not self._mirror.is_fresh(rid, self.REFRESH_COOLDOWN)
             }
             if stale_records:
-                await self._refresh(stale_records)
+                failed_groups = await self._refresh(stale_records)
 
-        success = {
-            attribute: value
-            for attribute, attr_def, _ in virtual
-            if (value := self.get(attr_def.id)) is not None
-        }
+        success: dict[Any, Any] = {}
         failure: dict[Any, Any] = {}
+        for attribute, attr_def, rid in virtual:
+            if rid[0] in failed_groups and not allow_cache:
+                failure[attribute] = foundation.Status.FAILURE
+            elif (value := self.get(attr_def.id)) is not None:
+                success[attribute] = value
+            elif not only_cache:
+                failure[attribute] = foundation.Status.FAILURE
+
         if remote:
-            remote_success, failure = await super().read_attributes(
+            remote_success, remote_failure = await super().read_attributes(
                 remote,
                 allow_cache=allow_cache,
                 only_cache=only_cache,
@@ -457,6 +463,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
                 **kwargs,
             )
             success.update(remote_success)
+            failure.update(remote_failure)
         return success, failure
 
     # --- Writes -----------------------------------------------------------------

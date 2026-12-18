@@ -937,7 +937,7 @@ async def test_read_network_failures_and_partial_isolation(breaker_device, monke
     monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.01)
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
 
-    # 1. Transport error during read leaves the record stale and returns cached value if any
+    # 1. Transport error during read leaves the record stale and reports FAILURE
     cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
 
     async def fake_read_transport_error(command_id: int, payload: bytes):
@@ -945,8 +945,8 @@ async def test_read_network_failures_and_partial_isolation(breaker_device, monke
 
     with mock.patch.object(cluster, "command", side_effect=fake_read_transport_error):
         success, failure = await cluster.read_attributes(["over_current_threshold"])
-    assert success == {"over_current_threshold": 32}
-    assert failure == {}
+    assert success == {}
+    assert failure == {"over_current_threshold": foundation.Status.FAILURE}
     assert not _is_fresh(cluster, OC_RECORD)
 
     # 2. Truncated frame (< 4 bytes) does not satisfy waiter or mark the record fresh;
@@ -984,8 +984,8 @@ async def test_read_network_failures_and_partial_isolation(breaker_device, monke
         )
     assert not _is_fresh(cluster, OC_RECORD)
     assert _is_fresh(cluster, POWER_RECORD)
-    assert success["power_threshold"] == 10
-    assert failure == {}
+    assert success == {"power_threshold": 10}
+    assert failure == {"over_current_threshold": foundation.Status.FAILURE}
 
 
 async def test_write_transport_error_matrix(breaker_device, monkeypatch):
@@ -1793,6 +1793,41 @@ async def test_contradicting_async_report_invalidates_freshness(breaker_device):
     assert cmd_mock.call_count == 1
     assert res == {"over_current_threshold": 40}
     assert _is_fresh(cluster, OC_RECORD)
+
+
+async def test_read_mixed_virtual_and_unknown_raises_before_io(breaker_device):
+    """Test p6: read_attributes with an unknown attribute raises KeyError before any I/O."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+
+    with (
+        mock.patch.object(cluster, "command") as cmd_mock,
+        pytest.raises(KeyError),
+    ):
+        await cluster.read_attributes(["over_current_threshold", 0x9999])
+
+    assert cmd_mock.call_count == 0
+
+
+async def test_read_unreported_virtual_attribute_appears_in_failure(
+    breaker_device, monkeypatch
+):
+    """Test p7: unreported virtual attribute is returned in failure, not omitted."""
+    monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.01)
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    schema = cluster.client_commands[CURR_VOLT_CMD].schema
+
+    # Report omits over_current (sid=1) and only returns over_voltage (sid=3)
+    with mock.patch.object(
+        cluster,
+        "command",
+        new=mock.AsyncMock(return_value=schema(data=SAMPLE_E7_REPORT[4:8])),
+    ):
+        success, failure = await cluster.read_attributes(
+            ["over_current_threshold"], allow_cache=True
+        )
+
+    assert success == {}
+    assert failure == {"over_current_threshold": foundation.Status.FAILURE}
 
 
 @pytest.mark.parametrize(
