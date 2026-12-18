@@ -345,5 +345,3 @@ async def test_failed_temporary_mode_apply_keeps_editor_draft(clusters, valve):
         private.get(SONOFF.temporary_mode_editor_mode.name)
         == SonoffTemporaryModeEditor.Timer
     )
-
-    _, thermostat = clusters
