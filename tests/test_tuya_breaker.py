@@ -1373,6 +1373,27 @@ async def test_mixed_virtual_and_unknown_write_does_not_mutate_hardware(
     assert cmd_mock.call_count == 0
 
 
+async def test_encode_write_error_does_not_trigger_fallback_query(breaker_device):
+    """Test that an _encode_write() error does not trigger a fallback query."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    sent: list[bytes] = []
+
+    async def fake_command(command_id: int, payload: bytes):
+        sent.append(payload)
+        return cluster.client_commands[command_id].schema(data=SAMPLE_E7_REPORT)
+
+    with (
+        mock.patch.object(cluster, "command", side_effect=fake_command),
+        mock.patch.object(
+            cluster, "_encode_write", side_effect=ValueError("bad encoding")
+        ),
+    ):
+        res = await cluster.write_attributes({"over_current_threshold": 40})
+
+    assert res[0][0].status == foundation.Status.FAILURE
+    assert sent == [b""]
+
+
 async def test_timeout_and_missing_setting_errors(breaker_device, monkeypatch):
     """Test timeout handling on silent or empty reports."""
     monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.01)

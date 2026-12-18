@@ -466,11 +466,10 @@ class VerifiedCommandClusterMixin(CustomCluster):
                 self._mirror.mark_fresh(group_id, after=mark)
                 return
 
+            payload = self._encode_write(rid, target)
             try:
                 try:
-                    after = await self._exchange(
-                        group_id, self._encode_write(rid, target), key
-                    )
+                    after = await self._exchange(group_id, payload, key)
                 except Exception:  # noqa: BLE001
                     # Outcome unknown: ask the device what it holds now.
                     after = await self._query(group_id, key)
