@@ -2,13 +2,15 @@
 
 from typing import Final
 
-from zha.application.platforms.number.device_class import NumberDeviceClass
-from zha.application.platforms.sensor.device_class import SensorStateClass
-from zha.units import UnitOfTime
 import zigpy.types as t
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
-from zhaquirks.builder import QuirkBuilder
+from zhaquirks.builder import (
+    NumberDeviceClass,
+    QuirkBuilder,
+    SensorStateClass,
+    UnitOfTime,
+)
 from zhaquirks.clusters import CustomCluster
 
 
