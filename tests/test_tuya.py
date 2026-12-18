@@ -623,7 +623,7 @@ async def test_zonnsmart_state_report(zigpy_device_from_quirk, quirk):
     assert thermostat_listener.attribute_updates[4][0] == 0x0014  # HOLIDAY
     assert thermostat_listener.attribute_updates[4][1] == 1700
     assert thermostat_listener.attribute_updates[5][0] == 0x0010  # OFFSET
-    assert thermostat_listener.attribute_updates[5][1] == 110
+    assert thermostat_listener.attribute_updates[5][1] == 11
     assert thermostat_listener.attribute_updates[6][0] == 0x0025  # MANUAL
     assert thermostat_listener.attribute_updates[6][1] == 0
     assert thermostat_listener.attribute_updates[7][0] == 0x4002
@@ -665,6 +665,41 @@ async def test_zonnsmart_quirk_values_survive_cache_clear(
     assert temperature_offset.get("description") == "Temperature Offset"
     assert temperature_offset.get("min_present_value") == -5
     assert temperature_offset.get("max_present_value") == 5
+
+
+@pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_trv.ZonnsmartTV01_ZG,))
+async def test_zonnsmart_local_temperature_calibration(zigpy_device_from_quirk, quirk):
+    """Test the calibration uses the 0.1 °C steps of DP 27 and of the ZCL attribute."""
+
+    valve_dev = zigpy_device_from_quirk(quirk)
+    tuya_cluster = valve_dev.endpoints[1].tuya_manufacturer
+    thermostat_cluster = valve_dev.endpoints[1].thermostat
+
+    # the device reports a calibration of 1.1 °C
+    hdr, args = tuya_cluster.deserialize(ZCL_TUYA_VALVE_ZONNSMART_TEMP_OFFSET)
+    tuya_cluster.handle_message(hdr, args)
+
+    assert valve_dev.endpoints[1].analog_output.get("present_value") == 1.1
+    assert thermostat_cluster.get("local_temperature_calibration") == 11
+
+    async def async_success(*args, **kwargs):
+        return foundation.Status.SUCCESS
+
+    with mock.patch.object(
+        tuya_cluster.endpoint, "request", side_effect=async_success
+    ) as m1:
+        # -1.5 °C
+        (status,) = await thermostat_cluster.write_attributes(
+            {"local_temperature_calibration": -15}
+        )
+        m1.assert_called_once()
+        assert (
+            m1.call_args.kwargs["data"]
+            == b"\x01\x01\x00\x00\x01\x1b\x02\x00\x04\xff\xff\xff\xf1"
+        )
+        assert status == [
+            foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
+        ]
 
 
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_haozee.HY08WE,))
