@@ -1,11 +1,17 @@
 """NodOn pilot wire heating module."""
 
+from zha.application.platforms.sensor import DeviceTemperature
 import zigpy.types as t
-from zigpy.zcl.clusters.general import OnOff
+from zigpy.zcl.clusters.general import (
+    DeviceTemperature as DeviceTemperatureCluster,
+    OnOff,
+)
+from zigpy.zcl.clusters.measurement import RelativeHumidity
 from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, ZCLAttributeDef
 
 from zhaquirks.builder import EntityType, QuirkBuilder
 from zhaquirks.clusters import CustomCluster
+from zhaquirks.develco.power_plug import WholeDegreeDeviceTemperature
 
 NODON = "NodOn"
 NODON_MANUFACTURER_ID = 4747
@@ -79,7 +85,7 @@ nodon = (
         translation_key="pilot_wire_mode",
         fallback_name="Pilot wire mode",
     )
-)  # fmt: skip
+)
 
 
 adeo = (
@@ -89,5 +95,42 @@ adeo = (
 )
 
 
+fps = (
+    QuirkBuilder(NODON, "FPS-4-1-00")
+    .replaces(NodOnPilotWireCluster)
+    # The humidity cluster is declared, but the firmware always reports an
+    # invalid measured value (0xFFFF)
+    .removes(RelativeHumidity.cluster_id)
+    # Device temperature is reported in whole degrees Celsius (ZCL), but ZHA's
+    # default sensor divides it by 100
+    .replaces_entity(
+        DeviceTemperature,
+        WholeDegreeDeviceTemperature,
+        endpoint_id=1,
+        cluster_id=DeviceTemperatureCluster.cluster_id,
+    )
+    # Like the SIN-4-FP-21: the heater is controlled through the pilot wire mode,
+    # so the On/Off switch is disabled by default. The start-up behavior select
+    # stays enabled.
+    .change_entity_metadata(
+        endpoint_id=1,
+        cluster_id=OnOff.cluster_id,
+        function=lambda entity: entity.__class__.__name__ == "Switch",
+        new_entity_registry_enabled_default=False,
+    )
+    .enum(
+        attribute_name=NodOnPilotWireCluster.AttributeDefs.pilot_wire_mode.name,
+        enum_class=NodOnPilotWireMode,
+        cluster_id=NodOnPilotWireCluster.cluster_id,
+        entity_type=EntityType.STANDARD,
+        # The heater's main control, primary instead of the disabled switch
+        primary=True,
+        translation_key="pilot_wire_mode",
+        fallback_name="Pilot wire mode",
+    )
+)
+
+
 nodon.add_to_registry()
 adeo.add_to_registry()
+fps.add_to_registry()
