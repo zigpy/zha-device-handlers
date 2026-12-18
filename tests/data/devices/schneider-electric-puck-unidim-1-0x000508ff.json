@@ -1,0 +1,907 @@
+{
+  "version": 3,
+  "ieee": "ab:cd:ef:12:34:56:78:90",
+  "nwk": "0xC836",
+  "manufacturer": "Schneider Electric",
+  "model": "PUCK/UNIDIM/1",
+  "friendly_manufacturer": "Schneider Electric",
+  "friendly_model": "PUCK/UNIDIM/1",
+  "name": "Schneider Electric PUCK/UNIDIM/1",
+  "quirk_applied": true,
+  "quirk_class": "zhaquirks.schneiderelectric.dimmers:(Schneider Electric / PUCK/UNIDIM/1)",
+  "exposes_features": [],
+  "manufacturer_code": 4190,
+  "power_source": "Mains",
+  "lqi": 48,
+  "rssi": null,
+  "last_seen": "2026-12-16T10:39:30.498476+00:00",
+  "available": true,
+  "device_type": "Router",
+  "active_coordinator": false,
+  "node_descriptor": {
+    "logical_type": "Router",
+    "complex_descriptor_available": false,
+    "user_descriptor_available": false,
+    "reserved": 0,
+    "aps_flags": 0,
+    "frequency_band": 8,
+    "mac_capability_flags": 142,
+    "manufacturer_code": 4190,
+    "maximum_buffer_size": 82,
+    "maximum_incoming_transfer_size": 82,
+    "server_mask": 11264,
+    "maximum_outgoing_transfer_size": 82,
+    "descriptor_capability_field": 0
+  },
+  "endpoints": {
+    "3": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "DIMMABLE_LIGHT",
+        "id": 257
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0000",
+          "endpoint_attribute": "basic",
+          "attributes": [
+            {
+              "id": "0x0004",
+              "name": "manufacturer",
+              "zcl_type": "string",
+              "value": "Schneider Electric"
+            },
+            {
+              "id": "0x0005",
+              "name": "model",
+              "zcl_type": "string",
+              "value": "PUCK/UNIDIM/1"
+            }
+          ]
+        },
+        {
+          "cluster_id": "0x0003",
+          "endpoint_attribute": "identify",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0004",
+          "endpoint_attribute": "groups",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0005",
+          "endpoint_attribute": "scenes",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": [
+            {
+              "id": "0x0000",
+              "name": "on_off",
+              "zcl_type": "bool",
+              "value": 0
+            },
+            {
+              "id": "0xe001",
+              "name": "se_on_time_reload",
+              "zcl_type": "uint32",
+              "value": 0
+            },
+            {
+              "id": "0xe000",
+              "name": "se_pre_warning_time",
+              "zcl_type": "uint16",
+              "value": 0
+            },
+            {
+              "id": "0x4003",
+              "name": "start_up_on_off",
+              "zcl_type": "enum8",
+              "unsupported": true
+            }
+          ]
+        },
+        {
+          "cluster_id": "0x0008",
+          "endpoint_attribute": "level",
+          "attributes": [
+            {
+              "id": "0x0000",
+              "name": "current_level",
+              "zcl_type": "uint8",
+              "value": 224
+            },
+            {
+              "id": "0x0014",
+              "name": "default_move_rate",
+              "zcl_type": "uint8",
+              "unsupported": true
+            },
+            {
+              "id": "0x0013",
+              "name": "off_transition_time",
+              "zcl_type": "uint16",
+              "unsupported": true
+            },
+            {
+              "id": "0x0011",
+              "name": "on_level",
+              "zcl_type": "uint8",
+              "value": 255
+            },
+            {
+              "id": "0x0010",
+              "name": "on_off_transition_time",
+              "zcl_type": "uint16",
+              "unsupported": true
+            },
+            {
+              "id": "0x0012",
+              "name": "on_transition_time",
+              "zcl_type": "uint16",
+              "unsupported": true
+            },
+            {
+              "id": "0x4000",
+              "name": "start_up_current_level",
+              "zcl_type": "uint8",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "cluster_id": "0x0301",
+          "endpoint_attribute": "light_ballast",
+          "attributes": [
+            {
+              "id": "0x0002",
+              "name": "ballast_status",
+              "zcl_type": "map8",
+              "value": 0
+            },
+            {
+              "id": "0x0011",
+              "name": "max_level",
+              "zcl_type": "uint8",
+              "value": 254
+            },
+            {
+              "id": "0x0010",
+              "name": "min_level",
+              "zcl_type": "uint8",
+              "value": 45
+            },
+            {
+              "id": "0xe000",
+              "name": "se_control_mode",
+              "zcl_type": "enum8",
+              "value": 1
+            },
+            {
+              "id": "0xe002",
+              "name": "se_dimming_curve",
+              "zcl_type": "enum8",
+              "value": 0
+            },
+            {
+              "id": "0xe001",
+              "name": "se_wiring_mode",
+              "zcl_type": "enum8",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "cluster_id": "0x0b05",
+          "endpoint_attribute": "diagnostic",
+          "attributes": []
+        }
+      ],
+      "out_clusters": [
+        {
+          "cluster_id": "0x0019",
+          "endpoint_attribute": "ota",
+          "attributes": [
+            {
+              "id": "0x0002",
+              "name": "current_file_version",
+              "zcl_type": "uint32",
+              "value": 329983
+            }
+          ],
+          "last_query_cmd": {
+            "manufacturer_code": 4190,
+            "image_type": 85,
+            "current_file_version": 329983,
+            "hardware_version": null
+          }
+        }
+      ]
+    },
+    "21": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "DIMMER_SWITCH",
+        "id": 260
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0000",
+          "endpoint_attribute": "basic",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0003",
+          "endpoint_attribute": "identify",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0b05",
+          "endpoint_attribute": "diagnostic",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0xff17",
+          "endpoint_attribute": "switch_configuration",
+          "attributes": [
+            {
+              "id": "0x0001",
+              "name": "se_switch_actions",
+              "zcl_type": "enum8",
+              "value": 8
+            },
+            {
+              "id": "0x0000",
+              "name": "se_switch_indication",
+              "zcl_type": "enum8",
+              "value": 0
+            }
+          ]
+        }
+      ],
+      "out_clusters": [
+        {
+          "cluster_id": "0x0005",
+          "endpoint_attribute": "scenes",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": [
+            {
+              "id": "0x0000",
+              "name": "on_off",
+              "zcl_type": "bool",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "cluster_id": "0x0008",
+          "endpoint_attribute": "level",
+          "attributes": []
+        }
+      ]
+    },
+    "22": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "DIMMER_SWITCH",
+        "id": 260
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0000",
+          "endpoint_attribute": "basic",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0003",
+          "endpoint_attribute": "identify",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0b05",
+          "endpoint_attribute": "diagnostic",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0xff17",
+          "endpoint_attribute": "manufacturer_specific",
+          "attributes": []
+        }
+      ],
+      "out_clusters": [
+        {
+          "cluster_id": "0x0003",
+          "endpoint_attribute": "identify",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0005",
+          "endpoint_attribute": "scenes",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0008",
+          "endpoint_attribute": "level",
+          "attributes": []
+        }
+      ]
+    },
+    "242": {
+      "profile_id": 41440,
+      "device_type": {
+        "name": "PROXY_BASIC",
+        "id": 97
+      },
+      "in_clusters": [],
+      "out_clusters": [
+        {
+          "cluster_id": "0x0021",
+          "endpoint_attribute": "green_power",
+          "attributes": []
+        }
+      ]
+    }
+  },
+  "original_signature": {
+    "manufacturer": "Schneider Electric",
+    "model": "PUCK/UNIDIM/1",
+    "node_desc": {
+      "logical_type": 1,
+      "complex_descriptor_available": 0,
+      "user_descriptor_available": 0,
+      "reserved": 0,
+      "aps_flags": 0,
+      "frequency_band": 8,
+      "mac_capability_flags": 142,
+      "manufacturer_code": 4190,
+      "maximum_buffer_size": 82,
+      "maximum_incoming_transfer_size": 82,
+      "server_mask": 11264,
+      "maximum_outgoing_transfer_size": 82,
+      "descriptor_capability_field": 0
+    },
+    "endpoints": {
+      "3": {
+        "profile_id": "0x0104",
+        "device_type": "0x0101",
+        "input_clusters": [
+          "0x0000",
+          "0x0003",
+          "0x0004",
+          "0x0005",
+          "0x0006",
+          "0x0008",
+          "0x0301",
+          "0x0b05"
+        ],
+        "output_clusters": [
+          "0x0019"
+        ]
+      },
+      "21": {
+        "profile_id": "0x0104",
+        "device_type": "0x0104",
+        "input_clusters": [
+          "0x0000",
+          "0x0003",
+          "0x0b05",
+          "0xff17"
+        ],
+        "output_clusters": [
+          "0x0005",
+          "0x0006",
+          "0x0008"
+        ]
+      },
+      "22": {
+        "profile_id": "0x0104",
+        "device_type": "0x0104",
+        "input_clusters": [
+          "0x0000",
+          "0x0003",
+          "0x0b05",
+          "0xff17"
+        ],
+        "output_clusters": [
+          "0x0003",
+          "0x0005",
+          "0x0006",
+          "0x0008"
+        ]
+      },
+      "242": {
+        "profile_id": "0xa1e0",
+        "device_type": "0x0061",
+        "input_clusters": [],
+        "output_clusters": [
+          "0x0021"
+        ]
+      }
+    }
+  },
+  "zha_lib_entities": {
+    "button": [
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:34:56:78:90-3-3",
+        "migrate_unique_ids": [],
+        "platform": "button",
+        "class_name": "IdentifyButton",
+        "translation_key": null,
+        "translation_placeholders": null,
+        "device_class": "identify",
+        "state_class": null,
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:34:56:78:90",
+        "endpoint_id": 3,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "command": "identify",
+        "args": [
+          5
+        ],
+        "kwargs": {}
+      }
+    ],
+    "light": [
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:34:56:78:90-3",
+        "migrate_unique_ids": [],
+        "platform": "light",
+        "class_name": "Light",
+        "translation_key": "light",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": true,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:34:56:78:90",
+        "endpoint_id": 3,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "on": 0,
+        "brightness": 224,
+        "xy_color": null,
+        "color_temp": null,
+        "effect_list": [
+          "off"
+        ],
+        "effect": "off",
+        "supported_features": 40,
+        "color_mode": "brightness",
+        "supported_color_modes": [
+          "onoff",
+          "brightness"
+        ],
+        "off_with_transition": false,
+        "off_brightness": null,
+        "min_mireds": 153,
+        "max_mireds": 500
+      }
+    ],
+    "number": [
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:34:56:78:90-3-769-ballast_max_level",
+        "migrate_unique_ids": [],
+        "platform": "number",
+        "class_name": "BallastMaxLevel",
+        "translation_key": "maximum_dimming_level",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:34:56:78:90",
+        "endpoint_id": 3,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": 254,
+        "mode": "auto",
+        "native_max_value": 254,
+        "native_min_value": 1,
+        "native_step": 1.0,
+        "native_unit_of_measurement": null
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:34:56:78:90-3-769-ballast_min_level",
+        "migrate_unique_ids": [],
+        "platform": "number",
+        "class_name": "BallastMinLevel",
+        "translation_key": "minimum_dimming_level",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:34:56:78:90",
+        "endpoint_id": 3,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": 45,
+        "mode": "auto",
+        "native_max_value": 254,
+        "native_min_value": 1,
+        "native_step": 1.0,
+        "native_unit_of_measurement": null
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:34:56:78:90-3-8-on_level",
+        "migrate_unique_ids": [],
+        "platform": "number",
+        "class_name": "OnLevelConfigurationEntity",
+        "translation_key": "on_level",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:34:56:78:90",
+        "endpoint_id": 3,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": 255,
+        "mode": "auto",
+        "native_max_value": 255,
+        "native_min_value": 0,
+        "native_step": 1.0,
+        "native_unit_of_measurement": null
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:34:56:78:90-3-8-start_up_current_level",
+        "migrate_unique_ids": [],
+        "platform": "number",
+        "class_name": "StartUpCurrentLevelConfigurationEntity",
+        "translation_key": "start_up_current_level",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:34:56:78:90",
+        "endpoint_id": 3,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": 0,
+        "mode": "auto",
+        "native_max_value": 255,
+        "native_min_value": 0,
+        "native_step": 1.0,
+        "native_unit_of_measurement": null
+      },
+      {
+        "fallback_name": "On time reload",
+        "unique_id": "ab:cd:ef:12:34:56:78:90-3-se_on_time_reload",
+        "migrate_unique_ids": [],
+        "platform": "number",
+        "class_name": "NumberConfigurationEntity",
+        "translation_key": "on_time_reload",
+        "translation_placeholders": null,
+        "device_class": "duration",
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:34:56:78:90",
+        "endpoint_id": 3,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": 0,
+        "mode": "auto",
+        "native_max_value": 4294967295,
+        "native_min_value": 0,
+        "native_step": 1,
+        "native_unit_of_measurement": "s"
+      },
+      {
+        "fallback_name": "Pre warning time",
+        "unique_id": "ab:cd:ef:12:34:56:78:90-3-se_pre_warning_time",
+        "migrate_unique_ids": [],
+        "platform": "number",
+        "class_name": "NumberConfigurationEntity",
+        "translation_key": "pre_warning_time",
+        "translation_placeholders": null,
+        "device_class": "duration",
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:34:56:78:90",
+        "endpoint_id": 3,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": 0,
+        "mode": "auto",
+        "native_max_value": 6553,
+        "native_min_value": 0,
+        "native_step": 1,
+        "native_unit_of_measurement": "s"
+      }
+    ],
+    "select": [
+      {
+        "fallback_name": "Switch actions",
+        "unique_id": "ab:cd:ef:12:34:56:78:90-21-se_switch_actions",
+        "migrate_unique_ids": [],
+        "platform": "select",
+        "class_name": "ZCLEnumSelectEntity",
+        "translation_key": "switch_actions",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:34:56:78:90",
+        "endpoint_id": 21,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "current_option": "AlternateDimmer",
+        "enum": "SESwitchAction",
+        "options": [
+          "Light",
+          "LightOpposite",
+          "Dimmer",
+          "DimmerOpposite",
+          "StandardShutter",
+          "StandardShutterOpposite",
+          "SchneiderShutter",
+          "SchneiderShutterOpposite",
+          "Scene",
+          "ToggleLight",
+          "ToggleDimmer",
+          "AlternateLight",
+          "AlternateDimmer",
+          "NotUsed"
+        ]
+      },
+      {
+        "fallback_name": "Switch indication",
+        "unique_id": "ab:cd:ef:12:34:56:78:90-21-se_switch_indication",
+        "migrate_unique_ids": [],
+        "platform": "select",
+        "class_name": "ZCLEnumSelectEntity",
+        "translation_key": "switch_indication",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:34:56:78:90",
+        "endpoint_id": 21,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "current_option": "FollowsLoad",
+        "enum": "SESwitchIndication",
+        "options": [
+          "FollowsLoad",
+          "AlwaysOn",
+          "InverseOfLoad",
+          "AlwaysOff"
+        ]
+      },
+      {
+        "fallback_name": "Control mode",
+        "unique_id": "ab:cd:ef:12:34:56:78:90-3-se_control_mode",
+        "migrate_unique_ids": [],
+        "platform": "select",
+        "class_name": "ZCLEnumSelectEntity",
+        "translation_key": "control_mode",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:34:56:78:90",
+        "endpoint_id": 3,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "current_option": "RC",
+        "enum": "SEControlMode",
+        "options": [
+          "Auto",
+          "RC",
+          "RL",
+          "RL LED"
+        ]
+      },
+      {
+        "fallback_name": "Dimming curve",
+        "unique_id": "ab:cd:ef:12:34:56:78:90-3-se_dimming_curve",
+        "migrate_unique_ids": [],
+        "platform": "select",
+        "class_name": "ZCLEnumSelectEntity",
+        "translation_key": "dimming_curve",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:34:56:78:90",
+        "endpoint_id": 3,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "current_option": "Logarithmic",
+        "enum": "SEDimmingCurve",
+        "options": [
+          "Logarithmic",
+          "Linear",
+          "Exponential"
+        ]
+      }
+    ],
+    "sensor": [
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:34:56:78:90-3-0-lqi",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "LQISensor",
+        "translation_key": "lqi",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": "measurement",
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": false,
+        "enabled": false,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:34:56:78:90",
+        "endpoint_id": null,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": 48,
+        "suggested_display_precision": null,
+        "unit": null
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:34:56:78:90-3-0-rssi",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "RSSISensor",
+        "translation_key": "rssi",
+        "translation_placeholders": null,
+        "device_class": "signal_strength",
+        "state_class": "measurement",
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": false,
+        "enabled": false,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:34:56:78:90",
+        "endpoint_id": null,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": null,
+        "suggested_display_precision": null,
+        "unit": "dBm"
+      },
+      {
+        "fallback_name": "Wiring mode",
+        "unique_id": "ab:cd:ef:12:34:56:78:90-3-se_wiring_mode",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "EnumSensor",
+        "translation_key": "wiring_mode",
+        "translation_placeholders": null,
+        "device_class": "enum",
+        "state_class": null,
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:34:56:78:90",
+        "endpoint_id": 3,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": "ThreeWiredMode",
+        "suggested_display_precision": null,
+        "unit": null,
+        "options": [
+          "TwoWiredMode",
+          "ThreeWiredMode"
+        ]
+      }
+    ],
+    "update": [
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:34:56:78:90-3-25-firmware_update",
+        "migrate_unique_ids": [],
+        "platform": "update",
+        "class_name": "FirmwareUpdateEntity",
+        "translation_key": null,
+        "translation_placeholders": null,
+        "device_class": "firmware",
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:34:56:78:90",
+        "endpoint_id": 3,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "installed_version": "0x000508ff",
+        "in_progress": false,
+        "update_percentage": null,
+        "latest_version": null,
+        "release_summary": null,
+        "release_notes": null,
+        "release_url": null,
+        "supported_features": 23
+      }
+    ]
+  },
+  "neighbors": [],
+  "routes": []
+}

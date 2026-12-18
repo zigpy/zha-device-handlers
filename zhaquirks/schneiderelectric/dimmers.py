@@ -99,6 +99,7 @@ base_dimmer = (
     base_dimmer.clone()
     .applies_to(SE_MANUF_NAME, "NHROTARY/UNIDIM/1")
     .applies_to(SE_MANUF_NAME, "NHPB/UNIDIM/1")
+    .applies_to(SE_MANUF_NAME, "PUCK/UNIDIM/1")
     .enum(
         attribute_name=SEBallast.AttributeDefs.se_wiring_mode.name,
         enum_class=SEWiringMode,
