@@ -80,6 +80,10 @@ RecordId = tuple[int, int]
 """``(group_id, key)``: one wire record (e.g. one protection setting) in a command group."""
 
 
+class _CommandRejectedError(RuntimeError):
+    """Raised when the device explicitly rejects a command via DefaultResponse."""
+
+
 class _Observation(NamedTuple):
     """The latest device-reported fields of one record, tagged with arrival order."""
 
@@ -316,20 +320,25 @@ class VerifiedCommandClusterMixin(CustomCluster):
         keys: Collection[int],
         *,
         mark_fresh: bool = False,
-    ) -> dict[int, Any]:
-        """Send one frame; return the newest report of ``keys`` observed after sending.
+    ) -> tuple[dict[int, Any], bool]:
+        """Send one frame; return ``(fields, confirmed)`` observed after sending.
 
-        Caller must hold ``self._lock``. Raises the transport error or
-        ``TimeoutError`` if no qualifying report arrives.
+        ``confirmed`` is True for a TSN-matched reply or an awaited report after
+        a successful send, and False when falling back to an async report after
+        a transport error. Caller must hold ``self._lock``. Raises the transport
+        error, ``_CommandRejectedError``, or ``TimeoutError`` if no qualifying
+        report arrives.
         """
         mark = self._mirror.seq
         try:
             reply = await self._send(group_id, payload)
+        except _CommandRejectedError:
+            raise
         except Exception:
             if not self.REQUIRE_TSN_REPLY:
                 fields = self._mirror.since(group_id, keys, mark)
                 if fields is not None:
-                    return fields
+                    return fields, False
             raise
 
         if reply is not None:
@@ -349,7 +358,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
 
         if mark_fresh:
             self._mirror.mark_fresh(group_id, after=mark)
-        return fields
+        return fields, True
 
     async def _query(
         self,
@@ -357,7 +366,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
         keys: Collection[int],
         *,
         fresh: bool = True,
-    ) -> dict[int, Any]:
+    ) -> tuple[dict[int, Any], bool]:
         """Query ``group_id``; if ``fresh``, mark every record in the reply fresh.
 
         Caller holds the lock.
@@ -468,7 +477,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
             displayed = {attr_id: self.get(attr_id) for attr_id in field_ids}
 
             mark = self._mirror.seq
-            before = await self._query(group_id, {key}, fresh=False)
+            before, before_confirmed = await self._query(group_id, {key}, fresh=False)
             if any(attr_id not in before for attr_id in field_ids):
                 raise ValueError(f"device report for record {rid} is incomplete")
 
@@ -487,25 +496,34 @@ class VerifiedCommandClusterMixin(CustomCluster):
 
             current = {attr_id: before[attr_id] for attr_id in field_ids}
             target = {**current, **desired}
-            if target == current:
+            if before_confirmed and target == current:
                 self._mirror.mark_fresh(group_id, after=mark)
                 return
 
             payload = self._encode_write(rid, target)
             try:
-                after = await self._exchange(group_id, payload, {key})
+                after, after_confirmed = await self._exchange(group_id, payload, {key})
+            except _CommandRejectedError:
+                raise
             except Exception:  # noqa: BLE001
+                after, after_confirmed = {}, False
                 need_readback = True
             else:
                 need_readback = self.VERIFY_WITH_READBACK
 
             if need_readback:
                 try:
-                    after = await self._query(group_id, {key})
+                    rb_after, rb_confirmed = await self._query(group_id, {key})
                 except Exception:
                     # No post-write answer from the device: stop trusting the cache.
                     self._mirror.invalidate(rid)
                     raise
+                if not rb_confirmed and after_confirmed and rb_after != after:
+                    self._mirror.invalidate(rid)
+                    raise TimeoutError(
+                        f"read-back for group 0x{group_id:02X} unconfirmed"
+                    )
+                after = rb_after
 
             if any(attr_id not in after for attr_id in field_ids):
                 self._mirror.invalidate(rid)
@@ -744,7 +762,7 @@ class TongouProtectionCluster(
             isinstance(reply, foundation.DefaultResponse)
             and reply.status != foundation.Status.SUCCESS
         ):
-            raise RuntimeError(
+            raise _CommandRejectedError(
                 f"command 0x{group_id:02X} rejected with status {reply.status!r}"
             )
         return None

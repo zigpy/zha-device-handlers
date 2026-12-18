@@ -1626,6 +1626,106 @@ async def test_validate_value_large_int_raises_value_error_not_overflow(
         cluster._validate_value(cluster.AttributeDefs.over_current_threshold, 10**400)
 
 
+async def test_unconfirmed_prewrite_fallback_does_not_skip_write_or_mark_fresh(
+    breaker_device, monkeypatch
+):
+    """Test C1: transport error + stray report matching target does not shortcut as no-op."""
+    monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.01)
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    calls: list[tuple[int, bytes]] = []
+
+    async def fake_command(command_id: int, payload: bytes):
+        calls.append((command_id, payload))
+        if len(calls) == 1:
+            # Stray report matches target (32 A), but pre-write query transport fails
+            _deliver_async_report(cluster, CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+            raise OSError("DeliveryError on pre-write query")
+        raise OSError("device unreachable")
+
+    with mock.patch.object(cluster, "command", side_effect=fake_command):
+        res = await cluster.write_attributes({"over_current_threshold": 32})
+
+    assert res[0][0].status == foundation.Status.FAILURE
+    # Must have attempted the write frame and fallback read-back, not skipped as a no-op
+    assert calls == [
+        (CURR_VOLT_CMD, b""),
+        (CURR_VOLT_CMD, bytes([1, 1, 0x00, 32])),
+        (CURR_VOLT_CMD, b""),
+    ]
+    assert not _is_fresh(cluster, OC_RECORD)
+
+
+async def test_confirmed_write_not_overridden_as_mismatch_by_unconfirmed_readback(
+    breaker_device,
+):
+    """Test C2: stale fallback report on failed read-back raises TimeoutError, not mismatch."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    schema = cluster.client_commands[CURR_VOLT_CMD].schema
+    call_num = 0
+
+    async def fake_command(command_id: int, payload: bytes):
+        nonlocal call_num
+        call_num += 1
+        if call_num == 1:
+            return schema(data=SAMPLE_E7_REPORT)
+        if call_num == 2:
+            # Authoritative TSN-matched write reply confirms 40 A
+            return schema(data=bytes([1, 1, 0x00, 40]) + SAMPLE_E7_REPORT[4:])
+        # Stray stale 32 A report arrives before read-back transport fails
+        _deliver_async_report(cluster, CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+        raise OSError("DeliveryError on read-back")
+
+    with (
+        mock.patch.object(cluster, "command", side_effect=fake_command),
+        pytest.raises(TimeoutError, match="unconfirmed"),
+    ):
+        await cluster._write_record(
+            OC_RECORD, {cluster.AttributeDefs.over_current_threshold.id: 40}
+        )
+
+    assert not _is_fresh(cluster, OC_RECORD)
+
+
+async def test_default_response_rejection_fails_fast_without_fallback(breaker_device):
+    """Test C3: non-SUCCESS DefaultResponse fails fast without fallback query or stray report."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    schema = cluster.client_commands[CURR_VOLT_CMD].schema
+    err_resp = _default_response(CURR_VOLT_CMD, foundation.Status.UNSUP_CLUSTER_COMMAND)
+
+    # 1. Rejection on write frame must not run a fallback read-back query
+    calls_write: list[tuple[int, bytes]] = []
+
+    async def fake_write_rejected(command_id: int, payload: bytes):
+        calls_write.append((command_id, payload))
+        if len(calls_write) == 1:
+            return schema(data=SAMPLE_E7_REPORT)
+        _deliver_async_report(cluster, CURR_VOLT_CMD, bytes([1, 1, 0x00, 40]))
+        return err_resp
+
+    with mock.patch.object(cluster, "command", side_effect=fake_write_rejected):
+        res = await cluster.write_attributes({"over_current_threshold": 40})
+
+    assert res[0][0].status == foundation.Status.FAILURE
+    assert calls_write == [
+        (CURR_VOLT_CMD, b""),
+        (CURR_VOLT_CMD, bytes([1, 1, 0x00, 40])),
+    ]
+
+    # 2. Rejection on query must not fall back to a stray report observed during _send
+    calls_query: list[tuple[int, bytes]] = []
+
+    async def fake_query_rejected(command_id: int, payload: bytes):
+        calls_query.append((command_id, payload))
+        _deliver_async_report(cluster, CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+        return err_resp
+
+    with mock.patch.object(cluster, "command", side_effect=fake_query_rejected):
+        res = await cluster.write_attributes({"over_current_threshold": 40})
+
+    assert res[0][0].status == foundation.Status.FAILURE
+    assert calls_query == [(CURR_VOLT_CMD, b"")]
+
+
 @pytest.mark.parametrize(
     ("diagnostics_file", "ieee"),
     [
