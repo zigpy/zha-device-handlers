@@ -727,7 +727,7 @@ class GiexIrrigationStatus(t.enum8):
         dp_id=26,
         attribute_name="voltage",
         type=t.uint16_t,
-        converter=lambda x: x * 100,
+        divisor=100,  # reported in hundredths of a volt
         device_class=SensorDeviceClass.VOLTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         unit=UnitOfElectricPotential.VOLT,
