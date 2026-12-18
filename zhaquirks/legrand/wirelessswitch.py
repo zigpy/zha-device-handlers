@@ -118,7 +118,7 @@ from zhaquirks.legrand import LEGRAND, LegrandPowerConfigurationCluster
                 ENDPOINT_ID: 1,
                 PARAMS: {"move_mode": 0, "rate": 255},
             },
-            (TURN_OFF, BUTTON_1): {COMMAND: COMMAND_OFF},
+            (TURN_OFF, BUTTON_1): {COMMAND: COMMAND_OFF, ENDPOINT_ID: 1},
             (DIM_DOWN, BUTTON_1): {
                 COMMAND: COMMAND_MOVE,
                 ENDPOINT_ID: 1,
@@ -131,7 +131,7 @@ from zhaquirks.legrand import LEGRAND, LegrandPowerConfigurationCluster
                 ENDPOINT_ID: 2,
                 PARAMS: {"move_mode": 0, "rate": 255},
             },
-            (TURN_OFF, BUTTON_2): {COMMAND: COMMAND_OFF},
+            (TURN_OFF, BUTTON_2): {COMMAND: COMMAND_OFF, ENDPOINT_ID: 2},
             (DIM_DOWN, BUTTON_2): {
                 COMMAND: COMMAND_MOVE,
                 ENDPOINT_ID: 2,
@@ -144,7 +144,7 @@ from zhaquirks.legrand import LEGRAND, LegrandPowerConfigurationCluster
                 ENDPOINT_ID: 3,
                 PARAMS: {"move_mode": 0, "rate": 255},
             },
-            (TURN_OFF, BUTTON_3): {COMMAND: COMMAND_OFF},
+            (TURN_OFF, BUTTON_3): {COMMAND: COMMAND_OFF, ENDPOINT_ID: 3},
             (DIM_DOWN, BUTTON_3): {
                 COMMAND: COMMAND_MOVE,
                 ENDPOINT_ID: 3,
