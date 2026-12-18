@@ -308,3 +308,20 @@ _add_channels(
     .replaces(TuyaLevelControlManufCluster),
     gangs=3,
 ).add_to_registry()
+
+
+# Three-gang dimmers.
+_add_channels(
+    QuirkBuilder("_TZE204_znvwzxkq", "TS0601")  # Zemismart
+    .replaces_endpoint(1, device_type=zha.DeviceType.ON_OFF_LIGHT)
+    .adds_endpoint(2, device_type=zha.DeviceType.ON_OFF_LIGHT)
+    .adds_endpoint(3, device_type=zha.DeviceType.ON_OFF_LIGHT)
+    .adds(TuyaOnOff)
+    .adds(TuyaInWallLevelControl)
+    .adds(TuyaOnOff, endpoint_id=2)
+    .adds(TuyaInWallLevelControl, endpoint_id=2)
+    .adds(TuyaOnOff, endpoint_id=3)
+    .adds(TuyaInWallLevelControl, endpoint_id=3)
+    .replaces(TuyaLevelControlManufCluster),
+    gangs=3,
+).add_to_registry()
