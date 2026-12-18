@@ -109,11 +109,22 @@ fps = (
         endpoint_id=1,
         cluster_id=DeviceTemperatureCluster.cluster_id,
     )
+    # Like the SIN-4-FP-21: the heater is controlled through the pilot wire mode,
+    # so the On/Off switch is disabled by default. The start-up behavior select
+    # stays enabled.
+    .change_entity_metadata(
+        endpoint_id=1,
+        cluster_id=OnOff.cluster_id,
+        function=lambda entity: entity.__class__.__name__ == "Switch",
+        new_entity_registry_enabled_default=False,
+    )
     .enum(
         attribute_name=NodOnPilotWireCluster.AttributeDefs.pilot_wire_mode.name,
         enum_class=NodOnPilotWireMode,
         cluster_id=NodOnPilotWireCluster.cluster_id,
         entity_type=EntityType.STANDARD,
+        # The heater's main control, primary instead of the disabled switch
+        primary=True,
         translation_key="pilot_wire_mode",
         fallback_name="Pilot wire mode",
     )
