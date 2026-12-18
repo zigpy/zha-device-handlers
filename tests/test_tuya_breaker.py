@@ -1830,6 +1830,75 @@ async def test_read_unreported_virtual_attribute_appears_in_failure(
     assert failure == {"over_current_threshold": foundation.Status.FAILURE}
 
 
+async def test_zigpy_request_and_packet_received_transport(breaker_device):
+    """Test real Device.request -> Device.packet_received for TSN reply and DefaultResponse + async report."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    loop = asyncio.get_running_loop()
+
+    def _make_packet(zcl_bytes: bytes) -> t.ZigbeePacket:
+        return t.ZigbeePacket(
+            src=t.AddrModeAddress(addr_mode=t.AddrMode.NWK, address=breaker_device.nwk),
+            src_ep=1,
+            dst=t.AddrModeAddress(addr_mode=t.AddrMode.NWK, address=0x0000),
+            dst_ep=1,
+            profile_id=260,
+            cluster_id=cluster.cluster_id,
+            data=t.SerializableBytes(zcl_bytes),
+        )
+
+    # 1. TSN-matched cluster report resolved directly by Device.request
+    async def fake_app_request_tsn(*, sequence, data, **kwargs):
+        hdr, _ = foundation.ZCLHeader.deserialize(data)
+        reply_hdr = _make_report_hdr(hdr.command_id, tsn=sequence)
+        reply_args = cluster.client_commands[hdr.command_id].schema(
+            data=SAMPLE_E7_REPORT
+        )
+        loop.call_soon(
+            breaker_device.packet_received,
+            _make_packet(reply_hdr.serialize() + reply_args.serialize()),
+        )
+
+    with mock.patch.object(
+        breaker_device._application, "request", side_effect=fake_app_request_tsn
+    ):
+        success, failure = await cluster.read_attributes(["over_current_threshold"])
+
+    assert success == {"over_current_threshold": 32}
+    assert failure == {}
+    assert _is_fresh(cluster, OC_RECORD)
+
+    # 2. DefaultResponse(SUCCESS) + async report with different TSN routed via handle_cluster_request
+    async def fake_app_request_default_plus_async(*, sequence, data, **kwargs):
+        hdr, _ = foundation.ZCLHeader.deserialize(data)
+        dr_hdr = foundation.ZCLHeader.general(
+            tsn=sequence,
+            command_id=foundation.GeneralCommand.Default_Response,
+            direction=foundation.Direction.Server_to_Client,
+        )
+        dr_args = _default_response(hdr.command_id, foundation.Status.SUCCESS)
+        rep_hdr = _make_report_hdr(hdr.command_id, tsn=(sequence + 1) & 0xFF)
+        rep_args = cluster.client_commands[hdr.command_id].schema(data=SAMPLE_E6_REPORT)
+        loop.call_soon(
+            breaker_device.packet_received,
+            _make_packet(dr_hdr.serialize() + dr_args.serialize()),
+        )
+        loop.call_soon(
+            breaker_device.packet_received,
+            _make_packet(rep_hdr.serialize() + rep_args.serialize()),
+        )
+
+    with mock.patch.object(
+        breaker_device._application,
+        "request",
+        side_effect=fake_app_request_default_plus_async,
+    ):
+        success, failure = await cluster.read_attributes(["power_threshold"])
+
+    assert success == {"power_threshold": 10}
+    assert failure == {}
+    assert _is_fresh(cluster, POWER_RECORD)
+
+
 @pytest.mark.parametrize(
     ("diagnostics_file", "ieee"),
     [

@@ -38,6 +38,12 @@ The protocol runs on cluster 0xE001 of endpoint 1 (verified on hardware):
 - In both cases, the contactor responds with a report using the same command ID
   carrying all records in that group. Settings are not exposed as standard ZCL
   attributes, so these reports are the only source of truth.
+- Over zigpy's ``Device.request`` / ``Device.packet_received`` transport, the
+  breaker may answer either with a TSN-matched cluster report (resolved
+  directly by ``Device.request`` without invoking ``handle_cluster_request``)
+  or with a ZCL ``DefaultResponse(SUCCESS)`` followed by an asynchronous report
+  with a different TSN (routed through ``handle_cluster_request``). Both paths
+  feed ``_Mirror.observe()`` exactly once.
 """
 
 from __future__ import annotations
@@ -291,8 +297,9 @@ class VerifiedCommandClusterMixin(CustomCluster):
     def _guards_companions(self, rid: RecordId, desired: dict[int, Any]) -> bool:
         """Return True to refuse writing ``desired`` if an unwritten field drifted.
 
-        Drift means the device's value differs from the value shown to the user
-        (the cache) when the write started. Defaults to False.
+        Drift is checked against the attribute cache at lock entry (not when
+        the caller originally read the UI), so it only catches unreported
+        hardware changes. Defaults to False.
         """
         return False  # pragma: no cover
 
