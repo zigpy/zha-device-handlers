@@ -87,9 +87,10 @@ snzb01m_quirk = (
 )
 
 # Each button counts its presses, so its single press is a resolved gesture. The
-# long press is one event with no release, and whether it is sent at the hold
-# threshold or on release is not confirmed on hardware, so it is left out of the
-# button event entities for now.
+# long press is one event, sent once when the hold reaches its threshold, so it
+# starts the hold. The button sends no release on this cluster, so the hold isn't
+# marked to repeat: that would swallow a second hold that follows without a press
+# in between.
 for ep, button in BUTTONS.items():
     snzb01m_quirk.button_event_numbered(
         number=ep,
@@ -107,6 +108,10 @@ for ep, button in BUTTONS.items():
                 event_type=ButtonEventType.MULTI_PRESS,
                 trigger=(TRIPLE_PRESS, button),
                 press_count=3,
+            ),
+            ButtonEvent(
+                event_type=ButtonEventType.LONG_PRESS_START,
+                trigger=(LONG_PRESS, button),
             ),
         ],
         cluster_id=SonoffButtonCluster.cluster_id,
