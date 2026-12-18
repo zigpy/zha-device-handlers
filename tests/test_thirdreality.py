@@ -5,6 +5,7 @@ from unittest import mock
 import pytest
 from zigpy.zcl import ClusterType, foundation
 from zigpy.zcl.clusters.general import MultistateInput, PollControl
+from zigpy.zcl.clusters.measurement import RelativeHumidity, SoilMoisture
 from zigpy.zcl.clusters.security import IasZone
 from zigpy.zdo.types import NodeDescriptor
 
@@ -12,6 +13,7 @@ from tests.common import ClusterListener
 import zhaquirks
 from zhaquirks.thirdreality.button import MultistateInputCluster
 import zhaquirks.thirdreality.night_light
+from zhaquirks.thirdreality.soil_moisture_sensor import has_soil_moisture_cluster
 import zhaquirks.thirdreality.three_button
 
 zhaquirks.setup()
@@ -174,3 +176,23 @@ async def test_third_reality_temperature_sensor_offset_manufacturer_code(
         hdr, _ = foundation.ZCLHeader.deserialize(call.kwargs["data"])
         assert hdr.frame_control.is_manufacturer_specific
         assert hdr.manufacturer == manufacturer_code
+
+
+@pytest.mark.parametrize("model", ["3RSM0147Z", "3RSM0347Z"])
+@pytest.mark.parametrize("has_soil_moisture", [False, True])
+def test_third_reality_soil_moisture_duplicate_filter(
+    zigpy_device_from_v2_quirk, model, has_soil_moisture
+):
+    """Test the humidity entity only counts as a duplicate next to SoilMoisture."""
+    clusters = {RelativeHumidity.cluster_id: ClusterType.Server}
+    if has_soil_moisture:
+        clusters[SoilMoisture.cluster_id] = ClusterType.Server
+
+    device = zigpy_device_from_v2_quirk(
+        "Third Reality, Inc", model, cluster_ids={1: clusters}
+    )
+    entity = mock.Mock(
+        cluster=device.endpoints[1].in_clusters[RelativeHumidity.cluster_id]
+    )
+
+    assert has_soil_moisture_cluster(entity) is has_soil_moisture
