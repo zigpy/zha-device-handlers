@@ -1559,6 +1559,33 @@ async def test_failed_write_republishes_db_restored_cache_when_mirror_cold(
     ) in listener.attribute_updates
 
 
+async def test_incomplete_post_write_report_leaves_record_stale(
+    breaker_device, monkeypatch
+):
+    """Test that an incomplete post-write report leaves the record stale."""
+    monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.02)
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    enabled_id = TongouProtectionCluster.AttributeDefs.over_current_enabled.id
+    call_num = 0
+
+    async def fake_send(group_id: int, payload: bytes):
+        nonlocal call_num
+        call_num += 1
+        if call_num == 1:
+            return SAMPLE_E7_REPORT
+        if call_num == 2:
+            return payload + SAMPLE_E7_REPORT[4:]
+        # Post-write read-back emits an incomplete record (missing threshold)
+        cluster._mirror.observe({OC_RECORD: {enabled_id: True}})
+        return None
+
+    with mock.patch.object(cluster, "_send", side_effect=fake_send):
+        res = await cluster.write_attributes({"over_current_threshold": 40})
+
+    assert res[0][0].status == foundation.Status.FAILURE
+    assert not _is_fresh(cluster, OC_RECORD)
+
+
 @pytest.mark.parametrize(
     ("diagnostics_file", "ieee"),
     [

@@ -511,6 +511,10 @@ class VerifiedCommandClusterMixin(CustomCluster):
                 self._mirror.invalidate(rid)
                 raise
 
+            if any(attr_id not in after for attr_id in field_ids):
+                self._mirror.invalidate(rid)
+                raise ValueError(f"post-write report for record {rid} is incomplete")
+
             mismatched = {
                 a: after.get(a) for a in field_ids if after.get(a) != target[a]
             }
