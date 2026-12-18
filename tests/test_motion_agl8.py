@@ -223,3 +223,27 @@ async def test_aqara_fp300_configuration_survives_read_failure(
         side_effect=TimeoutError,
     ):
         await device.apply_custom_configuration()
+
+
+async def test_fp300_pir_interval_write(zigpy_device_from_v2_quirk):
+    """The PIR detection interval is a uint16 number of seconds."""
+    device = zigpy_device_from_v2_quirk(AQARA, "lumi.sensor_occupy.agl8")
+    manu_cluster = device.endpoints[1].aqara_fp300_manu
+    manu_cluster._write_attributes = mock.AsyncMock(
+        return_value=[
+            [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]
+        ]
+    )
+
+    await manu_cluster.write_attributes(
+        {AqaraFP300ManuCluster.AttributeDefs.pir_detection_interval.name: (30)}
+    )
+
+    assert len(manu_cluster._write_attributes.mock_calls) == 1
+    call = manu_cluster._write_attributes.mock_calls[0]
+    assert call.kwargs["manufacturer"] == 0x115F
+    [written] = call.args[0]
+    assert written.attrid == 0x014F
+    assert written.value.type == foundation.DataTypeId.uint16
+    assert written.value.value == 30
+    manu_cluster._write_attributes.reset_mock()
