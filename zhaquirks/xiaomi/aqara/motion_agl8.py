@@ -16,8 +16,10 @@ from zigpy.zcl.foundation import (
 from zhaquirks.builder import (
     BinarySensorDeviceClass,
     EntityType,
+    NumberDeviceClass,
     QuirkBuilder,
     ReportingConfig,
+    UnitOfTime,
 )
 from zhaquirks.const import BatterySize
 from zhaquirks.xiaomi import (
@@ -29,6 +31,16 @@ from zhaquirks.xiaomi import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class SamplingFrequency(t.enum8):
+    """Sampling frequency values for temperature/humidity and illuminance."""
+
+    Off = 0
+    Low = 1
+    Medium = 2
+    High = 3
+    Custom = 4
 
 
 class FP300PowerConfigurationVoltage(XiaomiPowerConfigurationPercent):
@@ -101,6 +113,22 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
             manufacturer_code=0x115F,
         )
 
+        # Names match the closed quirk in #5259, not the Zigbee2MQTT expose name.
+        temp_humidity_sampling: Final = ZCLAttributeDef(
+            id=0x0170,
+            type=SamplingFrequency,
+            zcl_type=DataTypeId.uint8,
+            access="rwp",
+            manufacturer_code=0x115F,
+        )
+
+        temp_humidity_sampling_period: Final = ZCLAttributeDef(
+            id=0x0162,
+            type=t.uint32_t,
+            access="rwp",
+            manufacturer_code=0x115F,
+        )
+
 
 (
     QuirkBuilder("Aqara", "lumi.sensor_occupy.agl8")
@@ -131,6 +159,29 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
         entity_type=EntityType.DIAGNOSTIC,
         initially_disabled=True,
         fallback_name="Motion",
+    )
+    # Zigbee2MQTT calls this temp_and_humidity_sampling. The attribute name stays temp_humidity_sampling so the unique_id does not change.
+    .enum(
+        attribute_name=AqaraFP300ManuCluster.AttributeDefs.temp_humidity_sampling.name,
+        enum_class=SamplingFrequency,
+        cluster_id=AqaraFP300ManuCluster.cluster_id,
+        entity_type=EntityType.CONFIG,
+        translation_key="temp_humidity_sampling",
+        fallback_name="Temperature and humidity sampling",
+    )
+    .number(
+        attribute_name=AqaraFP300ManuCluster.AttributeDefs.temp_humidity_sampling_period.name,
+        cluster_id=AqaraFP300ManuCluster.cluster_id,
+        device_class=NumberDeviceClass.DURATION,
+        entity_type=EntityType.CONFIG,
+        min_value=0.5,
+        max_value=3600.0,
+        step=0.5,
+        multiplier=0.001,
+        unit=UnitOfTime.SECONDS,
+        initially_disabled=True,
+        translation_key="temp_humidity_sampling_period",
+        fallback_name="Temperature and humidity sampling period",
     )
     .add_to_registry()
 )
