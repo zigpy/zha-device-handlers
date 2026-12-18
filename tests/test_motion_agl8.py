@@ -11,7 +11,10 @@ from zigpy.zcl.clusters.general import PowerConfiguration
 from tests.common import ClusterListener
 from zhaquirks.const import BatterySize
 from zhaquirks.xiaomi import AQARA, XIAOMI_AQARA_ATTRIBUTE_E1
-from zhaquirks.xiaomi.aqara.motion_agl8 import AqaraFP300ManuCluster
+from zhaquirks.xiaomi.aqara.motion_agl8 import (
+    AqaraFP300ManuCluster,
+    PresenceDetectionMode,
+)
 
 
 def create_aqara_attr_report(attributes):
@@ -223,3 +226,63 @@ async def test_aqara_fp300_configuration_survives_read_failure(
         side_effect=TimeoutError,
     ):
         await device.apply_custom_configuration()
+
+
+async def test_fp300_presence_detection_options_write(zigpy_device_from_v2_quirk):
+    """Presence detection options are a manufacturer uint8, not an enum8."""
+    device = zigpy_device_from_v2_quirk(AQARA, "lumi.sensor_occupy.agl8")
+    manu_cluster = device.endpoints[1].aqara_fp300_manu
+    manu_cluster._write_attributes = mock.AsyncMock(
+        return_value=[
+            [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]
+        ]
+    )
+
+    await manu_cluster.write_attributes(
+        {
+            AqaraFP300ManuCluster.AttributeDefs.presence_detection_options.name: (
+                PresenceDetectionMode.Only_mmWave
+            )
+        }
+    )
+
+    assert len(manu_cluster._write_attributes.mock_calls) == 1
+    call = manu_cluster._write_attributes.mock_calls[0]
+    assert call.kwargs["manufacturer"] == 0x115F
+    [written] = call.args[0]
+    assert written.attrid == 0x0199
+    assert written.value.type == foundation.DataTypeId.uint8
+    assert written.value.value == 1
+    manu_cluster._write_attributes.reset_mock()
+    await manu_cluster.write_attributes(
+        {
+            AqaraFP300ManuCluster.AttributeDefs.presence_detection_options.name: (
+                PresenceDetectionMode.Only_PIR
+            )
+        }
+    )
+
+    assert len(manu_cluster._write_attributes.mock_calls) == 1
+    call = manu_cluster._write_attributes.mock_calls[0]
+    assert call.kwargs["manufacturer"] == 0x115F
+    [written] = call.args[0]
+    assert written.attrid == 0x0199
+    assert written.value.type == foundation.DataTypeId.uint8
+    assert written.value.value == 2
+    manu_cluster._write_attributes.reset_mock()
+    await manu_cluster.write_attributes(
+        {
+            AqaraFP300ManuCluster.AttributeDefs.presence_detection_options.name: (
+                PresenceDetectionMode.Both
+            )
+        }
+    )
+
+    assert len(manu_cluster._write_attributes.mock_calls) == 1
+    call = manu_cluster._write_attributes.mock_calls[0]
+    assert call.kwargs["manufacturer"] == 0x115F
+    [written] = call.args[0]
+    assert written.attrid == 0x0199
+    assert written.value.type == foundation.DataTypeId.uint8
+    assert written.value.value == 0
+    manu_cluster._write_attributes.reset_mock()
