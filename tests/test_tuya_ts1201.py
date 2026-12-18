@@ -208,6 +208,42 @@ def test_ts1201_signature(assert_signature_matches_quirk, manufacturer):
     assert_signature_matches_quirk(zhaquirks.tuya.ts1201.ZosungIRBlaster, signature)
 
 
+@pytest.mark.parametrize("manufacturer", ("_TZ3290_mayan6ep",))
+def test_ts1201_zs06_signature(assert_signature_matches_quirk, manufacturer):
+    """Test a mains-powered ZS06-type blaster signature is matched to its quirk."""
+    # Endpoints as read in ZHA from a physical Muzion IRMD-ZB (Tuya ZS3L, fw 1.0.3).
+    signature = {
+        "endpoints": {
+            "1": {
+                "profile_id": 260,
+                "device_type": "0xf000",
+                "in_clusters": [
+                    "0x0000",
+                    "0x0003",
+                    "0x0004",
+                    "0x0005",
+                    "0x0006",
+                    "0xe004",
+                    "0xed00",
+                ],
+                "out_clusters": ["0x000a", "0x0019"],
+            },
+            "242": {
+                "profile_id": 41440,
+                "device_type": "0x0061",
+                "in_clusters": [],
+                "out_clusters": ["0x0021"],
+            },
+        },
+        "manufacturer": manufacturer,
+        "model": "TS1201",
+        "class": "zhaquirks.tuya.ts1201.ZosungIRBlaster_ZS06",
+    }
+    assert_signature_matches_quirk(
+        zhaquirks.tuya.ts1201.ZosungIRBlaster_ZS06, signature
+    )
+
+
 async def test_ts1201_ir_blaster(zigpy_device_from_quirk):
     """Test Tuya TS1201 IR blaster."""
     quirk = zhaquirks.tuya.ts1201.ZosungIRBlaster
