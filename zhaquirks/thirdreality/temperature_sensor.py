@@ -135,8 +135,9 @@ base_quirk_gen2 = (
     .add_to_registry()
 )  # fmt: skip
 
+# The lite sensor reports manufacturer code 0x1407 in its node descriptor
 (
-    base_quirk.clone()
+    base_quirk_gen2.clone()
     .applies_to("Third Reality, Inc", "3RTHS0224Z")
     .removes(PollControl.cluster_id)
     .add_to_registry()
