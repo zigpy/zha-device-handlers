@@ -1,7 +1,9 @@
 """Quirk for ZLinky_TIC."""
 
 from copy import deepcopy
-from typing import Final
+import logging
+import re
+from typing import Any, Final
 
 from zigpy.profiles import zgp, zha
 import zigpy.types as t
@@ -29,6 +31,20 @@ from zhaquirks.const import (
 from zhaquirks.legacy import CustomDevice
 from zhaquirks.lixee import LIXEE, ZLINKY_MANUFACTURER_CLUSTER_ID
 from zhaquirks.tuya import TuyaManufCluster
+
+_LOGGER = logging.getLogger(__name__)
+
+# Energy indexes (EAST, EASF01-10, EAIT...) mapped onto the Metering summations
+SUMMATION_ATTRIBUTE_IDS: Final = frozenset(
+    attr.id
+    for attr in Metering.attributes.values()
+    if re.fullmatch(r"current_(tier\d+_)?summ_(delivered|received)", attr.name)
+)
+# Home Assistant considers a `total_increasing` sensor reset when its value drops
+# below 90 % of the previous one
+SUMMATION_RESET_RATIO: Final = 0.9
+# Consecutive drops after which a lower index is accepted (meter replaced)
+MAX_CONSECUTIVE_SUMMATION_DROPS: Final = 10
 
 
 class ZLinkyTICManufacturerCluster(CustomCluster):
@@ -224,6 +240,49 @@ class ZLinkyTICMetering(CustomCluster, Metering):
     MULTIPLIER = 0x0301
     DIVISOR = 0x0302
     _CONSTANT_ATTRIBUTES = {MULTIPLIER: 1, DIVISOR: 1000}
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Init."""
+        super().__init__(*args, **kwargs)
+        self._summation_drops: dict[int, int] = {}
+
+    def _update_attribute(self, attrid: Any, value: Any) -> None:
+        """Ignore energy indexes going backwards.
+
+        A Linky index never decreases, but the ZLinky_TIC sometimes sends 0 or a
+        truncated value for a few seconds (garbled TIC frame, reboot, rejoin). Home
+        Assistant treats such a drop as a meter reset and adds the whole index to the
+        long-term statistics. A lower value is only accepted once it has been received
+        `MAX_CONSECUTIVE_SUMMATION_DROPS` times in a row, e.g. after a meter swap.
+        """
+        attr_id = getattr(attrid, "id", attrid)
+
+        if attr_id in SUMMATION_ATTRIBUTE_IDS and isinstance(value, int):
+            cached = self.get(attr_id)
+
+            if (
+                isinstance(cached, int)
+                and cached > 0
+                and value < SUMMATION_RESET_RATIO * cached
+            ):
+                drops = self._summation_drops.get(attr_id, 0) + 1
+
+                if drops < MAX_CONSECUTIVE_SUMMATION_DROPS:
+                    self._summation_drops[attr_id] = drops
+                    _LOGGER.debug(
+                        "[%s] Ignoring %s = %s (previous value %s), %d/%d",
+                        self.endpoint.device.ieee,
+                        self.find_attribute(attr_id).name,
+                        value,
+                        cached,
+                        drops,
+                        MAX_CONSECUTIVE_SUMMATION_DROPS,
+                    )
+                    return
+
+            self._summation_drops.pop(attr_id, None)
+
+        super()._update_attribute(attrid, value)
 
 
 class ZLinkyTIC(CustomDevice):
