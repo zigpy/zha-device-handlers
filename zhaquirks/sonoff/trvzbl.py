@@ -493,7 +493,6 @@ SONOFF_TRVZBL_SCHEDULE_ATTR_BY_DAY = {
     0x40: 0xF007,
 }
 SONOFF_TRVZBL_SCHEDULE_STATUS_ATTR = 0xF008
-SONOFF_TRVZBL_LOCAL_TEMPERATURE_OFFSET_ATTR = 0xF00B
 SONOFF_TRVZBL_SCHEDULE_EDITOR_GROUP_ATTR = 0xF010
 SONOFF_TRVZBL_SCHEDULE_EDITOR_DAY_ATTR = 0xF011
 SONOFF_TRVZBL_SCHEDULE_EDITOR_PERIOD_COUNT_ATTR = 0xF012
@@ -1872,11 +1871,6 @@ class CustomSonoffCluster(CustomCluster):
             access="r",
             manufacturer_code=None,
         )
-        local_temperature_offset = ZCLAttributeDef(
-            id=SONOFF_TRVZBL_LOCAL_TEMPERATURE_OFFSET_ATTR,
-            type=t.int16s,
-            manufacturer_code=None,
-        )
         temporary_mode_editor_mode = ZCLAttributeDef(
             id=SONOFF_TRVZBL_TEMPORARY_MODE_EDITOR_MODE_ATTR,
             type=SonoffTemporaryModeEditor,
@@ -2367,7 +2361,6 @@ class CustomSonoffCluster(CustomCluster):
             *SONOFF_TRVZBL_SCHEDULE_EDITOR_PERIOD_TIME_ATTRS.values(),
             *SONOFF_TRVZBL_SCHEDULE_EDITOR_PERIOD_TEMP_ATTRS.values(),
         }
-        local_temperature_offset_name = self.AttributeDefs.local_temperature_offset.name
 
         success = {}
         failure = {}
@@ -2402,34 +2395,6 @@ class CustomSonoffCluster(CustomCluster):
                         value = default
                     self._update_attribute(attrid, value)
                 success[attr_def.name if attr_def is not None else attrid] = value
-            elif attrid == SONOFF_TRVZBL_LOCAL_TEMPERATURE_OFFSET_ATTR:
-                thermostat_cluster = getattr(self.endpoint, "in_clusters", {}).get(
-                    SonoffThermostat.cluster_id
-                )
-                if thermostat_cluster is None:
-                    failure[local_temperature_offset_name] = foundation.Status.FAILURE
-                    continue
-
-                real_attr_name = (
-                    SonoffThermostat.AttributeDefs.local_temperature_calibration.name
-                )
-                real_success, real_failure = await thermostat_cluster.read_attributes(
-                    [real_attr_name],
-                    allow_cache=allow_cache,
-                    only_cache=only_cache,
-                    manufacturer=manufacturer,
-                    **kwargs,
-                )
-                if real_attr_name in real_success:
-                    value = real_success[real_attr_name]
-                    self._update_attribute(attrid, value)
-                    success[local_temperature_offset_name] = value
-                elif real_attr_name in real_failure:
-                    failure[local_temperature_offset_name] = real_failure[
-                        real_attr_name
-                    ]
-                else:
-                    failure[local_temperature_offset_name] = foundation.Status.FAILURE
             else:
                 remaining.append(attr)
 
@@ -2619,26 +2584,6 @@ class CustomSonoffCluster(CustomCluster):
                 )
                 self._sonoff_trvzbl_remote_sample_time = time.monotonic()
 
-        found, value = _sonoff_trvzbl_pop(
-            remaining_attributes, defs.local_temperature_offset
-        )
-        if found:
-            if thermostat_cluster is None:
-                raise ValueError("thermostat cluster is not available")
-            result = await thermostat_cluster.write_attributes(
-                {
-                    SonoffThermostat.AttributeDefs.local_temperature_calibration.name: value
-                },
-                manufacturer=manufacturer,
-                **kwargs,
-            )
-            results.extend(result)
-            if _sonoff_trvzbl_write_succeeded(result):
-                self._update_attribute(
-                    SONOFF_TRVZBL_LOCAL_TEMPERATURE_OFFSET_ATTR, value
-                )
-            else:
-                LOGGER.warning("TRV-ZBL local temperature offset write rejected")
 
         editor_defs = [defs.schedule_editor_day, defs.schedule_editor_period_count]
         for period in range(1, SONOFF_TRVZBL_SCHEDULE_EDITOR_MAX_PERIODS + 1):
@@ -2829,7 +2774,7 @@ SONOFF_TRVZBL_QUIRK_BUILDER = (
         unit=UnitOfTemperature.CELSIUS,
         multiplier=0.1,
         unique_id_suffix="513-local_temperature_calibration",
-        translation_key="local_temperature_offset",
+        translation_key="local_temperature_calibration",
         fallback_name="Local temperature offset",
     )
     .switch(

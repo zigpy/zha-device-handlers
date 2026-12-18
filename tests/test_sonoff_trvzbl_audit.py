@@ -14,7 +14,6 @@ from zhaquirks.sonoff.trvzbl import (
     SonoffThermostat,
 )
 
-
 def _dispatch_trvzbl_schedule_response(cluster, payload, caplog):
     with caplog.at_level(logging.DEBUG):
         frame = (
@@ -33,78 +32,6 @@ def _dispatch_trvzbl_schedule_response(cluster, payload, caplog):
         cluster.handle_message(hdr, args)
 
     assert "Unknown cluster command 19" not in caplog.text
-
-
-async def test_trvzbl_offset_read_failure_diagnostic(
-    zigpy_device_from_v2_quirk,
-):
-    """Report a failed standard-cluster read instead of returning cached data."""
-    device = zigpy_device_from_v2_quirk(
-        "SONOFF",
-        "TRV-ZBL",
-        cluster_ids={
-            1: {
-                SonoffThermostat.cluster_id: ClusterType.Server,
-                CustomSonoffCluster.cluster_id: ClusterType.Server,
-            }
-        },
-    )
-
-    endpoint = device.endpoints[1]
-    private_cluster = endpoint.in_clusters[CustomSonoffCluster.cluster_id]
-    thermostat_cluster = endpoint.in_clusters[SonoffThermostat.cluster_id]
-
-    attr = CustomSonoffCluster.AttributeDefs.local_temperature_offset
-    real_attr = SonoffThermostat.AttributeDefs.local_temperature_calibration
-
-    private_cluster._update_attribute(attr.id, 15)
-
-    with mock.patch.object(
-        thermostat_cluster,
-        "read_attributes",
-        mock.AsyncMock(return_value=({}, {real_attr.name: foundation.Status.FAILURE})),
-    ):
-        success, failure = await private_cluster.read_attributes(
-            [attr.name],
-            allow_cache=False,
-        )
-
-    assert attr.name not in success
-    assert failure == {attr.name: foundation.Status.FAILURE}
-
-
-async def test_trvzbl_offset_read_without_thermostat(
-    zigpy_device_from_v2_quirk,
-):
-    """Report failure when the standard Thermostat cluster is unavailable."""
-    device = zigpy_device_from_v2_quirk(
-        "SONOFF",
-        "TRV-ZBL",
-        cluster_ids={
-            1: {
-                SonoffThermostat.cluster_id: ClusterType.Server,
-                CustomSonoffCluster.cluster_id: ClusterType.Server,
-            }
-        },
-    )
-
-    endpoint = device.endpoints[1]
-    private_cluster = endpoint.in_clusters[CustomSonoffCluster.cluster_id]
-
-    attr = CustomSonoffCluster.AttributeDefs.local_temperature_offset
-    private_cluster._update_attribute(attr.id, 15)
-
-    # Simulate a device without the standard Thermostat cluster.
-    endpoint.in_clusters.pop(SonoffThermostat.cluster_id)
-
-    success, failure = await private_cluster.read_attributes(
-        [attr.name],
-        allow_cache=False,
-    )
-
-    assert attr.name not in success
-    assert failure == {attr.name: foundation.Status.FAILURE}
-
 
 async def test_trvzbl_temporary_editor_invalid_duration_does_not_change_cache(
     zigpy_device_from_v2_quirk,
@@ -144,7 +71,6 @@ async def test_trvzbl_temporary_editor_invalid_duration_does_not_change_cache(
         cluster._attr_cache.get(defs.temporary_mode_editor_duration.id)
         == original_duration
     )
-
 
 async def test_trvzbl_schedule_fetch_does_not_overwrite_newer_editor_changes(
     zigpy_device_from_v2_quirk,
@@ -188,7 +114,6 @@ async def test_trvzbl_schedule_fetch_does_not_overwrite_newer_editor_changes(
     assert cluster._attr_cache[temperature_attr.id] == 2100
     assert cluster._sonoff_trvzbl_editor_dirty is True
 
-
 async def test_trvzbl_schedule_fetch_accepts_edits_existing_before_fetch(
     zigpy_device_from_v2_quirk,
 ):
@@ -231,7 +156,6 @@ async def test_trvzbl_schedule_fetch_accepts_edits_existing_before_fetch(
     assert cluster._attr_cache[temperature_attr.id] == 1900
     assert cluster._sonoff_trvzbl_editor_dirty is False
 
-
 def test_trvzbl_schedule_read_response_preserves_raw_payload(
     zigpy_device_from_v2_quirk,
     caplog,
@@ -249,7 +173,6 @@ def test_trvzbl_schedule_read_response_preserves_raw_payload(
 
     schedule_attr = trvzbl.SONOFF_TRVZBL_SCHEDULE_ATTR_BY_DAY[0x01]
     assert cluster.get(schedule_attr) == "00:00/18.84 06:00/20"
-
 
 def test_trvzbl_schedule_write_ack_preserves_raw_payload(
     zigpy_device_from_v2_quirk,
