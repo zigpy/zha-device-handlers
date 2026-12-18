@@ -1762,6 +1762,39 @@ async def test_undetermined_write_failure_does_not_republish_stale_state(
     assert listener.attribute_updates == []
 
 
+async def test_contradicting_async_report_invalidates_freshness(breaker_device):
+    """Test C5: a late report changing a fresh record drops freshness so next read re-queries."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    schema = cluster.client_commands[CURR_VOLT_CMD].schema
+    live_e7 = bytes([1, 1, 0x00, 40]) + SAMPLE_E7_REPORT[4:]
+
+    with mock.patch.object(
+        cluster, "command", new=mock.AsyncMock(return_value=schema(data=live_e7))
+    ):
+        res, _ = await cluster.read_attributes(["over_current_threshold"])
+    assert res == {"over_current_threshold": 40}
+    assert _is_fresh(cluster, OC_RECORD)
+
+    # Identical report keeps freshness intact
+    _deliver_async_report(cluster, CURR_VOLT_CMD, live_e7)
+    assert _is_fresh(cluster, OC_RECORD)
+
+    # Delayed out-of-order report with older value (32 A) revokes freshness
+    _deliver_async_report(cluster, CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+    assert not _is_fresh(cluster, OC_RECORD)
+
+    # Next read_attributes(..., allow_cache=False) re-queries the device and recovers 40 A
+    with mock.patch.object(
+        cluster, "command", new=mock.AsyncMock(return_value=schema(data=live_e7))
+    ) as cmd_mock:
+        res, _ = await cluster.read_attributes(
+            ["over_current_threshold"], allow_cache=False
+        )
+    assert cmd_mock.call_count == 1
+    assert res == {"over_current_threshold": 40}
+    assert _is_fresh(cluster, OC_RECORD)
+
+
 @pytest.mark.parametrize(
     ("diagnostics_file", "ieee"),
     [

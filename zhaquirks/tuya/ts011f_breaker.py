@@ -131,6 +131,9 @@ class _Mirror:
             return
         self.seq += 1
         for rid, fields in records.items():
+            prev = self._latest.get(rid)
+            if prev is not None and prev.fields != fields:
+                self._fresh_at.pop(rid, None)
             self._latest[rid] = _Observation(self.seq, dict(fields))
             for attr_id, value in fields.items():
                 self._publish(attr_id, value, False)
