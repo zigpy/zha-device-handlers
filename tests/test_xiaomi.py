@@ -3320,6 +3320,65 @@ def test_t1m_ceiling_light(zigpy_device_from_v2_quirk, endpoint):
     assert cluster_listener.attribute_updates[1][1] == LumiPowerOnStateMode.Off
 
 
+@pytest.mark.parametrize(
+    "value, action, args",
+    [
+        (0, "shake", {}),
+        (1, "throw", {}),
+        (2, "inactivity", {}),
+        (4, "hold", {}),
+        (1024, "flip_to_side", {"activated_face": 1}),
+        (1029, "flip_to_side", {"activated_face": 6}),
+        (512, "knock", {"activated_face": 1}),
+        (261, "slide", {"activated_face": 6}),
+        (130, "flip", {"flip_degrees": 180, "activated_face": 3}),
+        (77, "flip", {"flip_degrees": 90, "deactivated_face": 2, "activated_face": 6}),
+    ],
+)
+def test_aqara_cube_t1_pro_actions(zigpy_device_from_quirk, value, action, args):
+    """Test Cube T1 Pro multistate input values are mapped to events."""
+    device = zigpy_device_from_quirk(zhaquirks.xiaomi.aqara.cube_aqgl01.CubeCAGL02)
+    multistate = device.endpoints[2].multistate_input
+    listener = mock.Mock()
+    multistate.add_listener(listener)
+
+    multistate.update_attribute(MultistateInput.AttributeDefs.present_value.id, value)
+
+    listener.zha_send_event.assert_called_once_with(action, {"value": value, **args})
+
+
+def test_aqara_cube_t1_pro_unknown_action(zigpy_device_from_quirk):
+    """Test unknown Cube T1 Pro multistate values do not fire events."""
+    device = zigpy_device_from_quirk(zhaquirks.xiaomi.aqara.cube_aqgl01.CubeCAGL02)
+    multistate = device.endpoints[2].multistate_input
+    listener = mock.Mock()
+    multistate.add_listener(listener)
+
+    multistate.update_attribute(MultistateInput.AttributeDefs.present_value.id, 3)
+
+    listener.zha_send_event.assert_not_called()
+
+
+def test_aqara_cube_t1_pro_side_up(zigpy_device_from_quirk):
+    """Test the Cube T1 Pro scene mode side up report fires an event.
+
+    The cube sends this report from endpoint 2.
+    """
+    device = zigpy_device_from_quirk(zhaquirks.xiaomi.aqara.cube_aqgl01.CubeCAGL02)
+    opple = device.endpoints[2].opple_cluster
+    listener = mock.Mock()
+    opple.add_listener(listener)
+
+    opple.update_attribute(
+        zhaquirks.xiaomi.aqara.cube_aqgl01.CubeT1ProOppleCluster.AttributeDefs.side_up.id,
+        2,
+    )
+
+    listener.zha_send_event.assert_called_once_with(
+        "side_up", {"value": 2, "activated_face": 3}
+    )
+
+
 async def test_lumi_magnet_sensor_aq2_bad_direction(zigpy_device_from_quirk, caplog):
     """Test Aqara Magnet Sensor AQ2 quirk dealing with bad ZCL command direction."""
 
