@@ -672,8 +672,8 @@ class RelativeHumidityCluster(CustomCluster, RelativeHumidity):
     """Humidity cluster that filters out invalid humidity readings."""
 
     def _update_attribute(self, attrid, value):
-        # drop values above and below documented range for this sensor
-        if attrid == self.AttributeDefs.measured_value.id and (0 <= value <= 9999):
+        # drop values outside the ZCL range of 0 to 100.00 % (0x2710)
+        if attrid == self.AttributeDefs.measured_value.id and (0 <= value <= 10000):
             super()._update_attribute(attrid, value)
 
 
