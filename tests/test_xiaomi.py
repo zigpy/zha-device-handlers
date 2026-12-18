@@ -99,6 +99,7 @@ from zhaquirks.xiaomi.aqara.feeder_acn001 import (
     FeedingMode,
     FeedingSource,
     OppleCluster,
+    PowerSource,
 )
 import zhaquirks.xiaomi.aqara.illumination
 from zhaquirks.xiaomi.aqara.light_acn import AqaraLightT1M, LumiPowerOnStateMode
@@ -1376,6 +1377,43 @@ async def test_aqara_feeder_xiaomi_struct_report(zigpy_device_from_v2_quirk):
         )
 
     parse_mock.assert_called_once_with(b"\x05!\x0e\x00\r#!%\x00\x00\t!\x02\x03")
+
+
+@pytest.mark.parametrize(
+    "name, frame, expected",
+    [
+        ("battery_percentage", "000504080007d10164", 100),
+        ("battery_percentage", "000504080007d10100", 0),
+        ("battery_percentage", "000504080007d101ff", None),
+        ("battery_percentage", "000504080007d101", None),
+        ("battery_percentage", "000504080007d1010102", None),
+        ("power_source", "0005050d0900550100", PowerSource.Adapter),
+        ("power_source", "0005050d0900550101", PowerSource.Battery),
+        ("power_source", "0005050d0900550102", None),
+        ("power_source", "0002050d0900550101", None),
+    ],
+)
+async def test_aqara_feeder_power(zigpy_device_from_v2_quirk, name, frame, expected):
+    """Power diagnostics come only from valid reports, including zero values."""
+    device = zigpy_device_from_v2_quirk(None, "aqara.feeder.acn001")
+    cluster = device.endpoints[1].opple_cluster
+    assert cluster.get(name) is None
+    device.packet_received(
+        t.ZigbeePacket(
+            profile_id=zha.PROFILE_ID,
+            cluster_id=cluster.cluster_id,
+            src_ep=1,
+            dst_ep=1,
+            data=t.SerializableBytes(
+                bytes.fromhex("1c5f117d0af1ff41")
+                + t.LVBytes(bytes.fromhex(frame)).serialize()
+            ),
+        )
+    )
+    assert cluster.get(name) == expected
+    success, failure = await cluster.read_attributes([name])
+    assert success == ({} if expected is None else {name: expected})
+    assert not failure
 
 
 def test_aqara_feeder_default_values(zigpy_device_from_v2_quirk):
