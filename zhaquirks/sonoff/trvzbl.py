@@ -2584,7 +2584,6 @@ class CustomSonoffCluster(CustomCluster):
                 )
                 self._sonoff_trvzbl_remote_sample_time = time.monotonic()
 
-
         editor_defs = [defs.schedule_editor_day, defs.schedule_editor_period_count]
         for period in range(1, SONOFF_TRVZBL_SCHEDULE_EDITOR_MAX_PERIODS + 1):
             editor_defs.append(getattr(defs, f"schedule_period_{period}_time"))

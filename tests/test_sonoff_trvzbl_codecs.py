@@ -3,11 +3,10 @@
 from types import SimpleNamespace
 
 import pytest
-from zha.application.platforms.number import ThermostatLocalTempCalibration
 from zigpy.zcl import foundation
 
-from zhaquirks.builder import EntityFilter
 from zhaquirks.sonoff import trvzbl
+
 
 @pytest.mark.parametrize(
     ("state", "temperature", "frame", "decoded"),
@@ -25,6 +24,7 @@ def test_panel_linkage_codec(state, temperature, frame, decoded):
     assert bytes(payload) == bytes.fromhex(frame)
     assert trvzbl._sonoff_trvzbl_decode_panel_linkage(payload) == decoded
 
+
 @pytest.mark.parametrize(
     ("state", "temperature", "frame", "decoded"),
     [
@@ -41,6 +41,7 @@ def test_remote_temperature_codec(state, temperature, frame, decoded):
     assert bytes(payload) == bytes.fromhex(frame)
     assert trvzbl._sonoff_trvzbl_decode_remote_temperature(payload) == decoded
 
+
 @pytest.mark.parametrize(
     ("encoder", "state", "temperature"),
     [
@@ -56,6 +57,7 @@ def test_linkage_encoders_reject_invalid_input(encoder, state, temperature):
     """Reject unknown bind states and out of range temperatures."""
     with pytest.raises(ValueError):
         encoder(state, temperature)
+
 
 @pytest.mark.parametrize(
     ("decoder", "item_type", "other_type"),
@@ -81,6 +83,7 @@ def test_linkage_decoders(decoder, item_type, other_type):
     ):
         assert decoder(bytes.fromhex(frame)) == (None, None), frame
 
+
 @pytest.mark.parametrize(
     "value",
     [
@@ -97,6 +100,7 @@ def test_uint8_array_payload_inputs(value):
     """Accept the supported input types."""
     assert bytes(trvzbl.Uint8ArrayPayload(value)) == b"\x00\x01\x02"
 
+
 def test_uint8_array_payload_wire_format():
     """Serialize and deserialize the element type and count header."""
     wire = bytes.fromhex("20 02 00 01 02")
@@ -108,11 +112,13 @@ def test_uint8_array_payload_wire_format():
     )
     assert trvzbl.Uint8ArrayPayload(None) == b""
 
+
 @pytest.mark.parametrize("wire", ["20 00", "21 00 00", "20 02 00 01"])
 def test_uint8_array_payload_rejects_bad_data(wire):
     """Reject short data and a wrong element type."""
     with pytest.raises(ValueError):
         trvzbl.Uint8ArrayPayload.deserialize(bytes.fromhex(wire))
+
 
 @pytest.mark.parametrize(
     ("value", "expected"),
@@ -131,6 +137,7 @@ def test_uint8_array_payload_rejects_bad_data(wire):
 def test_fault_code_converter(value, expected):
     """Decode the packed fault code."""
     assert trvzbl.convert_sonoff_trvzbl_fault_code(value) == expected
+
 
 @pytest.mark.parametrize(
     ("converter", "value", "expected"),
@@ -165,6 +172,7 @@ def test_status_converters(converter, value, expected):
     """Decode status values into display text."""
     assert converter(value) == expected
 
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
@@ -184,6 +192,7 @@ def test_open_window_converter(value, expected):
     """Decode the HVAC open window notification."""
     assert trvzbl.convert_sonoff_trvzbl_open_window_detected(value) == expected
 
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
@@ -202,6 +211,7 @@ def test_hvac_notification_payload(value, expected):
     assert payload.serialize() == expected
     assert trvzbl.SonoffHvacMessageNotification.deserialize(expected) == (expected, b"")
 
+
 def test_write_result_helpers():
     """Treat empty and failed write responses as unsuccessful."""
     failure = foundation.WriteAttributesStatusRecord(foundation.Status.FAILURE, 0)
@@ -209,6 +219,7 @@ def test_write_result_helpers():
     assert trvzbl._sonoff_trvzbl_write_succeeded(trvzbl._sonoff_trvzbl_success_result())
     assert not trvzbl._sonoff_trvzbl_write_succeeded([])
     assert not trvzbl._sonoff_trvzbl_write_succeeded([[failure]])
+
 
 def test_attribute_lookup_helpers():
     """Find attributes by name or ID."""
