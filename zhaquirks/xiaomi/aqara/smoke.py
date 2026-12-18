@@ -81,11 +81,40 @@ class LocalIasZone(LocalDataCluster, IasZone):
     }
 
 
-class XiaomiSmokePowerConfiguration(XiaomiPowerConfiguration):
-    """Xiaomi Smoke Power Configuration cluster."""
+# Battery levels from the manufacturer's specification for this detector, as
+# (reported battery voltage in mV, battery percentage): a level applies above its
+# voltage, and the lowest level at and below the last voltage. The voltage is the
+# value the detector reports. The Aqara app shows low battery below 2700 mV.
+BATTERY_LEVELS = (
+    (2890, 100),
+    (2820, 75),
+    (2750, 50),
+    (2680, 25),
+)
+BATTERY_LEVEL_LOWEST = 10
 
-    MIN_VOLTS_MV = 2475
-    MAX_VOLTS_MV = 3000
+
+def battery_percentage(voltage_mv: int) -> int:
+    """Return the battery percentage for a reported battery voltage in mV."""
+    for min_voltage_mv, percentage in BATTERY_LEVELS:
+        if voltage_mv > min_voltage_mv:
+            return percentage
+    return BATTERY_LEVEL_LOWEST
+
+
+class XiaomiSmokePowerConfiguration(XiaomiPowerConfiguration):
+    """Xiaomi Smoke Power Configuration cluster.
+
+    The detector's CR17450 cell holds a fairly flat voltage for most of its life,
+    so the percentage follows the manufacturer's battery levels instead of a
+    straight line over the voltage range.
+    """
+
+    def _update_battery_percentage(self, voltage_mv: int) -> None:
+        """Update the battery percentage from the reported battery voltage."""
+        self._update_attribute(
+            self.BATTERY_PERCENTAGE_REMAINING, battery_percentage(voltage_mv) * 2
+        )
 
 
 class LumiSensorSmokeAcn03(CustomDevice):
