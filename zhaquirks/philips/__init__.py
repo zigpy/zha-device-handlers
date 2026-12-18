@@ -366,11 +366,12 @@ class PhilipsRemoteCluster(CustomCluster):
         The device reports when a button goes down, when it is released after a
         short press, while it is held (repeatedly) and when it is released after
         being held. The press and multi-press events derived with the press queue
-        are not used, as they are only sent after a delay.
+        distinguish a completed single press from a multi-press.
 
         `names` holds the entity naming (`unique_id_suffix`, `translation_key`,
         `fallback_name` and `translation_placeholders`) of each button.
         """
+        single_press = cls.PRESS_TYPES.get(0) or cls.SIMULATE_SHORT_EVENTS[0]
         long_press = cls.PRESS_TYPES[1]
         long_release = cls.PRESS_TYPES[3]
 
@@ -393,6 +394,18 @@ class PhilipsRemoteCluster(CustomCluster):
                             },
                         )
                         for event_type, press_type in native_events
+                    ),
+                    ButtonEvent(
+                        event_type=ButtonEventType.SINGLE_PRESS,
+                        trigger=(single_press.trigger, button.trigger),
+                    ),
+                    *(
+                        ButtonEvent(
+                            event_type=ButtonEventType.MULTI_PRESS,
+                            trigger=(press.trigger, button.trigger),
+                            press_count=count,
+                        )
+                        for count, press in cls.MULTI_PRESS_EVENTS.items()
                     ),
                     ButtonEvent(
                         event_type=ButtonEventType.LONG_PRESS_START,
