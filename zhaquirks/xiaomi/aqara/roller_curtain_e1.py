@@ -306,8 +306,9 @@ class WindowCoveringRollerE1(RedirectAttributesCluster, WindowCovering):
             ].schema(command_id=command_id, status=res[0].status)
 
         if command_id == WindowCovering.ServerCommandDefs.go_to_lift_percentage.id:
+            percent = args[0] if args else kwargs["percentage_lift_value"]
             (res,) = await self.endpoint.analog_output.write_attributes(
-                {AnalogOutput.AttributeDefs.present_value.name: (100 - args[0])}
+                {AnalogOutput.AttributeDefs.present_value.name: (100 - percent)}
             )
             await self.read_attributes(
                 [self.AttributeDefs.current_position_lift_percentage.id]

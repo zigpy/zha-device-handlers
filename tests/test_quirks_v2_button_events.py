@@ -489,6 +489,39 @@ def test_button_event_metadata_required() -> None:
         ButtonEventMetadata(**{**kwargs, "unique_id_suffix": ""})
 
 
+def test_button_event_numbered() -> None:
+    """Test that a numbered button event entity is a button event with derived names."""
+    kwargs = {
+        "events": [
+            ButtonEvent(event_type=ButtonEventType.PRESS_END, event_data={COMMAND: 1})
+        ],
+        "cluster_id": OnOff.cluster_id,
+        "cluster_type": ClusterType.Client,
+        "endpoint_id": 2,
+        "initially_disabled": True,
+        "primary": False,
+        "child_device_id": None,
+    }
+
+    numbered = QuirkBuilder("manufacturer", "remote").button_event_numbered(
+        number=12, **kwargs
+    )
+    long_form = QuirkBuilder("manufacturer", "remote").button_event(
+        unique_id_suffix="button_12",
+        translation_key="button_numbered",
+        translation_placeholders={"number": "12"},
+        fallback_name="Button 12",
+        **kwargs,
+    )
+    assert numbered.entity_metadata == long_form.entity_metadata
+
+    for number in (0, -1, True, "1", 1.0):
+        with pytest.raises(ValueError, match="positive integer"):
+            QuirkBuilder("manufacturer", "remote").button_event_numbered(
+                number=number, **kwargs
+            )
+
+
 def test_button_event_types() -> None:
     """Test that button events only take standard event types and valid triggers."""
     assert ButtonEvent(
