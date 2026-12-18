@@ -623,7 +623,7 @@ async def test_zonnsmart_state_report(zigpy_device_from_quirk, quirk):
     assert thermostat_listener.attribute_updates[4][0] == 0x0014  # HOLIDAY
     assert thermostat_listener.attribute_updates[4][1] == 1700
     assert thermostat_listener.attribute_updates[5][0] == 0x0010  # OFFSET
-    assert thermostat_listener.attribute_updates[5][1] == 110
+    assert thermostat_listener.attribute_updates[5][1] == 11
     assert thermostat_listener.attribute_updates[6][0] == 0x0025  # MANUAL
     assert thermostat_listener.attribute_updates[6][1] == 0
     assert thermostat_listener.attribute_updates[7][0] == 0x4002
@@ -2355,3 +2355,49 @@ async def test_zonnsmart_writes_go_to_own_device(zigpy_device_from_quirk, quirk)
         ]
         m1.assert_called_once()
         m2.assert_not_called()
+
+
+@pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_trv.ZonnsmartTV01_ZG,))
+async def test_zonnsmart_local_temperature_calibration(zigpy_device_from_quirk, quirk):
+    """Test DP 27 maps 1:1 to the ZCL calibration attribute in both directions.
+
+    DP 27 reports in 0.1 °C steps and ZCL local_temperature_calibration is
+    int8 in 0.1 °C steps, so no scaling applies. Regression test for
+    https://github.com/zigpy/zha-device-handlers/issues/5931.
+    """
+    valve_dev = zigpy_device_from_quirk(quirk)
+    tuya_cluster = valve_dev.endpoints[1].tuya_manufacturer
+    thermostat_cluster = valve_dev.endpoints[1].thermostat
+
+    hdr, args = tuya_cluster.deserialize(ZCL_TUYA_VALVE_ZONNSMART_TEMP_OFFSET)
+    tuya_cluster.handle_message(hdr, args)
+
+    # raw DP value 11 is 1.1 °C, and 11 in ZCL steps is also 1.1 °C
+    assert thermostat_cluster.get("local_temperature_calibration") == 11
+
+    async def async_success(*args, **kwargs):
+        return foundation.Status.SUCCESS
+
+    with mock.patch.object(
+        tuya_cluster.endpoint, "request", side_effect=async_success
+    ) as m1:
+        (status,) = await thermostat_cluster.write_attributes(
+            {"local_temperature_calibration": 11}
+        )
+        m1.assert_called_with(
+            cluster=0xEF00,
+            sequence=1,
+            data=b"\x01\x01\x00\x00\x01\x1b\x02\x00\x04\x00\x00\x00\x0b",
+            command_id=0,
+            timeout=5,
+            expect_reply=False,
+            use_ieee=False,
+            ask_for_ack=None,
+            priority=None,
+            retries=None,
+            retry_delay=None,
+            aps_encryption=False,
+        )
+        assert status == [
+            foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
+        ]
