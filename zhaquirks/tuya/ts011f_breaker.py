@@ -42,8 +42,7 @@ The protocol runs on cluster 0xE001 of endpoint 1 (verified on hardware):
   breaker may answer either with a TSN-matched cluster report (resolved
   directly by ``Device.request`` without invoking ``handle_cluster_request``)
   or with a ZCL ``DefaultResponse(SUCCESS)`` followed by an asynchronous report
-  with a different TSN (routed through ``handle_cluster_request``). Both paths
-  feed ``_Mirror.observe()`` exactly once.
+  with a different TSN (routed through ``handle_cluster_request``).
 """
 
 from __future__ import annotations
@@ -102,7 +101,7 @@ def _merge_record_fields(
     group_id: int,
     keys: Collection[int],
 ) -> dict[int, Any] | None:
-    """Return merged fields for ``keys`` in ``group_id``, or None if any key is absent."""
+    """Return merged fields for ``keys`` in ``group_id``, or None if any key is missing."""
     if not all((group_id, key) in records for key in keys):
         return None
     return {
@@ -113,18 +112,23 @@ def _merge_record_fields(
 
 
 class _Mirror:
-    """Ordered record of what the device has reported, and the only cache writer.
+    """Ordered history of device-reported record fields and per-record freshness.
 
-    Every device report (TSN-matched command reply or asynchronous cluster
-    command) enters through :meth:`observe`, which publishes changed values to
-    the zigpy attribute cache. Each report gets an increasing sequence number,
-    so an exchange can ask for "the newest report since I sent my frame"
-    instead of trying to pair responses with requests. Freshness is tracked per
-    record and is only granted to confirmed command replies.
+    Each non-empty call to :meth:`observe` advances ``sequence``, records the
+    reported fields per ``RecordId``, clears freshness for any record whose
+    fields changed, publishes fields via ``publish``, and wakes waiters.
+    Freshness is tracked per record and only granted by :meth:`mark_fresh`.
     """
 
     def __init__(self, publish: Callable[[int, Any, bool], None]) -> None:
-        """Initialize with ``publish(attr_id, value, force)``, called for every reported field."""
+        """Initialize the mirror.
+
+        Args:
+            publish: Callback ``publish(attr_id, value, force)`` invoked for
+                each reported field. When ``force`` is True, listeners should
+                be notified even if the value is unchanged.
+
+        """
         self.sequence = 0
         self._publish = publish
         self._observations: dict[RecordId, _Observation] = {}
@@ -132,7 +136,19 @@ class _Mirror:
         self._changed = asyncio.Event()
 
     def observe(self, records: Mapping[RecordId, Mapping[int, Any]]) -> None:
-        """Record a decoded device report and publish its fields."""
+        """Record a decoded device report and notify waiters.
+
+        Args:
+            records: Mapping of ``RecordId`` to ``{attr_id: value}`` fields.
+                An empty mapping is a no-op (does not increment ``sequence`` or
+                wake waiters).
+
+        Side effects:
+            Increments ``sequence``, invalidates freshness for any record whose
+            fields changed, calls ``publish(attr_id, value, False)`` for each
+            field, and wakes all current :meth:`wait_for` callers.
+
+        """
         if not records:
             return
         self.sequence += 1
@@ -147,7 +163,12 @@ class _Mirror:
         self._changed = asyncio.Event()
 
     def republish(self, record_id: RecordId) -> bool:
-        """Re-emit the newest reported fields of ``record_id``; return True if any were cached."""
+        """Re-emit the latest observed fields of ``record_id`` with ``force=True``.
+
+        Returns:
+            True if ``record_id`` has been observed by this mirror, else False.
+
+        """
         if (observation := self._observations.get(record_id)) is not None:
             for attr_id, value in observation.fields.items():
                 self._publish(attr_id, value, True)
@@ -157,7 +178,18 @@ class _Mirror:
     def fields_since(
         self, group_id: int, keys: Collection[int], after: int
     ) -> dict[int, Any] | None:
-        """Return fields of ``keys`` in ``group_id`` observed after ``after``."""
+        """Return merged fields for ``keys`` in ``group_id`` observed strictly after ``after``.
+
+        Args:
+            group_id: Command group identifier.
+            keys: Record keys required to satisfy the lookup.
+            after: Exclusive ``sequence`` number lower bound.
+
+        Returns:
+            Merged ``{attr_id: value}`` dict if every key in ``keys`` was
+            observed after ``after``, otherwise ``None``.
+
+        """
         newer = {
             record_id: observation.fields
             for record_id, observation in self._observations.items()
@@ -173,71 +205,81 @@ class _Mirror:
         after: int,
         timeout: float,
     ) -> dict[int, Any]:
-        """Wait up to ``timeout`` for a report covering ``keys`` in ``group_id`` newer than ``after``."""
+        """Wait for a report covering all ``keys`` in ``group_id`` newer than ``after``.
+
+        Args:
+            group_id: Command group identifier.
+            keys: Record keys required to complete the wait.
+            after: Exclusive ``sequence`` number lower bound.
+            timeout: Maximum time in seconds to wait.
+
+        Returns:
+            Merged ``{attr_id: value}`` dict for the requested keys.
+
+        Raises:
+            TimeoutError: If no qualifying report arrives within ``timeout``.
+
+        """
         async with asyncio.timeout(timeout):
             while (fields := self.fields_since(group_id, keys, after)) is None:
                 await self._changed.wait()
         return fields
 
     def mark_fresh(self, group_id: int, *, after: int) -> None:
-        """Mark records of ``group_id`` reported after ``after`` as fresh."""
+        """Mark records in ``group_id`` observed strictly after ``after`` as fresh.
+
+        Args:
+            group_id: Command group identifier; other groups are unaffected.
+            after: Exclusive ``sequence`` number lower bound.
+
+        """
         now = time.monotonic()
         for record_id, observation in self._observations.items():
             if record_id[0] == group_id and observation.sequence > after:
                 self._fresh_at[record_id] = now
 
     def is_fresh(self, record_id: RecordId, cooldown: float) -> bool:
-        """Return True if ``record_id`` was confirmed within ``cooldown`` seconds."""
+        """Return True if ``record_id`` was marked fresh less than ``cooldown`` seconds ago."""
         return (
             time.monotonic() - self._fresh_at.get(record_id, float("-inf")) < cooldown
         )
 
     def invalidate(self, record_id: RecordId) -> None:
-        """Forget freshness of ``record_id`` after an indeterminate write."""
+        """Clear freshness for ``record_id`` (no-op if it is not currently fresh)."""
         self._fresh_at.pop(record_id, None)
 
 
 class VerifiedCommandClusterMixin(CustomCluster):
-    """Reusable mixin for clusters with command-backed ("virtual") attributes.
+    """Mixin for clusters exposing command-backed ("virtual") attributes.
 
-    Some devices expose settings through manufacturer-specific commands and
-    reports instead of ZCL attributes, packing several fields into one wire
-    *record* (``key``) inside a command *group* (``group_id``). This mixin maps
-    those records onto cluster attributes; standard attributes go to ``super()``.
+    Devices covered by this mixin report multi-field wire *records* (identified
+    by ``key``) inside command *groups* (identified by ``group_id``) rather than
+    standard ZCL attributes. Subclasses supply the protocol codec hooks
+    (``_record_for``, ``_fields_for``, ``_decode``, ``_encode_write``,
+    ``_send``, and optionally ``_encode_query``) plus optional policy hooks
+    (``_bounds_for``, ``_require_unchanged_companions``). Standard attributes
+    are forwarded to ``super()``.
 
-    Layers:
-    - **Codec** (subclass): ``_record_for``, ``_fields_for``, ``_decode``,
-      ``_encode_query``, ``_encode_write``, ``_send``. Pure protocol, no state.
-    - **Mirror**: every device report goes through ``report_received()`` or a
-      TSN-matched reply into ``_Mirror.observe()``, the only writer of virtual
-      attributes in the cache. Freshness is per record, granted only by
-      confirmed command replies and revoked on any indeterminate write.
-    - **Exchange**: ``_exchange()`` sends one frame and returns the newest
-      report of the wanted record observed *after* the frame was sent. A
-      TSN-matched reply is authoritative; otherwise it waits for an
-      asynchronous report matching the wanted record (which is correct for
-      devices whose reports describe committed state, not mere echoes).
-    - **Writes**: each write runs to completion under one lock (FIFO, no
-      coalescing): query the record, optionally refuse on companion drift,
-      skip if unchanged, write the merged record (falling back to a read-back
-      query only if the write exchange fails), compare.
+    Class attributes:
+        REFRESH_COOLDOWN: Seconds a confirmed reply keeps a record fresh for
+            cached reads (default ``30.0``).
+        REPORT_TIMEOUT: Seconds to wait for an asynchronous report after
+            sending a command (default ``5.0``).
 
-    Invariants:
-    1. Only the Mirror writes virtual attributes to the cache, and it only
-       ever writes the newest device report (no stashed or replayed values).
-       After a rejected write it re-emits that report so listeners drop the
-       rejected value.
-    2. A record is fresh only after a confirmed command reply. A record being
-       written is stale from the moment the write is requested until a
-       confirmed post-write report arrives, and stays stale if the outcome is
-       indeterminate.
-    3. A write is confirmed only by a report observed after its frame was sent.
-    4. No state outlives the call that created it, except the Mirror itself;
-       cancellation therefore can't leave inconsistent state behind.
+    Guarantees:
+    - Virtual attribute cache updates come strictly from device reports
+      (never optimistically from write requests).
+    - Reads and writes are serialized per cluster in FIFO order without
+      coalescing.
+    - Writes are confirmed only by a report observed after the write frame was
+      sent; rejected writes re-emit the last confirmed value so listeners drop
+      the rejected value.
+    - A record being written is treated as stale until confirmed, and remains
+      stale if the outcome is mismatched or indeterminate.
     """
 
-    REFRESH_COOLDOWN: float = 30.0  # seconds a reply keeps a record fresh
-    REPORT_TIMEOUT: float = 5.0  # seconds to wait for a report after a command
+    REFRESH_COOLDOWN: float = 30.0
+    REPORT_TIMEOUT: float = 5.0
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize the exchange lock and the device-state mirror."""
@@ -278,7 +320,18 @@ class VerifiedCommandClusterMixin(CustomCluster):
         return None  # pragma: no cover
 
     def _validate_value(self, attr_def: ZCLAttributeDef, value: Any) -> Any:
-        """Validate and normalize ``value``; raise ``ValueError`` if invalid."""
+        """Validate and normalize ``value`` according to ``attr_def``.
+
+        For ``t.Bool`` attributes, accepts ``bool`` or integer ``0``/``1`` and
+        returns a ``bool``. For other attributes, accepts finite whole-number
+        ``int`` or ``float`` (rejecting ``bool``), enforces optional inclusive
+        bounds from ``_bounds_for(attr_def)``, and returns an ``int``.
+
+        Raises:
+            ValueError: If ``value`` has the wrong type, is non-finite or
+                fractional, or falls outside ``_bounds_for(attr_def)``.
+
+        """
         if attr_def.type is t.Bool:
             if isinstance(value, int) and value in (0, 1):
                 return bool(value)
@@ -301,27 +354,38 @@ class VerifiedCommandClusterMixin(CustomCluster):
     ) -> bool:
         """Return True to refuse writing ``desired`` if an unwritten field drifted.
 
-        Drift is checked against the attribute cache at lock entry, so it only
-        catches unreported hardware changes. Defaults to False.
+        Drift is checked against the attribute cache as it was before the
+        pre-write query, so only unreported hardware changes trigger a refusal.
+        Defaults to False.
         """
         return False  # pragma: no cover
 
     # --- Mirror -----------------------------------------------------------------
 
     def _publish(self, attr_id: int, value: Any, force: bool) -> None:
-        """Update the attribute cache; emit an event if the value changed or ``force``."""
+        """Update ``attr_id`` in the attribute cache to ``value``.
+
+        When ``force`` is False, emits an update only if ``value`` differs from
+        the currently cached value; when True, emits unconditionally.
+        """
         if force or self.get(attr_id) != value:
             self._update_attribute(attr_id, value)
 
     def _republish_record(self, record_id: RecordId) -> None:
-        """Re-emit ``record_id`` from the mirror, falling back to the attribute cache if cold."""
+        """Re-emit the last known non-``None`` values for ``record_id`` unconditionally."""
         if not self._mirror.republish(record_id):
             for attr_id in self._fields_for(record_id):
                 if (value := self.get(attr_id)) is not None:
                     self._publish(attr_id, value, True)
 
     def report_received(self, group_id: int, data: bytes) -> None:
-        """Feed an asynchronous device report into the mirror."""
+        """Process an asynchronous raw device report for ``group_id``.
+
+        Args:
+            group_id: Command group identifier for the report.
+            data: Raw report payload bytes, decoded and filtered via ``_decode``.
+
+        """
         self._mirror.observe(self._decode(group_id, data))
 
     # --- Exchange ---------------------------------------------------------------
@@ -334,11 +398,26 @@ class VerifiedCommandClusterMixin(CustomCluster):
         *,
         mark_fresh: bool = False,
     ) -> dict[int, Any]:
-        """Send one frame and return the fields observed after sending.
+        """Send one command frame and return the fields observed after sending.
 
-        Caller must hold ``self._lock``. Raises transport errors,
-        ``_CommandRejectedError``, or ``TimeoutError`` if no qualifying
-        report arrives.
+        Caller must hold ``self._lock``.
+
+        Args:
+            group_id: Command group identifier.
+            payload: Encoded command payload to transmit.
+            keys: Record keys required in the response.
+            mark_fresh: If True, mark all records in ``group_id`` observed
+                after sending as fresh once the exchange succeeds.
+
+        Returns:
+            Merged ``{attr_id: value}`` dict for ``keys``.
+
+        Raises:
+            _CommandRejectedError: If the device rejects the command.
+            TimeoutError: If a TSN-matched reply omits a requested key or no
+                qualifying report arrives within ``REPORT_TIMEOUT``.
+            Exception: Any transport error raised by ``_send``.
+
         """
         start_sequence = self._mirror.sequence
         reply = await self._send(group_id, payload)
@@ -367,9 +446,24 @@ class VerifiedCommandClusterMixin(CustomCluster):
         *,
         fresh: bool = True,
     ) -> dict[int, Any]:
-        """Query ``group_id``; if ``fresh``, mark every record in the reply fresh.
+        """Query ``group_id`` and return the merged fields for ``keys``.
 
-        Caller holds the lock.
+        Caller must hold ``self._lock``.
+
+        Args:
+            group_id: Command group identifier to query.
+            keys: Record keys required in the response.
+            fresh: If True, mark all records in ``group_id`` observed after
+                sending as fresh on success.
+
+        Returns:
+            Merged ``{attr_id: value}`` dict for ``keys``.
+
+        Raises:
+            _CommandRejectedError: If the device rejects the query.
+            TimeoutError: If the reply omits a requested key or times out.
+            Exception: Any transport error raised by ``_send``.
+
         """
         return await self._exchange(
             group_id, self._encode_query(group_id), keys, mark_fresh=fresh
@@ -378,7 +472,18 @@ class VerifiedCommandClusterMixin(CustomCluster):
     # --- Reads ------------------------------------------------------------------
 
     async def _refresh(self, record_ids: set[RecordId]) -> set[RecordId]:
-        """Query each group that still has a stale record in ``record_ids``, returning failed records."""
+        """Query groups for any record in ``record_ids`` that is still stale.
+
+        Records confirmed while waiting for the lock are skipped. Errors are
+        logged and caught per group rather than raised.
+
+        Args:
+            record_ids: Records that need a fresh value from the device.
+
+        Returns:
+            The subset of ``record_ids`` whose group query failed.
+
+        """
         failed_record_ids: set[RecordId] = set()
         async with self._lock:
             stale_by_group: dict[int, set[int]] = {}
@@ -406,18 +511,32 @@ class VerifiedCommandClusterMixin(CustomCluster):
         manufacturer: int | UndefinedType | None = UNDEFINED,
         **kwargs: Any,
     ) -> Any:
-        """Read attributes, querying stale virtual records and delegating others.
+        """Read attributes, refreshing stale virtual records and delegating others.
 
-        Virtual attributes are served from the cache after querying records not
-        confirmed within ``REFRESH_COOLDOWN`` (intentional cooldown to avoid
-        redundant group queries during init; skipped with ``only_cache``, or
-        with ``allow_cache`` when every requested value is cached). When a
-        query fails with ``allow_cache=False``, or a requested virtual
-        attribute has never been reported (and ``only_cache=False``), it is
-        reported in ``failure`` with ``Status.FAILURE``. Unknown attributes
-        raise ``KeyError`` before any I/O; standard attributes are forwarded
-        to ``super()``.
+        Args:
+            attributes: Attribute IDs, names, or definitions to read.
+            allow_cache: If True, serve cached virtual attributes without
+                re-querying even if their freshness cooldown expired.
+            only_cache: If True, return cached values without sending any
+                commands; uncached virtual attributes are omitted from both
+                return dicts.
+            manufacturer: Optional manufacturer code passed to attribute lookup
+                and ``super().read_attributes()``.
+            **kwargs: Extra keyword arguments forwarded to
+                ``super().read_attributes()`` for standard attributes.
+
+        Returns:
+            A ``(success, failure)`` tuple matching zigpy's
+            ``Cluster.read_attributes()`` contract. Virtual attributes whose
+            refresh fails (with ``allow_cache=False``) or that have never been
+            reported (with ``only_cache=False``) map to ``Status.FAILURE`` in
+            ``failure``.
+
+        Raises:
+            KeyError: If any attribute cannot be resolved (raised before I/O).
+
         """
+        # REFRESH_COOLDOWN avoids redundant group queries during ZHA init.
         virtual: list[
             tuple[int | str | ZCLAttributeDef, ZCLAttributeDef, RecordId]
         ] = []
@@ -466,12 +585,25 @@ class VerifiedCommandClusterMixin(CustomCluster):
     # --- Writes -----------------------------------------------------------------
 
     async def _write_record(self, record_id: RecordId, desired: dict[int, Any]) -> None:
-        """Write ``desired`` fields of ``record_id`` and confirm them on the device.
+        """Write ``desired`` fields of ``record_id`` and verify the resulting report.
 
-        Raises ``ValueError`` if the record is incomplete, a guarded companion
-        drifted, or the device reports different values afterwards; raises
-        ``_CommandRejectedError``, transport errors, or ``TimeoutError`` if
-        the device rejects the command or can't be reached.
+        Marks ``record_id`` stale while in flight, fresh on confirmed success
+        (including no-op writes), and leaves it stale on mismatch or
+        indeterminate failure.
+
+        Args:
+            record_id: Target record to write.
+            desired: Mapping of ``{attr_id: validated_value}`` to apply.
+
+        Raises:
+            ValueError: If the pre-write record is incomplete, a guarded
+                companion drifted, or the post-write report disagrees with the
+                target values.
+            _CommandRejectedError: If the device rejects the pre-write query
+                or write command.
+            TimeoutError: If no complete post-write report is obtained.
+            Exception: Any transport error from the pre-write query.
+
         """
         group_id, key = record_id
         field_ids = self._fields_for(record_id)
@@ -544,15 +676,29 @@ class VerifiedCommandClusterMixin(CustomCluster):
         manufacturer: int | UndefinedType | None = UNDEFINED,
         **kwargs: Any,
     ) -> list[list[foundation.WriteAttributesStatusRecord]]:
-        """Write attributes; virtual fields of one record are written as one frame.
+        """Write attributes; fields sharing a virtual record are written as one frame.
 
-        Each virtual record write is validated, verified, and reported as
-        ``SUCCESS`` or ``FAILURE`` per attribute. Standard attributes are
-        forwarded to ``super()``.
+        Args:
+            attributes: Mapping of attribute IDs, names, or definitions to
+                values to write.
+            manufacturer: Optional manufacturer code passed to attribute lookup
+                and ``super().write_attributes()``.
+            **kwargs: Extra keyword arguments forwarded to
+                ``super().write_attributes()`` for standard attributes.
+
+        Returns:
+            A single-element list containing ``WriteAttributesStatusRecord``
+            entries matching zigpy's ``Cluster.write_attributes()`` contract,
+            with ``Status.SUCCESS`` or ``Status.FAILURE`` per virtual
+            attribute.
+
+        Raises:
+            KeyError: If any attribute cannot be resolved (raised before I/O).
+
         """
         status_records: list[foundation.WriteAttributesStatusRecord] = []
         remote: dict[str | int | foundation.ZCLAttributeDef, Any] = {}
-        by_record: dict[RecordId, list[tuple[ZCLAttributeDef, Any]]] = {}
+        writes_by_record: dict[RecordId, list[tuple[ZCLAttributeDef, Any]]] = {}
 
         for attribute, value in attributes.items():
             attr_def = self.find_attribute(attribute, manufacturer_code=manufacturer)
@@ -560,9 +706,9 @@ class VerifiedCommandClusterMixin(CustomCluster):
             if record_id is None:
                 remote[attribute] = value
             else:
-                by_record.setdefault(record_id, []).append((attr_def, value))
+                writes_by_record.setdefault(record_id, []).append((attr_def, value))
 
-        for record_id, attribute_writes in by_record.items():
+        for record_id, attribute_writes in writes_by_record.items():
             status = foundation.Status.SUCCESS
             try:
                 desired = {
@@ -611,12 +757,31 @@ class _WireSetting(NamedTuple):
 
 
 def encode_record(setting_id: int, enabled: bool, threshold: int) -> bytes:
-    """Build the 4-byte record that writes one setting."""
+    """Encode one protection setting as a 4-byte wire record.
+
+    Args:
+        setting_id: Wire setting identifier (0..255).
+        enabled: Whether the protection is enabled.
+        threshold: Unsigned 16-bit big-endian threshold value (0..65535).
+
+    Returns:
+        A 4-byte payload ``[setting_id, enabled, threshold_hi, threshold_lo]``.
+
+    """
     return bytes([setting_id, enabled]) + threshold.to_bytes(2, "big")
 
 
 def decode_records(data: bytes) -> Iterator[tuple[int, bool, int]]:
-    """Yield (setting_id, enabled, threshold) for each 4-byte record in a report."""
+    """Decode consecutive 4-byte protection records from ``data``.
+
+    Args:
+        data: Raw report payload bytes. Any trailing bytes shorter than one
+            4-byte record are ignored (and logged at debug level).
+
+    Yields:
+        ``(setting_id, enabled, threshold)`` tuples for each complete record.
+
+    """
     if len(data) % 4 != 0:
         _LOGGER.debug(
             "Tongou breaker report has %d trailing byte(s): %s",
@@ -769,7 +934,17 @@ class TongouProtectionCluster(
         )
 
     async def _send(self, group_id: int, payload: bytes) -> bytes | None:
-        """Send a settings command; return the TSN-matched settings report, if any."""
+        """Send a settings command for ``group_id`` with raw ``payload``.
+
+        Returns:
+            Raw report payload bytes if the device replied with a TSN-matched
+            settings report, otherwise ``None``.
+
+        Raises:
+            _CommandRejectedError: If the device replied with a non-``SUCCESS``
+                ZCL ``DefaultResponse``.
+
+        """
         reply = await self.command(group_id, payload)
         if isinstance(reply, self.client_commands[group_id].schema):
             return bytes(reply.data)
@@ -783,14 +958,16 @@ class TongouProtectionCluster(
         return None
 
     def _bounds_for(self, attr_def: ZCLAttributeDef) -> tuple[int, int] | None:
-        """Return (min_value, max_value) for threshold attributes."""
-        setting = self._BY_ATTR_ID[attr_def.id]
+        """Return inclusive ``(min_value, max_value)`` for threshold attributes, else ``None``."""
+        setting = self._BY_ATTR_ID.get(attr_def.id)
+        if setting is None or attr_def.id != setting.threshold_attr.id:
+            return None
         return (setting.min_value, setting.max_value)
 
     def _require_unchanged_companions(
         self, record_id: RecordId, desired: dict[int, Any]
     ) -> bool:
-        """Refuse enabling a protection whose threshold changed on the device."""
+        """Return True when ``desired`` sets ``record_id``'s enabled flag to True."""
         setting = self._BY_SETTING_ID[record_id[1]]
         return desired.get(setting.enabled_attr.id) is True
 
@@ -801,7 +978,15 @@ class TongouProtectionCluster(
         *,
         dst_addressing: t.AddrMode | None = None,
     ) -> None:
-        """Feed incoming settings reports into the mirror."""
+        """Handle incoming cluster commands, recording settings reports.
+
+        Args:
+            hdr: Decoded ZCL header of the incoming frame.
+            args: Decoded command payload arguments.
+            dst_addressing: Optional ZCL destination addressing mode forwarded
+                to ``super().handle_cluster_request()``.
+
+        """
         # Queue zigpy's DefaultResponse ACK before waking any waiting exchange.
         super().handle_cluster_request(hdr, args, dst_addressing=dst_addressing)
         if hdr.command_id in (

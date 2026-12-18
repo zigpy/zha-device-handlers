@@ -288,6 +288,14 @@ async def test_write_validation_rejects_bad_types_and_ranges(breaker_device):
     assert cmd_mock.call_count == 0
     with pytest.raises(ValueError):
         cluster._validate_value(cluster.AttributeDefs.over_current_threshold, 10**400)
+    assert cluster._bounds_for(cluster.AttributeDefs.over_current_threshold) == (1, 82)
+    assert cluster._bounds_for(cluster.AttributeDefs.over_current_enabled) is None
+    assert (
+        cluster._bounds_for(
+            TuyaZBExternalSwitchTypeCluster.AttributeDefs.external_switch_type
+        )
+        is None
+    )
 
 
 async def test_write_rejection_and_readback_recovery(breaker_device, monkeypatch):
