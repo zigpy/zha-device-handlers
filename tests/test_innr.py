@@ -37,8 +37,8 @@ zhaquirks.setup()
 # firmware version that fixed the metering divisor bug (max_version is exclusive)
 SP240_DIVISOR_FIX_FW_VERSION = 0x191B3685
 
-# the SP 242 (UK) uses the SP 240 quirk
-SP240_MODELS = ["SP 240", "SP 242"]
+# the SP 242 (UK), SP 244 (US) and OSP 240 (outdoor) use the SP 240 quirk
+SP240_MODELS = ["SP 240", "SP 242", "SP 244", "OSP 240"]
 
 
 @pytest.mark.parametrize("model", SP240_MODELS)
