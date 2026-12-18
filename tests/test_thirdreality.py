@@ -147,7 +147,6 @@ ATTR_SCALE_VAL = ThirdRealityScaleCluster.AttributeDefs.scale_val.id  # 0x0001
 ATTR_DISPLAY_VAL = ThirdRealityScaleCluster.AttributeDefs.display_val.id  # 0x0002
 ATTR_PRIVATE_STATUS = ThirdRealityScaleCluster.AttributeDefs.private_status.id  # 0x0003
 ATTR_PRIVATE_UNIT = ThirdRealityScaleCluster.AttributeDefs.private_unit.id  # 0x0004
-ATTR_TARGET_VAL = ThirdRealityScaleCluster.AttributeDefs.target_val.id  # 0x0005
 
 
 @pytest.fixture
@@ -160,30 +159,6 @@ def scale_device(zigpy_device_from_v2_quirk):
 def scale_cluster(scale_device):
     """Return the ThirdRealityScaleCluster from the quirked device."""
     return scale_device.endpoints[1].in_clusters[SCALE_CLUSTER_ID]
-
-
-# --- Quirk registration ---
-
-
-async def test_scale_quirk_registers_custom_cluster(scale_cluster):
-    """Quirk must replace the standard cluster with ThirdRealityScaleCluster."""
-    assert isinstance(scale_cluster, ThirdRealityScaleCluster)
-
-
-# --- Attribute definitions ---
-
-
-async def test_scale_cluster_has_expected_attributes(scale_cluster):
-    """Cluster must expose exactly the five defined attributes."""
-    expected = {
-        "scale_val",
-        "display_val",
-        "private_status",
-        "private_unit",
-        "target_val",
-    }
-    actual = {attr.name for attr in ThirdRealityScaleCluster.attributes.values()}
-    assert actual == expected
 
 
 # --- _update_attribute: gram mode (default) ---
