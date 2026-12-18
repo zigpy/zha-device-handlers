@@ -2499,9 +2499,6 @@ class CustomSonoffCluster(CustomCluster):
             _sonoff_trvzbl_load_cached_schedule(self)
             LOGGER.info("TRV-ZBL schedule group activated: active=%s", active_num)
 
-        thermostat_cluster = getattr(self.endpoint, "in_clusters", {}).get(
-            SonoffThermostat.cluster_id
-        )
 
         found_panel_target, written_panel_target = _sonoff_trvzbl_pop(
             remaining_attributes, defs.panel_linkage_target_temperature
@@ -2583,6 +2580,7 @@ class CustomSonoffCluster(CustomCluster):
                     int(written_remote_temp),
                 )
                 self._sonoff_trvzbl_remote_sample_time = time.monotonic()
+
 
         editor_defs = [defs.schedule_editor_day, defs.schedule_editor_period_count]
         for period in range(1, SONOFF_TRVZBL_SCHEDULE_EDITOR_MAX_PERIODS + 1):

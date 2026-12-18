@@ -37,18 +37,15 @@ class FakeValve:
         )
         return [[foundation.WriteAttributesStatusRecord(status, 0)]]
 
-
 def _writes(valve):
     """Return recorded writes without their cluster and keyword metadata."""
     return [(cluster_id, attributes) for cluster_id, attributes, _ in valve.writes]
-
 
 def _linkage_value(valve):
     """Return the payload written to the remote-attribute linkage attribute."""
     assert len(valve.writes) == 1
     attributes = valve.writes[0][1]
     return attributes[SONOFF.remote_attribute_linkage.name]
-
 
 @pytest.fixture
 def valve():
@@ -61,7 +58,6 @@ def valve():
         side_effect=fake.write,
     ):
         yield fake
-
 
 @pytest.fixture
 async def clusters(zigpy_device_from_v2_quirk, valve):
@@ -83,7 +79,6 @@ async def clusters(zigpy_device_from_v2_quirk, valve):
     yield private, thermostat
 
     private.sonoff_trvzbl_cancel_tasks()
-
 
 @pytest.mark.parametrize(
     ("mode", "duration", "message"),
@@ -108,7 +103,6 @@ async def test_temporary_mode_duration_validation(
         )
 
     assert valve.writes == []
-
 
 @pytest.mark.parametrize(
     ("mode", "duration"),
@@ -138,7 +132,6 @@ async def test_temporary_mode_duration_accepts_limits(clusters, valve, mode, dur
         )
     ]
 
-
 async def test_schedule_group_activation_updates_device_and_editor_cache(
     clusters, valve
 ):
@@ -164,7 +157,6 @@ async def test_schedule_group_activation_updates_device_and_editor_cache(
     assert private._sonoff_trvzbl_editor_revision == 1
     load_schedule.assert_called_once_with(private)
 
-
 async def test_schedule_group_activation_rejects_unknown_group(clusters, valve):
     """Reject group values outside the three supported schedule groups."""
     private, _ = clusters
@@ -173,7 +165,6 @@ async def test_schedule_group_activation_rejects_unknown_group(clusters, valve):
         await private.write_attributes({SONOFF.schedule_editor_group.name: 3})
 
     assert valve.writes == []
-
 
 async def test_schedule_group_activation_keeps_cache_when_device_rejects_write(
     clusters, valve
@@ -194,7 +185,6 @@ async def test_schedule_group_activation_keeps_cache_when_device_rejects_write(
     assert private.get(SONOFF.weekly_schedule_active_num.id) is None
     assert private._sonoff_trvzbl_editor_revision == 0
     load_schedule.assert_not_called()
-
 
 @pytest.mark.parametrize(
     ("write_target", "enabled", "cached_target", "expected"),
@@ -231,7 +221,6 @@ async def test_panel_linkage_attribute_writes(
     if expected[1] is not None:
         assert private.get(SONOFF.panel_linkage_target_temperature.id) == expected[1]
 
-
 async def test_panel_linkage_rejection_does_not_update_cache(clusters, valve):
     """Keep the old linkage cache when the device rejects a panel-linkage write."""
     private, _ = clusters
@@ -244,7 +233,6 @@ async def test_panel_linkage_rejection_does_not_update_cache(clusters, valve):
     assert result[0][0].status == foundation.Status.FAILURE
     assert private.get(SONOFF.remote_attribute_linkage.id) is None
     assert private.get(SONOFF.panel_linkage_enabled.id) is None
-
 
 @pytest.mark.parametrize(
     ("enabled", "temperature", "cached_temperature", "sample_age", "expected"),
@@ -280,7 +268,6 @@ async def test_external_temperature_sensor_toggle(
     if expected[1] is not None:
         assert private.get(SONOFF.external_temperature_input.id) == expected[1]
 
-
 async def test_external_temperature_input_is_cached_when_sensor_is_disabled(
     clusters, valve
 ):
@@ -293,7 +280,6 @@ async def test_external_temperature_input_is_cached_when_sensor_is_disabled(
     assert private.get(SONOFF.external_temperature_input.id) == 2175
     assert private._sonoff_trvzbl_remote_sample_time is not None
 
-
 async def test_external_temperature_input_is_sent_when_sensor_is_enabled(
     clusters, valve
 ):
@@ -305,7 +291,6 @@ async def test_external_temperature_input_is_sent_when_sensor_is_enabled(
 
     payload = _linkage_value(valve)
     assert trvzbl._sonoff_trvzbl_decode_remote_temperature(payload) == (True, 2175)
-
 
 async def test_external_temperature_rejection_does_not_update_linkage_cache(
     clusters, valve
@@ -325,7 +310,6 @@ async def test_external_temperature_rejection_does_not_update_linkage_cache(
     assert private.get(SONOFF.remote_attribute_linkage.id) is None
     assert private.get(SONOFF.external_temperature_sensor.id) is None
 
-
 async def test_local_temperature_calibration_is_written_directly_to_thermostat(
     clusters, valve
 ):
@@ -344,7 +328,6 @@ async def test_local_temperature_calibration_is_written_directly_to_thermostat(
         )
     ]
     assert valve.writes[0][2] == {"manufacturer": 0x1234}
-
 
 async def test_local_temperature_calibration_rejection_is_reported(clusters, valve):
     """Report a rejected calibration write through the standard cluster."""
@@ -387,7 +370,6 @@ async def test_schedule_editor_invalid_day_uses_today(clusters, valve, invalid_d
     load_schedule.assert_called_once_with(private)
     assert valve.writes == []
 
-
 async def test_schedule_editor_period_time_updates_revision_and_dirty_state(
     clusters, valve
 ):
@@ -402,7 +384,6 @@ async def test_schedule_editor_period_time_updates_revision_and_dirty_state(
     assert private._sonoff_trvzbl_editor_dirty is True
     assert valve.writes == []
 
-
 async def test_schedule_editor_invalid_period_time_restores_old_value(clusters, valve):
     """Roll back an invalid time slot without changing the editor revision."""
     private, _ = clusters
@@ -416,7 +397,6 @@ async def test_schedule_editor_invalid_period_time_restores_old_value(clusters, 
     assert private._sonoff_trvzbl_editor_revision == 0
     assert private._sonoff_trvzbl_editor_dirty is False
     assert valve.writes == []
-
 
 async def test_schedule_editor_period_count_and_temperature_are_local(clusters, valve):
     """Cache editor-only values and mark the schedule dirty without radio writes."""
@@ -435,7 +415,6 @@ async def test_schedule_editor_period_count_and_temperature_are_local(clusters, 
     assert private._sonoff_trvzbl_editor_dirty is True
     assert valve.writes == []
 
-
 async def test_none_temporary_mode_is_only_updated_locally(clusters, valve):
     """Consume the unsupported 0xFF mode locally instead of writing it to firmware."""
     private, _ = clusters
@@ -446,7 +425,6 @@ async def test_none_temporary_mode_is_only_updated_locally(clusters, valve):
 
     assert valve.writes == []
     assert private.get(SONOFF.temporary_mode.id) == SonoffTemporaryMode.None_
-
 
 async def test_raw_remote_linkage_write_is_forwarded_and_mirrored(clusters, valve):
     """Forward a raw linkage frame and update its decoded virtual attributes."""
@@ -465,7 +443,6 @@ async def test_raw_remote_linkage_write_is_forwarded_and_mirrored(clusters, valv
     assert private.get(SONOFF.external_temperature_sensor.id) is True
     assert private.get(SONOFF.external_temperature_input.id) == 2000
 
-
 async def test_raw_remote_linkage_rejection_does_not_update_cache(clusters, valve):
     """Do not mirror a raw linkage frame when its write is rejected."""
     private, _ = clusters
@@ -479,7 +456,6 @@ async def test_raw_remote_linkage_rejection_does_not_update_cache(clusters, valv
     assert result[0][0].status == foundation.Status.FAILURE
     assert private.get(SONOFF.remote_attribute_linkage.id) is None
     assert private.get(SONOFF.external_temperature_sensor.id) is None
-
 
 async def test_generic_device_attribute_write_is_forwarded(clusters, valve):
     """Forward unrelated device-backed attributes unchanged to the private cluster."""
