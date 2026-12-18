@@ -2,14 +2,10 @@
 
 from typing import Final
 
-from zha.application.platforms.sensor.device_class import (
-    SensorDeviceClass,
-    SensorStateClass,
-)
 import zigpy.types as t
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
-from zhaquirks.builder import QuirkBuilder
+from zhaquirks.builder import QuirkBuilder, SensorDeviceClass, SensorStateClass
 from zhaquirks.clusters import CustomCluster
 
 
