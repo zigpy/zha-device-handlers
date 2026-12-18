@@ -419,9 +419,38 @@ base_avatto_quirk = (
 
 (
     base_avatto_quirk.clone()
-    .applies_to("_TZE204_lzriup1j", "TS0601")
     .applies_to("_TZE204_gops3slb", "TS0601")
     .applies_to("_TZE284_aaeaifez", "TS0601")
+    .tuya_enum(
+        dp_id=4,
+        attribute_name="preset_mode",
+        enum_class=PresetModeV02,
+        translation_key="preset_mode",
+        fallback_name="Preset mode",
+    )
+    .tuya_enum(
+        dp_id=104,
+        attribute_name="working_day",
+        enum_class=WorkingDayV02,
+        translation_key="working_day",
+        fallback_name="Working day",
+    )
+    .add_to_registry(replacement_cluster=NoManufTimeNoVersionRespTuyaMCUCluster)
+)
+
+
+# Avatto ZWT100, "_TZE204_lzriup1j" (M4-MB-WIFI-V1 board): same as the clone above,
+# plus the beeper on DP105, verified on hardware - the panel's option 8 toggles it
+# and the switch follows. Split out because DP105 is untested on the siblings.
+(
+    base_avatto_quirk.clone()
+    .applies_to("_TZE204_lzriup1j", "TS0601")
+    .tuya_switch(
+        dp_id=105,
+        attribute_name="sound_enabled",
+        translation_key="sound_enabled",
+        fallback_name="Sound enabled",
+    )
     .tuya_enum(
         dp_id=4,
         attribute_name="preset_mode",
