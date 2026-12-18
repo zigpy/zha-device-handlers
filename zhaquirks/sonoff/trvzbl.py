@@ -76,6 +76,26 @@ def _sonoff_trvzbl_success_result() -> list[
     return [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
 
 
+def _sonoff_trvzbl_merge_write_results(*result_groups):
+    """Merge write results into one status list, with failures first."""
+
+    combined_results = [
+        record
+        for result_group in result_groups
+        for status_group in result_group
+        for record in status_group
+    ]
+    if not combined_results:
+        return _sonoff_trvzbl_success_result()
+
+    return [
+        sorted(
+            combined_results,
+            key=lambda record: record.status == foundation.Status.SUCCESS,
+        )
+    ]
+
+
 def _sonoff_trvzbl_pop(attributes, attr_def):
     """Pop an attribute given by name or id; return (found, value)."""
 
@@ -2646,19 +2666,9 @@ class CustomSonoffCluster(CustomCluster):
                 self._update_attribute(
                     defs.remote_attribute_linkage.id, raw_linkage_value
                 )
-            combined_results = [
-                record
-                for status_group in results + write_result
-                for record in status_group
-            ]
-            return [
-                sorted(
-                    combined_results,
-                    key=lambda record: record.status == foundation.Status.SUCCESS,
-                )
-            ]
+            return _sonoff_trvzbl_merge_write_results(results, write_result)
 
-        return results if results else _sonoff_trvzbl_success_result()
+        return _sonoff_trvzbl_merge_write_results(results)
 
     def handle_cluster_request(self, hdr, args, *super_args, **kwargs):
         """Log decoded private schedule responses."""

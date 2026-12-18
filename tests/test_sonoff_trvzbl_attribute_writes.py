@@ -232,6 +232,25 @@ async def test_panel_linkage_attribute_writes(
         assert private.get(SONOFF.panel_linkage_target_temperature.id) == expected[1]
 
 
+async def test_quirk_managed_write_reports_later_failure(clusters, valve):
+    """Report a panel-linkage failure after a successful schedule-group write."""
+    private, _ = clusters
+    valve.rejected.add(SONOFF.remote_attribute_linkage.name)
+
+    result = await private.write_attributes(
+        {
+            SONOFF.schedule_editor_group.name: 1,
+            SONOFF.panel_linkage_enabled.name: True,
+        }
+    )
+
+    assert [record.status for records in result for record in records] == [
+        foundation.Status.FAILURE,
+        foundation.Status.SUCCESS,
+    ]
+    assert not trvzbl._sonoff_trvzbl_write_succeeded(result)
+
+
 async def test_panel_linkage_rejection_does_not_update_cache(clusters, valve):
     """Keep the old linkage cache when the device rejects a panel-linkage write."""
     private, _ = clusters
