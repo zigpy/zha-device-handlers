@@ -1,9 +1,10 @@
 """Device handler for loratap TS130F smart curtain switch."""
 
-from typing import Final
+from typing import Any, Final
 
 from zigpy.profiles import zgp, zha
 import zigpy.types as t
+from zigpy.zcl import foundation
 from zigpy.zcl.clusters.closures import WindowCovering
 from zigpy.zcl.clusters.general import (
     Basic,
@@ -70,21 +71,28 @@ class TuyaCoveringCluster(CustomCluster, WindowCovering):
         super()._update_attribute(attrid, value)
 
     async def command(
-        self, command_id, *args, manufacturer=None, expect_reply=True, tsn=None
+        self,
+        command_id: foundation.GeneralCommand | int | t.uint8_t,
+        *args,
+        manufacturer: int | t.uint16_t | None = None,
+        expect_reply: bool = True,
+        tsn: int | t.uint8_t | None = None,
+        **kwargs: Any,
     ):
         """Override default command to invert percent lift value."""
         if command_id == CMD_GO_TO_LIFT_PERCENTAGE:
-            percent = args[0]
             # Invert the percentage value (cf https://github.com/dresden-elektronik/deconz-rest-plugin/issues/3757)
-            percent = 100 - percent
-            v = (percent,)
-            return await super().command(command_id, *v)
+            if args:
+                args = (100 - args[0], *args[1:])
+            elif "percentage_lift_value" in kwargs:
+                kwargs["percentage_lift_value"] = 100 - kwargs["percentage_lift_value"]
         return await super().command(
             command_id,
             *args,
             manufacturer=manufacturer,
             expect_reply=expect_reply,
             tsn=tsn,
+            **kwargs,
         )
 
 
