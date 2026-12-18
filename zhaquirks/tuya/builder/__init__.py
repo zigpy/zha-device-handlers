@@ -227,6 +227,7 @@ class TuyaQuirkBuilder(QuirkBuilder):
         assert caller is not None
         self.quirk_file = pathlib.Path(caller.f_code.co_filename)
         self.quirk_file_line = caller.f_lineno
+        self.quirk_module = caller.f_globals["__name__"]
 
     def _tuya_battery(
         self,
