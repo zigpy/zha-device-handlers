@@ -14,7 +14,33 @@ zhaquirks.setup()
     [
         (b"\t0\x02\x00\xd3\x06\x00\x00\x08\tn\x00\nA\x00\x01\xa6", "", 422, 2625, 2414),
         (b"\t2\x02\x00Z\x06\x00\x00\x08\ts\x00\n9\x00\x01\xa5", "", 421, 2617, 2419),
-        (b"\t2\x02\x00Z\x06\x00\x00\x08\ts\x00\n9\x00\x91\xa5", "", -2037, 2617, 2419),
+        # Offset-encoded negative power carries 0x99 in the top byte
+        (b"\t2\x02\x00Z\x06\x00\x00\x08\ts\x00\n9\x99\x91\xa5", "", -2037, 2617, 2419),
+        # Captured _TZE200_nslr42tt frames (Koenkk/zigbee-herdsman-converters#13544)
+        (
+            b"\t2\x02\x00Z\x06\x00\x00\x08\x09&\x00\x00\x1d\xff\xff\xf7",
+            "",
+            -9,
+            29,
+            2342,
+        ),
+        (
+            b"\t2\x02\x00Z\x06\x00\x00\x08\x09$\x00\x00\x17\xff\xff\xf8",
+            "",
+            -8,
+            23,
+            2340,
+        ),
+        # Offset-encoded power below -6554 W needs all 3 power bytes
+        (b"\t2\x02\x00Z\x06\x00\x00\x08\x09&\x00\x00\x92\x99~B", "", -7000, 146, 2342),
+        # Current above 65.535 A needs all 3 current bytes
+        (
+            b"\t2\x02\x00Z\x06\x00\x00\x08\x04\xac\x01\x0c\xaf\x00 \x18",
+            "",
+            8216,
+            68783,
+            1196,
+        ),
         (
             b"\t0\x02\x00\xd3\x07\x00\x00\x08\tn\x00\nA\x00\x01\xa6",
             "_ph_b",
