@@ -57,13 +57,17 @@ async def test_schedule_apply_sends_payload_and_waits_for_matching_ack(
     cluster = _make_schedule_cluster(zigpy_device_from_v2_quirk)
     _mark_editor_loaded(cluster)
     cluster._sonoff_trvzbl_editor_dirty = True
+    expected_payload = trvzbl._sonoff_trvzbl_build_editor_payload(cluster)[0]
     send = mock.AsyncMock()
     monkeypatch.setattr(cluster, "schedule_group_raw", send)
 
     apply_task = asyncio.create_task(cluster.schedule_apply())
     await asyncio.sleep(0)
 
-    send.assert_awaited_once()
+    send.assert_awaited_once_with(
+        data=expected_payload,
+        expect_reply=False,
+    )
     pending = cluster._sonoff_trvzbl_pending_apply
     assert pending is not None
     assert pending["active_num"] == 2

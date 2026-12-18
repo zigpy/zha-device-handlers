@@ -280,17 +280,68 @@ async def test_setpoint_is_blocked_during_boost(clusters, valve):
     assert valve.writes == []
 
 
-async def test_setpoint_is_blocked_when_the_mode_is_unknown(clusters, valve):
-    """Refuse a setpoint change when the mode cannot be read."""
+async def test_setpoint_is_written_when_the_mode_is_unknown(clusters, valve):
+    """Allow a setpoint change when the temporary mode cannot be verified."""
     _, thermostat = clusters
     valve.values.clear()
 
-    with pytest.raises(ValueError, match="cannot verify"):
-        await thermostat.write_attributes(
-            {THERMOSTAT.occupied_heating_setpoint.name: 2200}
-        )
+    await thermostat.write_attributes(
+        {THERMOSTAT.occupied_heating_setpoint.name: 2200}
+    )
 
-    assert valve.writes == []
+    assert valve.writes == [
+        {THERMOSTAT.occupied_heating_setpoint.name: 2200}
+    ]
+
+
+async def test_pending_timer_selection_survives_setpoint_mode_read(
+    clusters, valve
+):
+    """Keep the pending Timer selection when a setpoint write reads 0x6014."""
+    private, thermostat = clusters
+    await _select(private, SonoffTemporaryModeEditor.Timer)
+
+    # The thermostat setpoint write verifies the current temporary mode.
+    await thermostat.write_attributes(
+        {THERMOSTAT.occupied_heating_setpoint.name: 2200}
+    )
+
+    assert (
+        private.get(SONOFF.temporary_mode_editor_mode.name)
+        == SonoffTemporaryModeEditor.Timer
+    )
+
+    await private.temporary_mode_apply()
+
+    assert valve.writes[-1] == {
+        SONOFF.temporary_mode.name: SonoffTemporaryMode.Timer
+    }
+    assert (
+        private.get(SONOFF.temporary_mode_editor_mode.name)
+        == SonoffTemporaryModeEditor.Timer
+    )
+    assert not private._sonoff_trvzbl_temporary_mode_editor_dirty
+
+
+async def test_failed_temporary_mode_apply_keeps_editor_draft(clusters, valve):
+    """Keep the pending editor selection after a device rejects Apply."""
+    private, _ = clusters
+    valve.rejected.add(SONOFF.temporary_mode.name)
+    await _select(private, SonoffTemporaryModeEditor.Timer)
+
+    with pytest.raises(ValueError, match="rejected"):
+        await private.temporary_mode_apply()
+
+    assert private._sonoff_trvzbl_temporary_mode_editor_dirty
+
+    # A subsequent device read must not replace the pending editor selection.
+    await private.read_attributes(
+        [SONOFF.temporary_mode.name], allow_cache=False
+    )
+    assert (
+        private.get(SONOFF.temporary_mode_editor_mode.name)
+        == SonoffTemporaryModeEditor.Timer
+    )
 
 
 async def test_setpoint_is_written_outside_boost(clusters, valve):

@@ -349,24 +349,28 @@ async def test_is_boost_active_refreshes_stale_mode(
     assert private._sonoff_trvzbl_mode_verified_at == 500.0
 
 
-async def test_is_boost_active_wraps_read_exception(clusters, monkeypatch):
-    """Raise a clear verification error when the mode read itself fails."""
+async def test_is_boost_active_returns_unknown_on_read_exception(
+    clusters, monkeypatch, caplog
+):
+    """Return an unknown state when the mode read itself fails."""
     private, _ = clusters
     read = mock.AsyncMock(side_effect=RuntimeError("radio unavailable"))
     monkeypatch.setattr(private, "read_attributes", read)
 
-    with pytest.raises(ValueError, match="cannot verify whether Boost mode is active"):
-        await private.sonoff_trvzbl_is_boost_active()
+    assert await private.sonoff_trvzbl_is_boost_active() is None
+    assert "radio unavailable" in caplog.text
 
 
-async def test_is_boost_active_rejects_missing_read_value(clusters, monkeypatch):
-    """Do not guess whether Boost is active when the device returns no value."""
+async def test_is_boost_active_returns_unknown_on_missing_read_value(
+    clusters, monkeypatch, caplog
+):
+    """Return an unknown state when the device returns no value."""
     private, _ = clusters
     read = mock.AsyncMock(return_value=({}, {}))
     monkeypatch.setattr(private, "read_attributes", read)
 
-    with pytest.raises(ValueError, match="no value"):
-        await private.sonoff_trvzbl_is_boost_active()
+    assert await private.sonoff_trvzbl_is_boost_active() is None
+    assert "read returned no value" in caplog.text
 
 
 async def test_capture_pre_temporary_state_keeps_cached_state_on_mode_read_error(
@@ -504,13 +508,15 @@ async def test_capture_pre_temporary_state_handles_thermostat_read_error(
     assert "pre-temporary state read failed" in caplog.text
 
 
-async def test_thermostat_boost_check_requires_private_cluster(clusters):
-    """Require the private cluster before attempting to verify Boost state."""
+async def test_thermostat_boost_check_returns_unknown_without_private_cluster(
+    clusters, caplog
+):
+    """Return an unknown state when the private cluster is unavailable."""
     _, thermostat = clusters
     thermostat.endpoint.in_clusters.pop(CustomSonoffCluster.cluster_id)
 
-    with pytest.raises(ValueError, match="private cluster 0xFC11 is not available"):
-        await thermostat._is_boost_mode_active()
+    assert await thermostat._is_boost_mode_active() is None
+    assert "private cluster 0xFC11 is not available" in caplog.text
 
 
 async def test_send_setpoint_signal_uses_cached_setpoint(clusters):

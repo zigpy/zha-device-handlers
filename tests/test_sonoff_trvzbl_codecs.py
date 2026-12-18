@@ -236,51 +236,23 @@ def test_attribute_lookup_helpers():
     assert not trvzbl._sonoff_trvzbl_mode_in(None, (0,))
 
 
-@pytest.mark.parametrize(
-    ("entity", "replaced"),
-    [
-        (
-            SimpleNamespace(
-                unique_id_suffix="local_temperature_calibration", cluster_id=None
-            ),
-            True,
-        ),
-        (SimpleNamespace(translation_key="min_heat_setpoint_limit"), True),
-        (SimpleNamespace(fallback_name="Max heat setpoint limit"), True),
-        (SimpleNamespace(translation_key="local_temperature_offset"), False),
-        (SimpleNamespace(), False),
-        (
-            SimpleNamespace(
-                unique_id_suffix="local_temperature_calibration",
-                cluster_id=trvzbl.SonoffThermostat.cluster_id,
-            ),
-            True,
-        ),
-        (
-            SimpleNamespace(
-                unique_id_suffix="local_temperature_calibration",
-                cluster_id=trvzbl.CustomSonoffCluster.cluster_id,
-            ),
-            False,
-        ),
-        (
-            SimpleNamespace(
-                translation_key="max_heat_setpoint_limit",
-                cluster=SimpleNamespace(cluster_id=trvzbl.SonoffThermostat.cluster_id),
-            ),
-            True,
-        ),
-        (
-            SimpleNamespace(
-                translation_key="min_heat_setpoint_limit",
-                cluster=SimpleNamespace(
-                    cluster_id=trvzbl.CustomSonoffCluster.cluster_id
-                ),
-            ),
-            False,
-        ),
-    ],
-)
-def test_replaced_default_entity_filter(entity, replaced):
-    """Match only the default entities the quirk replaces."""
-    assert trvzbl._sonoff_trvzbl_is_replaced_default_entity(entity) is replaced
+def test_temperature_calibration_entity_filter_preserves_unique_id():
+    """Disable only the built-in calibration entity and preserve its legacy ID."""
+    from zha.application.platforms.number import ThermostatLocalTempCalibration
+    from zhaquirks.builder import EntityFilter
+
+    builder = trvzbl.SONOFF_TRVZBL_QUIRK_BUILDER
+
+    assert builder.disabled_default_entities == [
+        EntityFilter(entity_cls=ThermostatLocalTempCalibration)
+    ]
+
+    calibration = next(
+        entity
+        for entity in builder.entity_metadata
+        if getattr(entity, "attribute_name", None) == "local_temperature_calibration"
+    )
+
+    assert calibration.cluster_id == trvzbl.SonoffThermostat.cluster_id
+    assert calibration.unique_id_suffix == "513-local_temperature_calibration"
+    assert calibration.translation_key == "local_temperature_offset"

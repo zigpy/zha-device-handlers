@@ -7,6 +7,7 @@ import time
 from typing import Any
 import weakref
 
+from zha.application.platforms.number import ThermostatLocalTempCalibration
 from zha.application.platforms.number.device_class import NumberMode
 from zha.exceptions import ZHAException
 from zigpy.exceptions import ControllerException
@@ -23,6 +24,7 @@ from zigpy.zcl.foundation import (
 )
 
 from zhaquirks.builder import (
+    EntityFilter,
     EntityType,
     NumberDeviceClass,
     QuirkBuilder,
@@ -533,139 +535,6 @@ SONOFF_TRVZBL_SCHEDULE_EDITOR_SLOT_ATTRS = (
     *SONOFF_TRVZBL_SCHEDULE_EDITOR_PERIOD_TIME_ATTRS.values(),
     *SONOFF_TRVZBL_SCHEDULE_EDITOR_PERIOD_TEMP_ATTRS.values(),
 )
-
-
-class SonoffScheduleGroupCommand:
-    """Private TRV-ZBL schedule command with read/write payload variants."""
-
-    def __init__(
-        self,
-        schedule_type,
-        read_or_write,
-        active_num,
-        transition_count=None,
-        day_of_week=None,
-        mode=None,
-        **kwargs,
-    ):
-        """Initialize a schedule command from its payload fields."""
-        self.schedule_type = int(schedule_type)
-        self.read_or_write = int(read_or_write)
-        self.active_num = int(active_num)
-
-        self.transition_count = (
-            None if transition_count is None else int(transition_count)
-        )
-        self.day_of_week = None if day_of_week is None else int(day_of_week)
-        self.mode = None if mode is None else int(mode)
-
-        self.transitions = kwargs
-
-    def serialize(self):
-        """Serialize read as 3 bytes and write as a variable schedule payload."""
-
-        # Weekly schedule read payload: 01 00 active_num
-        # Weekly schedule write payload: 01 01 active_num count day mode [minute_le temp_le]...
-        payload = bytes(
-            (
-                self._uint8(self.schedule_type, "schedule_type"),
-                self._uint8(self.read_or_write, "read_or_write"),
-                self._uint8(self.active_num, "active_num"),
-            )
-        )
-
-        if self.read_or_write == 0x00:
-            return payload
-
-        if self.read_or_write != 0x01:
-            raise ValueError(
-                f"Unsupported schedule read_or_write: {self.read_or_write}"
-            )
-
-        transition_count = self._required("transition_count", self.transition_count)
-        day_of_week = self._required("day_of_week", self.day_of_week)
-        mode = self._required("mode", self.mode)
-
-        payload += bytes(
-            (
-                self._uint8(transition_count, "transition_count"),
-                self._uint8(day_of_week, "day_of_week"),
-                self._uint8(mode, "mode"),
-            )
-        )
-
-        for index in range(1, transition_count + 1):
-            # Each transition occupies 4 bytes:
-            #   transition_time: minutes after midnight, uint16 little-endian
-            #   heat_setpoint: temperature in deg C * 100, int16 little-endian
-            transition_time = self._required(
-                f"transition_{index}_time",
-                self.transitions.get(f"transition_{index}_time"),
-            )
-            heat_setpoint = self._required(
-                f"transition_{index}_heat_setpoint",
-                self.transitions.get(f"transition_{index}_heat_setpoint"),
-            )
-            payload += self._uint16_le(transition_time, f"transition_{index}_time")
-            payload += self._int16_le(
-                heat_setpoint, f"transition_{index}_heat_setpoint"
-            )
-
-        return payload
-
-    def __repr__(self):
-        """Return a representation of the schedule command fields."""
-        fields = [
-            f"schedule_type={self.schedule_type}",
-            f"read_or_write={self.read_or_write}",
-            f"active_num={self.active_num}",
-        ]
-        if self.transition_count is not None:
-            fields.extend(
-                [
-                    f"transition_count={self.transition_count}",
-                    f"day_of_week={self.day_of_week}",
-                    f"mode={self.mode}",
-                ]
-            )
-            for index in range(1, self.transition_count + 1):
-                fields.append(
-                    f"transition_{index}_time="
-                    f"{self.transitions.get(f'transition_{index}_time')}"
-                )
-                fields.append(
-                    f"transition_{index}_heat_setpoint="
-                    f"{self.transitions.get(f'transition_{index}_heat_setpoint')}"
-                )
-        return f"{type(self).__name__}({', '.join(fields)})"
-
-    @staticmethod
-    def _required(name, value):
-        if value is None:
-            raise ValueError(f"Value for field {name!r} is required")
-        return int(value)
-
-    @staticmethod
-    def _uint8(value, name):
-        value = int(value)
-        if value < 0 or value > 0xFF:
-            raise ValueError(f"{name} must be uint8")
-        return value
-
-    @staticmethod
-    def _uint16_le(value, name):
-        value = int(value)
-        if value < 0 or value > 0xFFFF:
-            raise ValueError(f"{name} must be uint16")
-        return value.to_bytes(2, "little")
-
-    @staticmethod
-    def _int16_le(value, name):
-        value = int(value)
-        if value < -0x8000 or value > 0x7FFF:
-            raise ValueError(f"{name} must be int16")
-        # Temperature is stored as signed int16 in units of 0.01 deg C.
-        return value.to_bytes(2, "little", signed=True)
 
 
 class SonoffRawBytes(bytes):
@@ -1288,40 +1157,6 @@ def _sonoff_trvzbl_load_cached_schedule(cluster):
             day,
         )
 
-
-def _sonoff_trvzbl_is_replaced_default_entity(entity):
-    """Match default ZHA Thermostat entities replaced by custom definitions."""
-
-    # ZHA entities expose their backing cluster object rather than a `cluster_id`.
-    cluster = getattr(entity, "cluster", None)
-    cluster_id = getattr(cluster, "cluster_id", getattr(entity, "cluster_id", None))
-    if cluster_id not in (None, SonoffThermostat.cluster_id):
-        return False
-
-    needles = (
-        "local_temperature_calibration",
-        "min_heat_setpoint_limit",
-        "max_heat_setpoint_limit",
-    )
-    fields = (
-        "unique_id",
-        "unique_id_suffix",
-        "translation_key",
-        "fallback_name",
-        "attribute_name",
-        "name",
-    )
-    for field in fields:
-        value = getattr(entity, field, None)
-        if value is None:
-            continue
-
-        normalized_value = str(value).lower().replace(" ", "_")
-        if any(needle in normalized_value for needle in needles):
-            return True
-    return False
-
-
 async def _sonoff_trvzbl_read_later(
     cluster_ref, attr_name, label, delay=60, attempts=3
 ):
@@ -1412,15 +1247,17 @@ class SonoffThermostat(CustomCluster, Thermostat):
             SONOFF_TRVZBL_PRIVATE_CLUSTER_ID
         )
 
-    async def _is_boost_mode_active(self):
-        """Return whether the paired private cluster currently reports Boost."""
+    async def _is_boost_mode_active(self) -> bool | None:
+        """Return Boost state, or None when the private cluster is unavailable."""
 
         private_cluster = self._sonoff_trvzbl_private_cluster()
         if private_cluster is None:
-            raise ValueError(
-                "cannot verify whether Boost mode is active: "
+            LOGGER.warning(
+                "TRV-ZBL could not verify temporary mode before setpoint write: "
                 "private cluster 0xFC11 is not available"
             )
+            return None
+
         return await private_cluster.sonoff_trvzbl_is_boost_active()
 
     async def sonoff_trvzbl_send_setpoint_signal(
@@ -1460,10 +1297,12 @@ class SonoffThermostat(CustomCluster, Thermostat):
         touches_setpoint = (
             setpoint_attr.name in attributes or setpoint_attr.id in attributes
         )
-        if touches_setpoint and await self._is_boost_mode_active():
-            raise ValueError(
-                "occupied_heating_setpoint cannot be changed while Boost mode is active"
-            )
+        if touches_setpoint:
+            boost_active = await self._is_boost_mode_active()
+            if boost_active is True:
+                raise ValueError(
+                    "occupied_heating_setpoint cannot be changed while Boost mode is active"
+                )
 
         result = await super().write_attributes(
             attributes, manufacturer=manufacturer, **kwargs
@@ -1499,6 +1338,7 @@ class CustomSonoffCluster(CustomCluster):
         self._sonoff_trvzbl_pre_temporary_state = None
         self._sonoff_trvzbl_remote_sample_time = None
         self._sonoff_trvzbl_mode_verified_at = None
+        self._sonoff_trvzbl_temporary_mode_editor_dirty = False
 
         self._sonoff_trvzbl_schedule_cache = {}
         self._sonoff_trvzbl_editor_loaded_key = None
@@ -1539,7 +1379,10 @@ class CustomSonoffCluster(CustomCluster):
             elif mode == int(SonoffTemporaryMode.None_):
                 editor_mode = SonoffTemporaryModeEditor.None_
 
-            if editor_mode is not None:
+            if (
+                editor_mode is not None
+                and not self._sonoff_trvzbl_temporary_mode_editor_dirty
+            ):
                 super()._update_attribute(
                     SONOFF_TRVZBL_TEMPORARY_MODE_EDITOR_MODE_ATTR, editor_mode
                 )
@@ -1645,8 +1488,8 @@ class CustomSonoffCluster(CustomCluster):
             min_interval,
         )
 
-    async def sonoff_trvzbl_is_boost_active(self):
-        """Return whether Boost is active; never guess when the state is unknown."""
+    async def sonoff_trvzbl_is_boost_active(self) -> bool | None:
+        """Return the Boost state, or None when it cannot be verified."""
 
         attr = self.AttributeDefs.temporary_mode
         verified_at = self._sonoff_trvzbl_mode_verified_at
@@ -1654,20 +1497,32 @@ class CustomSonoffCluster(CustomCluster):
             verified_at is not None
             and time.monotonic() - verified_at <= SONOFF_TRVZBL_MODE_VERIFY_TTL_SECONDS
         ):
-            return _sonoff_trvzbl_mode_in(
-                self._attr_cache.get(attr.id), (SonoffTemporaryMode.Boost,)
-            )
+            value = self._attr_cache.get(attr.id)
+            if value is None:
+                LOGGER.warning(
+                    "TRV-ZBL could not verify temporary mode before setpoint write: "
+                    "cached value is missing"
+                )
+                return None
+            return _sonoff_trvzbl_mode_in(value, (SonoffTemporaryMode.Boost,))
 
         try:
             success, _ = await self.read_attributes([attr.name], allow_cache=False)
         except Exception as exc:  # noqa: BLE001
-            raise ValueError(
-                f"cannot verify whether Boost mode is active: {exc}"
-            ) from exc
+            LOGGER.warning(
+                "TRV-ZBL could not verify temporary mode before setpoint write: %s",
+                exc,
+            )
+            return None
 
         value = success.get(attr.name, success.get(attr.id))
         if value is None:
-            raise ValueError("cannot verify whether Boost mode is active: no value")
+            LOGGER.warning(
+                "TRV-ZBL could not verify temporary mode before setpoint write: "
+                "read returned no value"
+            )
+            return None
+
         self._update_attribute(attr.id, value)
         self._sonoff_trvzbl_mode_verified_at = time.monotonic()
         return _sonoff_trvzbl_mode_in(value, (SonoffTemporaryMode.Boost,))
@@ -2084,19 +1939,7 @@ class CustomSonoffCluster(CustomCluster):
     class ServerCommandDefs(BaseCommandDefs):
         """Commands sent from HA to the device."""
 
-        schedule_apply = ZCLCommandDef(
-            id=0xF1,
-            schema={},
-            manufacturer_code=None,
-        )
-        # Structured entry point for weekly schedule command 0x13, used by quirk button testing;
-        # SonoffScheduleGroupCommand serializes the variable-length payload according to read/write mode.
-        schedule_group = ZCLCommandDef(
-            id=0x13,
-            schema=SonoffScheduleGroupCommand,
-            manufacturer_code=None,
-        )
-        # Raw entry point for weekly schedule command 0x13, used by the custom_components/trvzb service.
+        # Raw entry point for weekly schedule command 0x13.
         schedule_group_raw = ZCLCommandDef(
             id=0x13,
             schema={"data": SonoffRawBytes},
@@ -2234,6 +2077,8 @@ class CustomSonoffCluster(CustomCluster):
                     "apply failed",
                 )
                 raise
+            else:
+                self._sonoff_trvzbl_temporary_mode_editor_dirty = False
 
     async def _sonoff_trvzbl_temporary_mode_apply_locked(self, expect_reply):
         editor_mode = _sonoff_trvzbl_uint8(
@@ -2404,6 +2249,7 @@ class CustomSonoffCluster(CustomCluster):
                     restore_system_mode,
                     exc,
                 )
+        self._sonoff_trvzbl_temporary_mode_editor_dirty = False
         self._update_attribute(
             self.AttributeDefs.temporary_mode.id, SonoffTemporaryMode.None_
         )
@@ -2837,6 +2683,7 @@ class CustomSonoffCluster(CustomCluster):
         ):
             found, value = _sonoff_trvzbl_pop(remaining_attributes, attr_def)
             if found:
+                self._sonoff_trvzbl_temporary_mode_editor_dirty = True
                 self._update_attribute(attr_def.id, value)
 
         found, value = _sonoff_trvzbl_peek(remaining_attributes, defs.temporary_mode)
@@ -2948,7 +2795,7 @@ SONOFF_TRVZBL_QUIRK_BUILDER = (
     .replaces(SonoffBasicCluster)
     .replaces(SonoffThermostat)
     .replaces(CustomSonoffCluster)
-    .prevent_default_entity_creation(function=_sonoff_trvzbl_is_replaced_default_entity)
+    .removes_entity(EntityFilter(entity_cls=ThermostatLocalTempCalibration))
     # The standard Thermostat/Basic clusters handle system modes and firmware diagnostics;
     # private cluster 0xFC11 handles the TRV-ZBL advanced parameters.
     .enum(
@@ -2972,15 +2819,15 @@ SONOFF_TRVZBL_QUIRK_BUILDER = (
         fallback_name="Heating Target Temperature",
     )
     .number(
-        CustomSonoffCluster.AttributeDefs.local_temperature_offset.name,
-        CustomSonoffCluster.cluster_id,
+        SonoffThermostat.AttributeDefs.local_temperature_calibration.name,
+        SonoffThermostat.cluster_id,
         min_value=-10.0,
         max_value=10.0,
         step=0.2,
         device_class=NumberDeviceClass.TEMPERATURE,
         unit=UnitOfTemperature.CELSIUS,
-        # Standard Thermostat temperature calibration is stored in 0.1 C units.
         multiplier=0.1,
+        unique_id_suffix="513-local_temperature_calibration",
         translation_key="local_temperature_offset",
         fallback_name="Local temperature offset",
     )
