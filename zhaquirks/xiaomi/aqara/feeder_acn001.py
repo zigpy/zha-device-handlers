@@ -6,6 +6,7 @@ import logging
 from typing import Any, Final
 
 from zigpy import types
+from zigpy.time import TimeSnapshot
 from zigpy.typing import UNDEFINED, UndefinedType
 from zigpy.zcl import (
     AttributeReadEvent,
@@ -24,6 +25,7 @@ from zhaquirks.builder import (
     SensorStateClass,
     UnitOfMass,
 )
+from zhaquirks.clusters import CustomCluster
 from zhaquirks.xiaomi import XiaomiAqaraE1Cluster
 
 # 32 bit signed integer values that are encoded in FEEDER_ATTR = 0xFFF1
@@ -93,6 +95,15 @@ class FeedingMode(types.enum8):
 
     Manual = 0x00
     Schedule = 0x01
+
+
+class FeederTime(CustomCluster, Time):
+    """Time server for the Aqara C1 feeder."""
+
+    def handle_read_attribute_time(self, snapshot: TimeSnapshot) -> types.UTCTime:
+        """Return local time for the feeder's daily counters and schedule."""
+        # The feeder reads only the UTC attribute and treats it as local time.
+        return types.UTCTime(snapshot.local_time)
 
 
 class OppleCluster(XiaomiAqaraE1Cluster):
@@ -354,7 +365,7 @@ class OppleCluster(XiaomiAqaraE1Cluster):
     # (zigpy/zha#883), if the model string matches
     .friendly_name(manufacturer="Aqara", model="aqara.feeder.acn001")
     .removes(OnOff.cluster_id)
-    .adds(Time)
+    .replaces(FeederTime)
     .replaces(OppleCluster)
     .enum(
         attribute_name=OppleCluster.AttributeDefs.last_feeding_source.name,

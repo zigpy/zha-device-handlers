@@ -1,15 +1,18 @@
 """Tests for xiaomi."""
 
 import asyncio
+from datetime import UTC, datetime
 import itertools
 import logging
 import math
 from typing import Any
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 import pytest
 import zigpy.device
 from zigpy.profiles import zha
+from zigpy.time import TimeSnapshot
 import zigpy.types as t
 from zigpy.zcl import (
     AttributeReportedEvent,
@@ -1133,6 +1136,20 @@ async def test_xiaomi_total_active_power_clear(zigpy_device_from_quirk):
         update_attribute_mock.assert_called_with(
             ElectricalMeasurement.AttributeDefs.total_active_power.id, None
         )
+
+
+@pytest.mark.parametrize("month, offset_hours", [(1, -5), (7, -4)])
+def test_aqara_feeder_local_time(zigpy_device_from_v2_quirk, month, offset_hours):
+    """The feeder reads local wall time in the UTC attribute, including DST."""
+    device = zigpy_device_from_v2_quirk(None, "aqara.feeder.acn001")
+    snapshot = TimeSnapshot.compute(
+        ZoneInfo("America/Toronto"), datetime(2026, month, 15, tzinfo=UTC)
+    )
+
+    value = device.endpoints[1].time.handle_read_attribute_time(snapshot)
+
+    assert isinstance(value, t.UTCTime)
+    assert value == snapshot.time + offset_hours * 3600
 
 
 @pytest.mark.parametrize(
