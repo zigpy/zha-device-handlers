@@ -2355,3 +2355,58 @@ async def test_zonnsmart_writes_go_to_own_device(zigpy_device_from_quirk, quirk)
         ]
         m1.assert_called_once()
         m2.assert_not_called()
+
+
+ZCL_TUYA_VALVE_B6_STATE_75 = b"\t2\x01\x03\x04\x68\x02\x00\x04\x00\x00\x00\x4b"
+ZCL_TUYA_VALVE_B6_STATE_0 = b"\t2\x01\x03\x04\x68\x02\x00\x04\x00\x00\x00\x00"
+
+
+async def test_moes_v2_valve_position(zigpy_device_from_quirk):
+    """Test native valve position reporting on v2 Moes TS0601 TRVs."""
+    moes_v1 = zhaquirks.tuya.ts0601_trv.MoesHY368_Type1
+    moes_v2_cls = zhaquirks.tuya.ts0601_trv.MoesHY368Device
+
+    raw_1 = zigpy_device_from_quirk(
+        moes_v1, ieee=t.EUI64.convert("11:22:33:44:55:66:77:01"), apply_quirk=False
+    )
+    raw_1.manufacturer = "_TZE200_cwnjrr72"
+    raw_1.model = "TS0601"
+    valve_dev_1 = DEVICE_REGISTRY.resolve(raw_1)
+
+    assert isinstance(valve_dev_1, moes_v2_cls)
+    tuya_1 = valve_dev_1.endpoints[1].tuya_manufacturer
+    listener_1 = ClusterListener(valve_dev_1.endpoints[1].thermostat)
+
+    hdr, args = tuya_1.deserialize(ZCL_TUYA_VALVE_STATE_50)
+    tuya_1.handle_message(hdr, args)
+
+    updates_1 = listener_1.attribute_updates
+    assert (0x4004, 50) in updates_1
+    assert (0x0029, Thermostat.RunningState.Heat_State_On) in updates_1
+
+    raw_2 = zigpy_device_from_quirk(
+        moes_v1, ieee=t.EUI64.convert("11:22:33:44:55:66:77:02"), apply_quirk=False
+    )
+    raw_2.manufacturer = "_TZE200_b6wax7g0"
+    raw_2.model = "TS0601"
+    valve_dev_2 = DEVICE_REGISTRY.resolve(raw_2)
+
+    assert isinstance(valve_dev_2, moes_v2_cls)
+    tuya_2 = valve_dev_2.endpoints[1].tuya_manufacturer
+    tuya_listener_2 = ClusterListener(tuya_2)
+    listener_2 = ClusterListener(valve_dev_2.endpoints[1].thermostat)
+
+    frames = (
+        ZCL_TUYA_VALVE_TEMPERATURE,
+        ZCL_TUYA_VALVE_B6_STATE_75,
+        ZCL_TUYA_VALVE_B6_STATE_0,
+    )
+    for frame in frames:
+        hdr, args = tuya_2.deserialize(frame)
+        tuya_2.handle_message(hdr, args)
+
+    updates_2 = listener_2.attribute_updates
+    assert (0x0268, 75) in tuya_listener_2.attribute_updates
+    assert (0x4004, 75) in updates_2
+    assert (0x0029, Thermostat.RunningState.Heat_State_On) in updates_2
+    assert (0x0029, Thermostat.RunningState.Idle) in updates_2
