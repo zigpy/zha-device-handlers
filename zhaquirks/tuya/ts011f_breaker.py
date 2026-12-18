@@ -395,15 +395,14 @@ class VerifiedCommandClusterMixin(CustomCluster):
                 virtual.append((attribute, attr_def, rid))
 
         if virtual and not only_cache:
-            stale = {
+            stale_records = {
                 rid
-                for _, _, rid in virtual
-                if not self._mirror.is_fresh(rid, self.REFRESH_COOLDOWN)
+                for _, attr_def, rid in virtual
+                if (not allow_cache or self.get(attr_def.id) is None)
+                and not self._mirror.is_fresh(rid, self.REFRESH_COOLDOWN)
             }
-            if stale and (
-                not allow_cache or any(self.get(d.id) is None for _, d, _ in virtual)
-            ):
-                await self._refresh(stale)
+            if stale_records:
+                await self._refresh(stale_records)
 
         success = {
             attribute: value

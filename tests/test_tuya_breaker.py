@@ -502,6 +502,30 @@ async def test_allow_cache_after_cooldown_expires(breaker_device, monkeypatch):
         assert res3 == {"over_current_threshold": 32}
 
 
+async def test_allow_cache_queries_only_groups_with_uncached_attributes(
+    breaker_device,
+):
+    """Test allow_cache=True does not re-query cached stale groups when mixed with uncached."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)  # 0xE7 cached, stale
+    assert cluster.get("power_threshold") is None  # 0xE6 uncached
+
+    queried_cmds: list[int] = []
+
+    async def fake_query(command_id: int, payload: bytes):
+        queried_cmds.append(command_id)
+        data = SAMPLE_E7_REPORT if command_id == CURR_VOLT_CMD else SAMPLE_E6_REPORT
+        return cluster.client_commands[command_id].schema(data=data)
+
+    with mock.patch.object(cluster, "command", side_effect=fake_query):
+        success, _ = await cluster.read_attributes(
+            ["over_current_threshold", "power_threshold"], allow_cache=True
+        )
+
+    assert success == {"over_current_threshold": 32, "power_threshold": 10}
+    assert queried_cmds == [TEMP_POWER_CMD]
+
+
 async def test_cross_group_report_mid_write_updates_cache_without_waking_waiter(
     breaker_device,
 ):
