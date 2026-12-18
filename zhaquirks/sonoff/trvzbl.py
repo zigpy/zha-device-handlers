@@ -165,7 +165,7 @@ def _sonoff_trvzbl_decode_panel_linkage(
         return None, None
 
     offset = 3
-    while offset < len(raw):
+    for _ in range(raw[0]):
         # Every linkage item is encoded as a type byte, length byte, then value bytes.
         if len(raw) - offset < 2:
             return None, None
@@ -245,7 +245,7 @@ def _sonoff_trvzbl_decode_remote_temperature(
         return None, None
 
     offset = 3
-    while offset < len(raw):
+    for _ in range(raw[0]):
         if len(raw) - offset < 2:
             return None, None
         linkage_type = raw[offset]
@@ -2646,7 +2646,17 @@ class CustomSonoffCluster(CustomCluster):
                 self._update_attribute(
                     defs.remote_attribute_linkage.id, raw_linkage_value
                 )
-            return results + write_result
+            combined_results = [
+                record
+                for status_group in results + write_result
+                for record in status_group
+            ]
+            return [
+                sorted(
+                    combined_results,
+                    key=lambda record: record.status == foundation.Status.SUCCESS,
+                )
+            ]
 
         return results if results else _sonoff_trvzbl_success_result()
 

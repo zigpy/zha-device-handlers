@@ -267,6 +267,21 @@ async def test_exit_retries_a_rejected_system_mode(clusters, valve):
     assert private._sonoff_trvzbl_pre_temporary_state is None
 
 
+
+async def test_combined_write_reports_failure_before_success(clusters, valve):
+    """Report a rejected write even when an earlier quirk-managed write succeeded."""
+    private, _ = clusters
+    valve.rejected.add(SONOFF.motor_travel_calibration.name)
+
+    result = await private.write_attributes(
+        {
+            SONOFF.panel_linkage_enabled.name: True,
+            SONOFF.motor_travel_calibration.name: True,
+        }
+    )
+
+    assert result[0][0].status == foundation.Status.FAILURE
+
 async def test_setpoint_is_blocked_during_boost(clusters, valve):
     """Refuse a setpoint change while the valve reports Boost."""
     _, thermostat = clusters
@@ -332,6 +347,4 @@ async def test_failed_temporary_mode_apply_keeps_editor_draft(clusters, valve):
     )
 
 
-async def test_setpoint_is_written_outside_boost(clusters, valve):
-    """Forward a setpoint change when Boost is not active."""
     _, thermostat = clusters

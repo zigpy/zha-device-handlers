@@ -67,9 +67,12 @@ def test_linkage_encoders_reject_invalid_input(encoder, state, temperature):
     ],
 )
 def test_linkage_decoders(decoder, item_type, other_type):
-    """Skip unrelated items and ignore malformed frames."""
+    """Respect the declared item count and ignore malformed frames."""
     skipped = f"01 01 00 {other_type} 01 aa {item_type} 03 01 d0 07"
-    assert decoder(bytes.fromhex(skipped)) == (True, 2000)
+    assert decoder(bytes.fromhex(skipped)) == (None, None)
+
+    included = f"02 01 00 {other_type} 01 aa {item_type} 03 01 d0 07"
+    assert decoder(bytes.fromhex(included)) == (True, 2000)
 
     for frame in (
         "",
