@@ -29,7 +29,7 @@ Protocol details:
 The protocol runs on cluster 0xE001 of endpoint 1 (verified on hardware):
 - Settings are grouped under two command IDs:
   0xE7 = over-current, over-voltage, under-voltage (current_voltage_settings)
-  0xE6 = temperature, power (temp_power_settings)
+  0xE6 = temperature, power (temperature_power_settings)
 - Each setting is a 4-byte record:
   [setting_id, enabled, threshold high byte, threshold low byte]
 - Writing a setting sends its group's command ID with a 4-byte record. The enabled
@@ -93,11 +93,11 @@ class _CommandRejectedError(RuntimeError):
 class _Observation(NamedTuple):
     """The latest device-reported fields of one record, tagged with arrival order."""
 
-    seq: int
+    sequence: int
     fields: dict[int, Any]
 
 
-def _select(
+def _merge_record_fields(
     records: Mapping[RecordId, Mapping[int, Any]],
     group_id: int,
     keys: Collection[int],
@@ -125,9 +125,9 @@ class _Mirror:
 
     def __init__(self, publish: Callable[[int, Any, bool], None]) -> None:
         """Initialize with ``publish(attr_id, value, force)``, called for every reported field."""
-        self.seq = 0
+        self.sequence = 0
         self._publish = publish
-        self._latest: dict[RecordId, _Observation] = {}
+        self._observations: dict[RecordId, _Observation] = {}
         self._fresh_at: dict[RecordId, float] = {}
         self._changed = asyncio.Event()
 
@@ -135,35 +135,35 @@ class _Mirror:
         """Record a decoded device report and publish its fields."""
         if not records:
             return
-        self.seq += 1
-        for rid, fields in records.items():
-            prev = self._latest.get(rid)
-            if prev is not None and prev.fields != fields:
-                self._fresh_at.pop(rid, None)
-            self._latest[rid] = _Observation(self.seq, dict(fields))
+        self.sequence += 1
+        for record_id, fields in records.items():
+            previous = self._observations.get(record_id)
+            if previous is not None and previous.fields != fields:
+                self._fresh_at.pop(record_id, None)
+            self._observations[record_id] = _Observation(self.sequence, dict(fields))
             for attr_id, value in fields.items():
                 self._publish(attr_id, value, False)
         self._changed.set()
         self._changed = asyncio.Event()
 
-    def republish(self, rid: RecordId) -> bool:
-        """Re-emit the newest reported fields of ``rid``; return True if any were cached."""
-        if (obs := self._latest.get(rid)) is not None:
-            for attr_id, value in obs.fields.items():
+    def republish(self, record_id: RecordId) -> bool:
+        """Re-emit the newest reported fields of ``record_id``; return True if any were cached."""
+        if (observation := self._observations.get(record_id)) is not None:
+            for attr_id, value in observation.fields.items():
                 self._publish(attr_id, value, True)
             return True
         return False
 
-    def since(
+    def fields_since(
         self, group_id: int, keys: Collection[int], after: int
     ) -> dict[int, Any] | None:
         """Return fields of ``keys`` in ``group_id`` observed after ``after``."""
         newer = {
-            rid: obs.fields
-            for rid, obs in self._latest.items()
-            if rid[0] == group_id and obs.seq > after
+            record_id: observation.fields
+            for record_id, observation in self._observations.items()
+            if record_id[0] == group_id and observation.sequence > after
         }
-        return _select(newer, group_id, keys)
+        return _merge_record_fields(newer, group_id, keys)
 
     async def wait_for(
         self,
@@ -175,24 +175,26 @@ class _Mirror:
     ) -> dict[int, Any]:
         """Wait up to ``timeout`` for a report covering ``keys`` in ``group_id`` newer than ``after``."""
         async with asyncio.timeout(timeout):
-            while (fields := self.since(group_id, keys, after)) is None:
+            while (fields := self.fields_since(group_id, keys, after)) is None:
                 await self._changed.wait()
         return fields
 
     def mark_fresh(self, group_id: int, *, after: int) -> None:
         """Mark records of ``group_id`` reported after ``after`` as fresh."""
         now = time.monotonic()
-        for rid, obs in self._latest.items():
-            if rid[0] == group_id and obs.seq > after:
-                self._fresh_at[rid] = now
+        for record_id, observation in self._observations.items():
+            if record_id[0] == group_id and observation.sequence > after:
+                self._fresh_at[record_id] = now
 
-    def is_fresh(self, rid: RecordId, cooldown: float) -> bool:
-        """Return True if ``rid`` was confirmed by a query within ``cooldown`` seconds."""
-        return time.monotonic() - self._fresh_at.get(rid, float("-inf")) < cooldown
+    def is_fresh(self, record_id: RecordId, cooldown: float) -> bool:
+        """Return True if ``record_id`` was confirmed within ``cooldown`` seconds."""
+        return (
+            time.monotonic() - self._fresh_at.get(record_id, float("-inf")) < cooldown
+        )
 
-    def invalidate(self, rid: RecordId) -> None:
-        """Forget freshness of ``rid`` after an indeterminate write."""
-        self._fresh_at.pop(rid, None)
+    def invalidate(self, record_id: RecordId) -> None:
+        """Forget freshness of ``record_id`` after an indeterminate write."""
+        self._fresh_at.pop(record_id, None)
 
 
 class VerifiedCommandClusterMixin(CustomCluster):
@@ -204,7 +206,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
     those records onto cluster attributes; standard attributes go to ``super()``.
 
     Layers:
-    - **Codec** (subclass): ``_record_for``, ``_fields_of``, ``_decode``,
+    - **Codec** (subclass): ``_record_for``, ``_fields_for``, ``_decode``,
       ``_encode_query``, ``_encode_write``, ``_send``. Pure protocol, no state.
     - **Mirror**: every device report goes through ``report_received()`` or a
       TSN-matched reply into ``_Mirror.observe()``, the only writer of virtual
@@ -212,9 +214,9 @@ class VerifiedCommandClusterMixin(CustomCluster):
       confirmed command replies and revoked on any indeterminate write.
     - **Exchange**: ``_exchange()`` sends one frame and returns the newest
       report of the wanted record observed *after* the frame was sent. A
-      TSN-matched reply is authoritative. If ``REQUIRE_TSN_REPLY`` is False
-      (default), asynchronous reports also count, which is correct for devices
-      whose reports describe committed state (not mere echoes of the command).
+      TSN-matched reply is authoritative; otherwise it waits for an
+      asynchronous report matching the wanted record (which is correct for
+      devices whose reports describe committed state, not mere echoes).
     - **Writes**: each write runs to completion under one lock (FIFO, no
       coalescing): query the record, optionally refuse on companion drift,
       skip if unchanged, write the merged record (falling back to a read-back
@@ -223,8 +225,8 @@ class VerifiedCommandClusterMixin(CustomCluster):
     Invariants:
     1. Only the Mirror writes virtual attributes to the cache, and it only
        ever writes the newest device report (no stashed or replayed values).
-       After a rejected write it re-emits that report so UIs drop the rejected
-       value.
+       After a rejected write it re-emits that report so listeners drop the
+       rejected value.
     2. A record is fresh only after a confirmed command reply. A record being
        written is stale from the moment the write is requested until a
        confirmed post-write report arrives, and stays stale if the outcome is
@@ -236,7 +238,6 @@ class VerifiedCommandClusterMixin(CustomCluster):
 
     REFRESH_COOLDOWN: float = 30.0  # seconds a reply keeps a record fresh
     REPORT_TIMEOUT: float = 5.0  # seconds to wait for a report after a command
-    REQUIRE_TSN_REPLY: bool = False  # only accept TSN-matched replies as evidence
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize the exchange lock and the device-state mirror."""
@@ -250,20 +251,20 @@ class VerifiedCommandClusterMixin(CustomCluster):
         """Return the record carrying ``attr_def``, or None for standard attributes."""
         raise NotImplementedError  # pragma: no cover
 
-    def _fields_of(self, rid: RecordId) -> tuple[int, ...]:
-        """Return the attribute IDs that travel together in record ``rid``."""
+    def _fields_for(self, record_id: RecordId) -> tuple[int, ...]:
+        """Return the attribute IDs that travel together in ``record_id``."""
         raise NotImplementedError  # pragma: no cover
 
     def _decode(self, group_id: int, data: bytes) -> dict[RecordId, dict[int, Any]]:
-        """Decode a report payload for ``group_id`` into ``{rid: {attr_id: value}}``."""
+        """Decode a report payload for ``group_id`` into ``{record_id: {attr_id: value}}``."""
         raise NotImplementedError  # pragma: no cover
 
     def _encode_query(self, group_id: int) -> bytes:
         """Return the payload that asks the device to report ``group_id``."""
         return b""
 
-    def _encode_write(self, rid: RecordId, fields: dict[int, Any]) -> bytes:
-        """Encode a complete record (all ``_fields_of(rid)``) into a write payload."""
+    def _encode_write(self, record_id: RecordId, fields: dict[int, Any]) -> bytes:
+        """Encode a complete record (all ``_fields_for(record_id)``) into a write payload."""
         raise NotImplementedError  # pragma: no cover
 
     async def _send(self, group_id: int, payload: bytes) -> bytes | None:
@@ -295,12 +296,13 @@ class VerifiedCommandClusterMixin(CustomCluster):
             raise ValueError(f"{int_value} is outside {bounds[0]}..{bounds[1]}")
         return int_value
 
-    def _guards_companions(self, rid: RecordId, desired: dict[int, Any]) -> bool:
+    def _require_unchanged_companions(
+        self, record_id: RecordId, desired: dict[int, Any]
+    ) -> bool:
         """Return True to refuse writing ``desired`` if an unwritten field drifted.
 
-        Drift is checked against the attribute cache at lock entry (not when
-        the caller originally read the UI), so it only catches unreported
-        hardware changes. Defaults to False.
+        Drift is checked against the attribute cache at lock entry, so it only
+        catches unreported hardware changes. Defaults to False.
         """
         return False  # pragma: no cover
 
@@ -311,10 +313,10 @@ class VerifiedCommandClusterMixin(CustomCluster):
         if force or self.get(attr_id) != value:
             self._update_attribute(attr_id, value)
 
-    def _republish_record(self, rid: RecordId) -> None:
-        """Re-emit ``rid`` from the mirror, falling back to the attribute cache if cold."""
-        if not self._mirror.republish(rid):
-            for attr_id in self._fields_of(rid):
+    def _republish_record(self, record_id: RecordId) -> None:
+        """Re-emit ``record_id`` from the mirror, falling back to the attribute cache if cold."""
+        if not self._mirror.republish(record_id):
+            for attr_id in self._fields_for(record_id):
                 if (value := self.get(attr_id)) is not None:
                     self._publish(attr_id, value, True)
 
@@ -338,26 +340,24 @@ class VerifiedCommandClusterMixin(CustomCluster):
         ``_CommandRejectedError``, or ``TimeoutError`` if no qualifying
         report arrives.
         """
-        mark = self._mirror.seq
+        start_sequence = self._mirror.sequence
         reply = await self._send(group_id, payload)
 
         if reply is not None:
             records = self._decode(group_id, reply)
             self._mirror.observe(records)
-            fields = _select(records, group_id, keys)
+            fields = _merge_record_fields(records, group_id, keys)
             if fields is None:
                 raise TimeoutError(
                     f"TSN reply for group 0x{group_id:02X} omitted requested record"
                 )
-        elif self.REQUIRE_TSN_REPLY:
-            raise TimeoutError(f"no TSN-matched report for group 0x{group_id:02X}")
         else:
             fields = await self._mirror.wait_for(
-                group_id, keys, after=mark, timeout=self.REPORT_TIMEOUT
+                group_id, keys, after=start_sequence, timeout=self.REPORT_TIMEOUT
             )
 
         if mark_fresh:
-            self._mirror.mark_fresh(group_id, after=mark)
+            self._mirror.mark_fresh(group_id, after=start_sequence)
         return fields
 
     async def _query(
@@ -377,26 +377,26 @@ class VerifiedCommandClusterMixin(CustomCluster):
 
     # --- Reads ------------------------------------------------------------------
 
-    async def _refresh(self, rids: set[RecordId]) -> set[RecordId]:
-        """Query each group that still has a stale record in ``rids``, returning failed records."""
-        failed_rids: set[RecordId] = set()
+    async def _refresh(self, record_ids: set[RecordId]) -> set[RecordId]:
+        """Query each group that still has a stale record in ``record_ids``, returning failed records."""
+        failed_record_ids: set[RecordId] = set()
         async with self._lock:
             stale_by_group: dict[int, set[int]] = {}
-            for group_id, key in rids:
+            for group_id, key in record_ids:
                 if not self._mirror.is_fresh((group_id, key), self.REFRESH_COOLDOWN):
                     stale_by_group.setdefault(group_id, set()).add(key)
             for group_id, keys in stale_by_group.items():
                 try:
                     await self._query(group_id, keys)
-                except Exception as exc:  # noqa: BLE001
-                    failed_rids.update((group_id, key) for key in keys)
+                except Exception as error:  # noqa: BLE001
+                    failed_record_ids.update((group_id, key) for key in keys)
                     _LOGGER.warning(
                         "%s: reading group 0x%02X failed: %r",
                         type(self).__name__,
                         group_id,
-                        exc,
+                        error,
                     )
-        return failed_rids
+        return failed_record_ids
 
     async def read_attributes(
         self,
@@ -424,27 +424,27 @@ class VerifiedCommandClusterMixin(CustomCluster):
         remote: list[int | str | ZCLAttributeDef] = []
         for attribute in attributes:
             attr_def = self.find_attribute(attribute, manufacturer_code=manufacturer)
-            rid = self._record_for(attr_def)
-            if rid is None:
+            record_id = self._record_for(attr_def)
+            if record_id is None:
                 remote.append(attribute)
             else:
-                virtual.append((attribute, attr_def, rid))
+                virtual.append((attribute, attr_def, record_id))
 
-        failed_rids: set[RecordId] = set()
+        failed_record_ids: set[RecordId] = set()
         if virtual and not only_cache:
             stale_records = {
-                rid
-                for _, attr_def, rid in virtual
+                record_id
+                for _, attr_def, record_id in virtual
                 if (not allow_cache or self.get(attr_def.id) is None)
-                and not self._mirror.is_fresh(rid, self.REFRESH_COOLDOWN)
+                and not self._mirror.is_fresh(record_id, self.REFRESH_COOLDOWN)
             }
             if stale_records:
-                failed_rids = await self._refresh(stale_records)
+                failed_record_ids = await self._refresh(stale_records)
 
         success: dict[Any, Any] = {}
         failure: dict[Any, Any] = {}
-        for attribute, attr_def, rid in virtual:
-            if rid in failed_rids and not allow_cache:
+        for attribute, attr_def, record_id in virtual:
+            if record_id in failed_record_ids and not allow_cache:
                 failure[attribute] = foundation.Status.FAILURE
             elif (value := self.get(attr_def.id)) is not None:
                 success[attribute] = value
@@ -465,49 +465,50 @@ class VerifiedCommandClusterMixin(CustomCluster):
 
     # --- Writes -----------------------------------------------------------------
 
-    async def _write_record(self, rid: RecordId, desired: dict[int, Any]) -> None:
-        """Write ``desired`` fields of record ``rid`` and confirm them on the device.
+    async def _write_record(self, record_id: RecordId, desired: dict[int, Any]) -> None:
+        """Write ``desired`` fields of ``record_id`` and confirm them on the device.
 
         Raises ``ValueError`` if the record is incomplete, a guarded companion
-        drifted, or the device reports different values afterwards; raises the
-        transport error or ``TimeoutError`` if the device can't be reached.
+        drifted, or the device reports different values afterwards; raises
+        ``_CommandRejectedError``, transport errors, or ``TimeoutError`` if
+        the device rejects the command or can't be reached.
         """
-        group_id, key = rid
-        field_ids = self._fields_of(rid)
-        # A record being written is stale until a read-back confirms it, so
+        group_id, key = record_id
+        field_ids = self._fields_for(record_id)
+        # A record being written is stale until a post-write report confirms it, so
         # concurrent reads wait for the write instead of serving the old value.
-        self._mirror.invalidate(rid)
+        self._mirror.invalidate(record_id)
         async with self._lock:
             # Re-invalidate after acquiring the lock in case an earlier queued
-            # write or refresh marked rid fresh while we waited.
-            self._mirror.invalidate(rid)
-            displayed = {attr_id: self.get(attr_id) for attr_id in field_ids}
+            # write or refresh marked record_id fresh while we waited.
+            self._mirror.invalidate(record_id)
+            cached = {attr_id: self.get(attr_id) for attr_id in field_ids}
 
-            mark = self._mirror.seq
+            start_sequence = self._mirror.sequence
             before = await self._query(group_id, {key}, fresh=False)
             if any(attr_id not in before for attr_id in field_ids):
-                raise ValueError(f"device report for record {rid} is incomplete")
+                raise ValueError(f"device report for record {record_id} is incomplete")
 
-            if self._guards_companions(rid, desired):
+            if self._require_unchanged_companions(record_id, desired):
                 for attr_id in field_ids:
-                    shown = displayed[attr_id]
+                    cached_value = cached[attr_id]
                     if (
                         attr_id not in desired
-                        and shown is not None
-                        and before[attr_id] != shown
+                        and cached_value is not None
+                        and before[attr_id] != cached_value
                     ):
                         raise ValueError(
                             f"attr 0x{attr_id:04X} changed on the device "
-                            f"(shown {shown!r}, device {before[attr_id]!r})"
+                            f"(cached {cached_value!r}, device {before[attr_id]!r})"
                         )
 
             current = {attr_id: before[attr_id] for attr_id in field_ids}
             target = {**current, **desired}
             if target == current:
-                self._mirror.mark_fresh(group_id, after=mark)
+                self._mirror.mark_fresh(group_id, after=start_sequence)
                 return
 
-            payload = self._encode_write(rid, target)
+            payload = self._encode_write(record_id, target)
             try:
                 after = await self._exchange(group_id, payload, {key}, mark_fresh=True)
             except _CommandRejectedError:
@@ -515,18 +516,24 @@ class VerifiedCommandClusterMixin(CustomCluster):
             except Exception:  # noqa: BLE001
                 try:
                     after = await self._query(group_id, {key})
-                except Exception as exc:
+                except Exception as error:
                     # No post-write answer from the device: stop trusting the cache.
-                    self._mirror.invalidate(rid)
+                    self._mirror.invalidate(record_id)
                     raise TimeoutError(
                         f"read-back for group 0x{group_id:02X} failed"
-                    ) from exc
+                    ) from error
 
             if any(attr_id not in after for attr_id in field_ids):
-                self._mirror.invalidate(rid)
-                raise TimeoutError(f"post-write report for record {rid} is incomplete")
+                self._mirror.invalidate(record_id)
+                raise TimeoutError(
+                    f"post-write report for record {record_id} is incomplete"
+                )
 
-            mismatched = {a: after[a] for a in field_ids if after[a] != target[a]}
+            mismatched = {
+                attr_id: after[attr_id]
+                for attr_id in field_ids
+                if after[attr_id] != target[attr_id]
+            }
             if mismatched:
                 raise ValueError(f"device reports {mismatched!r}, expected {target!r}")
 
@@ -542,46 +549,53 @@ class VerifiedCommandClusterMixin(CustomCluster):
         ``SUCCESS`` or ``FAILURE`` per attribute. Standard attributes are
         forwarded to ``super()``.
         """
-        records: list[foundation.WriteAttributesStatusRecord] = []
+        status_records: list[foundation.WriteAttributesStatusRecord] = []
         remote: dict[str | int | foundation.ZCLAttributeDef, Any] = {}
         by_record: dict[RecordId, list[tuple[ZCLAttributeDef, Any]]] = {}
 
         for attribute, value in attributes.items():
             attr_def = self.find_attribute(attribute, manufacturer_code=manufacturer)
-            rid = self._record_for(attr_def)
-            if rid is None:
+            record_id = self._record_for(attr_def)
+            if record_id is None:
                 remote[attribute] = value
             else:
-                by_record.setdefault(rid, []).append((attr_def, value))
+                by_record.setdefault(record_id, []).append((attr_def, value))
 
-        for rid, items in by_record.items():
+        for record_id, attribute_writes in by_record.items():
             status = foundation.Status.SUCCESS
             try:
-                desired = {d.id: self._validate_value(d, v) for d, v in items}
-                await self._write_record(rid, desired)
-            except Exception as exc:  # noqa: BLE001
+                desired = {
+                    attr_def.id: self._validate_value(attr_def, value)
+                    for attr_def, value in attribute_writes
+                }
+                await self._write_record(record_id, desired)
+            except Exception as error:  # noqa: BLE001
                 _LOGGER.warning(
                     "%s: writing %s failed: %r",
                     type(self).__name__,
-                    ", ".join(f"{d.name}={v!r}" for d, v in items),
-                    exc,
+                    ", ".join(
+                        f"{attr_def.name}={value!r}"
+                        for attr_def, value in attribute_writes
+                    ),
+                    error,
                 )
                 status = foundation.Status.FAILURE
-                if isinstance(exc, (ValueError, _CommandRejectedError)):
-                    # Re-emit confirmed state so UIs drop the rejected value.
-                    self._republish_record(rid)
-            records.extend(
-                foundation.WriteAttributesStatusRecord(status, d.id) for d, _ in items
+                if isinstance(error, (ValueError, _CommandRejectedError)):
+                    # Re-emit confirmed state so listeners drop the rejected value.
+                    self._republish_record(record_id)
+            status_records.extend(
+                foundation.WriteAttributesStatusRecord(status, attr_def.id)
+                for attr_def, _ in attribute_writes
             )
 
         if remote:
-            remote_res = await super().write_attributes(
+            remote_response = await super().write_attributes(
                 remote, manufacturer=manufacturer, **kwargs
             )
-            if remote_res:
-                records.extend(remote_res[0])
+            if remote_response:
+                status_records.extend(remote_response[0])
 
-        return [records]
+        return [status_records]
 
 
 class _WireSetting(NamedTuple):
@@ -640,13 +654,15 @@ class TongouProtectionCluster(
     class ServerCommandDefs(BaseCommandDefs):
         """Commands to the breaker: one record to write, empty payload to query."""
 
-        temp_power_settings: Final = ZCLCommandDef(id=0xE6, schema=RAW_PAYLOAD)
+        temperature_power_settings: Final = ZCLCommandDef(id=0xE6, schema=RAW_PAYLOAD)
         current_voltage_settings: Final = ZCLCommandDef(id=0xE7, schema=RAW_PAYLOAD)
 
     class ClientCommandDefs(BaseCommandDefs):
         """Reports from the breaker: every record of the group."""
 
-        temp_power_settings_report: Final = ZCLCommandDef(id=0xE6, schema=RAW_PAYLOAD)
+        temperature_power_settings_report: Final = ZCLCommandDef(
+            id=0xE6, schema=RAW_PAYLOAD
+        )
         current_voltage_settings_report: Final = ZCLCommandDef(
             id=0xE7, schema=RAW_PAYLOAD
         )
@@ -657,8 +673,8 @@ class TongouProtectionCluster(
     #   _TZ3000_cayepv1a (Tongou): OC 0..82 A, OV 90..265 V,  UV 40..240 V,
     #                              Temp 0..>=200 C, Power 1..22 kW
     # Use the union across models (with practical safety floors for OC/Temp) so
-    # 120 V and 240 V models are both supported; verified read-back rejects any
-    # value outside a specific device's narrower firmware range.
+    # 120 V and 240 V models are both supported; post-write verification rejects
+    # any value outside a specific device's narrower firmware range.
     OVER_CURRENT: Final = _WireSetting(
         command_id=ServerCommandDefs.current_voltage_settings.id,
         setting_id=1,
@@ -684,7 +700,7 @@ class TongouProtectionCluster(
         max_value=240,
     )
     TEMPERATURE: Final = _WireSetting(
-        command_id=ServerCommandDefs.temp_power_settings.id,
+        command_id=ServerCommandDefs.temperature_power_settings.id,
         setting_id=5,
         enabled_attr=AttributeDefs.temperature_enabled,
         threshold_attr=AttributeDefs.temperature_threshold,
@@ -692,7 +708,7 @@ class TongouProtectionCluster(
         max_value=100,
     )
     POWER: Final = _WireSetting(
-        command_id=ServerCommandDefs.temp_power_settings.id,
+        command_id=ServerCommandDefs.temperature_power_settings.id,
         setting_id=7,
         enabled_attr=AttributeDefs.power_enabled,
         threshold_attr=AttributeDefs.power_threshold,
@@ -715,9 +731,9 @@ class TongouProtectionCluster(
             return None
         return setting.command_id, setting.setting_id
 
-    def _fields_of(self, rid: RecordId) -> tuple[int, ...]:
+    def _fields_for(self, record_id: RecordId) -> tuple[int, ...]:
         """Return the enabled flag and threshold attribute IDs of a setting."""
-        setting = self._BY_SETTING_ID[rid[1]]
+        setting = self._BY_SETTING_ID[record_id[1]]
         return (setting.enabled_attr.id, setting.threshold_attr.id)
 
     def _decode(self, group_id: int, data: bytes) -> dict[RecordId, dict[int, Any]]:
@@ -742,9 +758,9 @@ class TongouProtectionCluster(
             }
         return records
 
-    def _encode_write(self, rid: RecordId, fields: dict[int, Any]) -> bytes:
+    def _encode_write(self, record_id: RecordId, fields: dict[int, Any]) -> bytes:
         """Encode a setting's enabled flag and threshold into a 4-byte record."""
-        setting = self._BY_SETTING_ID[rid[1]]
+        setting = self._BY_SETTING_ID[record_id[1]]
         return encode_record(
             setting.setting_id,
             bool(fields[setting.enabled_attr.id]),
@@ -770,9 +786,11 @@ class TongouProtectionCluster(
         setting = self._BY_ATTR_ID[attr_def.id]
         return (setting.min_value, setting.max_value)
 
-    def _guards_companions(self, rid: RecordId, desired: dict[int, Any]) -> bool:
+    def _require_unchanged_companions(
+        self, record_id: RecordId, desired: dict[int, Any]
+    ) -> bool:
         """Refuse enabling a protection whose threshold changed on the device."""
-        setting = self._BY_SETTING_ID[rid[1]]
+        setting = self._BY_SETTING_ID[record_id[1]]
         return desired.get(setting.enabled_attr.id) is True
 
     def handle_cluster_request(
@@ -784,7 +802,7 @@ class TongouProtectionCluster(
     ) -> None:
         """Feed incoming settings reports into the mirror."""
         if hdr.command_id in (
-            self.ClientCommandDefs.temp_power_settings_report.id,
+            self.ClientCommandDefs.temperature_power_settings_report.id,
             self.ClientCommandDefs.current_voltage_settings_report.id,
         ):
             self.report_received(hdr.command_id, bytes(args.data))
