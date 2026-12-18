@@ -285,26 +285,18 @@ async def test_setpoint_is_written_when_the_mode_is_unknown(clusters, valve):
     _, thermostat = clusters
     valve.values.clear()
 
-    await thermostat.write_attributes(
-        {THERMOSTAT.occupied_heating_setpoint.name: 2200}
-    )
+    await thermostat.write_attributes({THERMOSTAT.occupied_heating_setpoint.name: 2200})
 
-    assert valve.writes == [
-        {THERMOSTAT.occupied_heating_setpoint.name: 2200}
-    ]
+    assert valve.writes == [{THERMOSTAT.occupied_heating_setpoint.name: 2200}]
 
 
-async def test_pending_timer_selection_survives_setpoint_mode_read(
-    clusters, valve
-):
+async def test_pending_timer_selection_survives_setpoint_mode_read(clusters, valve):
     """Keep the pending Timer selection when a setpoint write reads 0x6014."""
     private, thermostat = clusters
     await _select(private, SonoffTemporaryModeEditor.Timer)
 
     # The thermostat setpoint write verifies the current temporary mode.
-    await thermostat.write_attributes(
-        {THERMOSTAT.occupied_heating_setpoint.name: 2200}
-    )
+    await thermostat.write_attributes({THERMOSTAT.occupied_heating_setpoint.name: 2200})
 
     assert (
         private.get(SONOFF.temporary_mode_editor_mode.name)
@@ -313,9 +305,7 @@ async def test_pending_timer_selection_survives_setpoint_mode_read(
 
     await private.temporary_mode_apply()
 
-    assert valve.writes[-1] == {
-        SONOFF.temporary_mode.name: SonoffTemporaryMode.Timer
-    }
+    assert valve.writes[-1] == {SONOFF.temporary_mode.name: SonoffTemporaryMode.Timer}
     assert (
         private.get(SONOFF.temporary_mode_editor_mode.name)
         == SonoffTemporaryModeEditor.Timer
@@ -335,9 +325,7 @@ async def test_failed_temporary_mode_apply_keeps_editor_draft(clusters, valve):
     assert private._sonoff_trvzbl_temporary_mode_editor_dirty
 
     # A subsequent device read must not replace the pending editor selection.
-    await private.read_attributes(
-        [SONOFF.temporary_mode.name], allow_cache=False
-    )
+    await private.read_attributes([SONOFF.temporary_mode.name], allow_cache=False)
     assert (
         private.get(SONOFF.temporary_mode_editor_mode.name)
         == SonoffTemporaryModeEditor.Timer
