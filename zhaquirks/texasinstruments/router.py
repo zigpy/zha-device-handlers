@@ -26,7 +26,7 @@ class BasicCluster(CustomCluster, Basic):
         """Attribute definitions."""
 
         transmit_power: Final = ZCLAttributeDef(
-            id=0x1337, type=t.int8s, is_manufacturer_specific=True
+            id=0x1337, type=t.int8s, is_manufacturer_specific=False
         )
 
 
