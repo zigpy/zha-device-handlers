@@ -19,6 +19,7 @@ from zigpy.zcl.clusters.lighting import Color
 from zigpy.zcl.clusters.lightlink import LightLink
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
+from zhaquirks import PowerConfigurationCluster
 from zhaquirks.clusters import CustomCluster
 from zhaquirks.const import (
     BUTTON_1,
@@ -125,6 +126,13 @@ class OsramButtonCluster(CustomCluster):
         return result
 
 
+class OsramPowerConfigurationCluster(PowerConfigurationCluster):
+    """Battery percentage from voltage, as the switches report only the voltage."""
+
+    MIN_VOLTS = 2.5
+    MAX_VOLTS = 3.0
+
+
 class LightifyX4(CustomDevice):
     """Osram Lightify X4 device."""
 
@@ -221,7 +229,7 @@ class LightifyX4(CustomDevice):
                 DEVICE_TYPE: OSRAM_DEVICE,
                 INPUT_CLUSTERS: [
                     Basic.cluster_id,
-                    PowerConfiguration.cluster_id,
+                    OsramPowerConfigurationCluster,
                     PollControl.cluster_id,
                     LightLink.cluster_id,
                     OsramButtonCluster,
