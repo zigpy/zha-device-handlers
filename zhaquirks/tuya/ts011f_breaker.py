@@ -320,6 +320,9 @@ class VerifiedCommandClusterMixin(CustomCluster):
             fields = _select(records, group_id, key)
             if fields is not None:
                 return fields
+            raise TimeoutError(
+                f"TSN reply for group 0x{group_id:02X} omitted requested record"
+            )
         if self.REQUIRE_TSN_REPLY:
             raise TimeoutError(f"no TSN-matched report for group 0x{group_id:02X}")
         return await self._mirror.wait_for(

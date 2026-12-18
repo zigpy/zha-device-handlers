@@ -82,6 +82,12 @@ def _make_report_hdr(command_id: int, tsn: int = 1) -> foundation.ZCLHeader:
     )
 
 
+def _deliver_async_report(cluster, command_id: int, data: bytes) -> None:
+    """Deliver a non-TSN-matched async report via handle_cluster_request."""
+    args = cluster.client_commands[command_id].schema(data=data)
+    cluster.handle_cluster_request(_make_report_hdr(command_id, tsn=200), args)
+
+
 @pytest.fixture
 def breaker_device(zigpy_device_from_v2_quirk):
     """Return a quirked TS011F breaker device."""
@@ -1466,6 +1472,32 @@ async def test_unchanged_report_suppresses_redundant_events_and_failed_write_ree
         (cluster.AttributeDefs.over_current_enabled.id, True),
         (cluster.AttributeDefs.over_current_threshold.id, 32),
     ]
+
+
+async def test_partial_tsn_reply_does_not_fall_back_to_stray_async_report(
+    breaker_device, monkeypatch
+):
+    """Test that a partial TSN reply missing the requested key fails instead of accepting a stray report."""
+    monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.02)
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    schema = cluster.client_commands[CURR_VOLT_CMD].schema
+    call_num = 0
+
+    async def fake_command(command_id: int, payload: bytes):
+        nonlocal call_num
+        call_num += 1
+        if call_num == 1:
+            return schema(data=SAMPLE_E7_REPORT)
+        if call_num == 2:
+            return schema(data=payload)
+        # Stray async echo for key 1 arrives, then TSN reply omits key 1 (OV only)
+        _deliver_async_report(cluster, CURR_VOLT_CMD, bytes([1, 1, 0x00, 40]))
+        return schema(data=bytes([3, 1, 0x00, 250]))
+
+    with mock.patch.object(cluster, "command", side_effect=fake_command):
+        res = await cluster.write_attributes({"over_current_threshold": 40})
+
+    assert res[0][0].status == foundation.Status.FAILURE
 
 
 @pytest.mark.parametrize(
