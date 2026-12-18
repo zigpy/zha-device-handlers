@@ -43,7 +43,7 @@ The protocol runs on cluster 0xE001 of endpoint 1 (verified on hardware):
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 import logging
 import time
 from typing import Any, Final, NamedTuple
@@ -88,12 +88,19 @@ class _Observation(NamedTuple):
 
 
 def _select(
-    records: Mapping[RecordId, Mapping[int, Any]], group_id: int, key: int | None
+    records: Mapping[RecordId, Mapping[int, Any]],
+    group_id: int,
+    keys: Collection[int] | None,
 ) -> dict[int, Any] | None:
-    """Return the fields of ``(group_id, key)``, or of every record in ``group_id`` if ``key`` is None."""
-    if key is not None:
-        fields = records.get((group_id, key))
-        return dict(fields) if fields is not None else None
+    """Return merged fields for ``keys`` in ``group_id``, or all records if ``keys`` is None."""
+    if keys is not None:
+        if not all((group_id, key) in records for key in keys):
+            return None
+        return {
+            attr_id: value
+            for key in keys
+            for attr_id, value in records[(group_id, key)].items()
+        }
     merged = {
         attr_id: value
         for (gid, _), fields in records.items()
@@ -141,22 +148,27 @@ class _Mirror:
                 self._publish(attr_id, value, True)
 
     def since(
-        self, group_id: int, key: int | None, after: int
+        self, group_id: int, keys: Collection[int] | None, after: int
     ) -> dict[int, Any] | None:
-        """Return fields of ``(group_id, key)`` (or the whole group) observed after ``after``."""
+        """Return fields of ``keys`` in ``group_id`` (or the whole group) observed after ``after``."""
         newer = {
             rid: obs.fields
             for rid, obs in self._latest.items()
             if rid[0] == group_id and obs.seq > after
         }
-        return _select(newer, group_id, key)
+        return _select(newer, group_id, keys)
 
     async def wait_for(
-        self, group_id: int, key: int | None, *, after: int, timeout: float
+        self,
+        group_id: int,
+        keys: Collection[int] | None,
+        *,
+        after: int,
+        timeout: float,
     ) -> dict[int, Any]:
-        """Wait up to ``timeout`` for a report of ``(group_id, key)`` newer than ``after``."""
+        """Wait up to ``timeout`` for a report covering ``keys`` in ``group_id`` newer than ``after``."""
         async with asyncio.timeout(timeout):
-            while (fields := self.since(group_id, key, after)) is None:
+            while (fields := self.since(group_id, keys, after)) is None:
                 await self._changed.wait()
         return fields
 
@@ -297,9 +309,12 @@ class VerifiedCommandClusterMixin(CustomCluster):
     # --- Exchange ---------------------------------------------------------------
 
     async def _exchange(
-        self, group_id: int, payload: bytes, key: int | None
+        self,
+        group_id: int,
+        payload: bytes,
+        keys: Collection[int] | None = None,
     ) -> dict[int, Any]:
-        """Send one frame; return the newest report of ``key`` observed after sending.
+        """Send one frame; return the newest report of ``keys`` observed after sending.
 
         Caller must hold ``self._lock``. Raises the transport error or
         ``TimeoutError`` if no qualifying report arrives.
@@ -309,7 +324,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
             reply = await self._send(group_id, payload)
         except Exception:
             if not self.REQUIRE_TSN_REPLY:
-                fields = self._mirror.since(group_id, key, mark)
+                fields = self._mirror.since(group_id, keys, mark)
                 if fields is not None:
                     return fields
             raise
@@ -317,7 +332,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
         if reply is not None:
             records = self._decode(group_id, reply)
             self._mirror.observe(records)
-            fields = _select(records, group_id, key)
+            fields = _select(records, group_id, keys)
             if fields is not None:
                 return fields
             raise TimeoutError(
@@ -326,18 +341,22 @@ class VerifiedCommandClusterMixin(CustomCluster):
         if self.REQUIRE_TSN_REPLY:
             raise TimeoutError(f"no TSN-matched report for group 0x{group_id:02X}")
         return await self._mirror.wait_for(
-            group_id, key, after=mark, timeout=self.REPORT_TIMEOUT
+            group_id, keys, after=mark, timeout=self.REPORT_TIMEOUT
         )
 
     async def _query(
-        self, group_id: int, key: int | None = None, *, fresh: bool = True
+        self,
+        group_id: int,
+        keys: Collection[int] | None = None,
+        *,
+        fresh: bool = True,
     ) -> dict[int, Any]:
         """Query ``group_id``; if ``fresh``, mark every record in the reply fresh.
 
         Caller holds the lock.
         """
         mark = self._mirror.seq
-        fields = await self._exchange(group_id, self._encode_query(group_id), key)
+        fields = await self._exchange(group_id, self._encode_query(group_id), keys)
         if fresh:
             self._mirror.mark_fresh(group_id, after=mark)
         return fields
@@ -347,14 +366,13 @@ class VerifiedCommandClusterMixin(CustomCluster):
     async def _refresh(self, rids: set[RecordId]) -> None:
         """Query each group that still has a stale record in ``rids``, logging failures."""
         async with self._lock:
-            stale_groups = dict.fromkeys(
-                rid[0]
-                for rid in rids
-                if not self._mirror.is_fresh(rid, self.REFRESH_COOLDOWN)
-            )
-            for group_id in stale_groups:
+            stale_by_group: dict[int, set[int]] = {}
+            for group_id, key in rids:
+                if not self._mirror.is_fresh((group_id, key), self.REFRESH_COOLDOWN):
+                    stale_by_group.setdefault(group_id, set()).add(key)
+            for group_id, keys in stale_by_group.items():
                 try:
-                    await self._query(group_id)
+                    await self._query(group_id, keys)
                 except Exception as exc:  # noqa: BLE001
                     _LOGGER.warning(
                         "%s: reading group 0x%02X failed: %r",
@@ -445,7 +463,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
             displayed = {attr_id: self.get(attr_id) for attr_id in field_ids}
 
             mark = self._mirror.seq
-            before = await self._query(group_id, key, fresh=False)
+            before = await self._query(group_id, {key}, fresh=False)
             if any(attr_id not in before for attr_id in field_ids):
                 raise ValueError(f"device report for record {rid} is incomplete")
 
@@ -472,13 +490,13 @@ class VerifiedCommandClusterMixin(CustomCluster):
             payload = self._encode_write(rid, target)
             try:
                 try:
-                    after = await self._exchange(group_id, payload, key)
+                    after = await self._exchange(group_id, payload, {key})
                 except Exception:  # noqa: BLE001
                     # Outcome unknown: ask the device what it holds now.
-                    after = await self._query(group_id, key)
+                    after = await self._query(group_id, {key})
                 else:
                     if self.VERIFY_WITH_READBACK:
-                        after = await self._query(group_id, key)
+                        after = await self._query(group_id, {key})
             except Exception:
                 # No post-write answer from the device: stop trusting the cache.
                 self._mirror.invalidate(rid)

@@ -88,6 +88,15 @@ def _deliver_async_report(cluster, command_id: int, data: bytes) -> None:
     cluster.handle_cluster_request(_make_report_hdr(command_id, tsn=200), args)
 
 
+def _default_response(
+    command_id: int, status: foundation.Status
+) -> foundation.CommandSchema:
+    """Build a zigpy ZCL DefaultResponse for command_id and status."""
+    return foundation.GENERAL_COMMANDS[
+        foundation.GeneralCommand.Default_Response
+    ].schema(command_id=command_id, status=status)
+
+
 @pytest.fixture
 def breaker_device(zigpy_device_from_v2_quirk):
     """Return a quirked TS011F breaker device."""
@@ -1498,6 +1507,38 @@ async def test_partial_tsn_reply_does_not_fall_back_to_stray_async_report(
         res = await cluster.write_attributes({"over_current_threshold": 40})
 
     assert res[0][0].status == foundation.Status.FAILURE
+
+
+async def test_refresh_waits_for_requested_key_despite_unrelated_partial_report(
+    breaker_device, monkeypatch
+):
+    """Test that _refresh() waits for the requested key rather than returning on another key."""
+    monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.2)
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)  # stale OC=32
+    loop = asyncio.get_running_loop()
+
+    async def fake_command(command_id: int, payload: bytes):
+        # Unrelated partial report (OV only) arrives first; real full report (OC=50) follows
+        loop.call_soon(
+            _deliver_async_report, cluster, CURR_VOLT_CMD, bytes([3, 1, 0, 250])
+        )
+        loop.call_later(
+            0.01,
+            _deliver_async_report,
+            cluster,
+            CURR_VOLT_CMD,
+            bytes([1, 1, 0x00, 50]) + SAMPLE_E7_REPORT[4:],
+        )
+        return _default_response(command_id, foundation.Status.SUCCESS)
+
+    with mock.patch.object(cluster, "command", side_effect=fake_command):
+        res, _ = await cluster.read_attributes(
+            ["over_current_threshold"], allow_cache=False
+        )
+
+    assert res == {"over_current_threshold": 50}
+    assert _is_fresh(cluster, OC_RECORD)
 
 
 @pytest.mark.parametrize(
