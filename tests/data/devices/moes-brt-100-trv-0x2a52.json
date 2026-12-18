@@ -1,0 +1,803 @@
+{
+  "active_coordinator": false,
+  "available": true,
+  "child_devices": [],
+  "device_type": "EndDevice",
+  "endpoints": {
+    "1": {
+      "device_type": {
+        "id": 81,
+        "name": "SMART_PLUG"
+      },
+      "in_clusters": [
+        {
+          "attributes": [
+            {
+              "id": "0x0001",
+              "name": "app_version",
+              "value": 64,
+              "zcl_type": "uint8"
+            },
+            {
+              "id": "0x0004",
+              "name": "manufacturer",
+              "value": "_TZE200_b6wax7g0",
+              "zcl_type": "string"
+            },
+            {
+              "id": "0x0005",
+              "name": "model",
+              "value": "TS0601",
+              "zcl_type": "string"
+            },
+            {
+              "id": "0x0007",
+              "name": "power_source",
+              "value": 3,
+              "zcl_type": "enum8"
+            },
+            {
+              "id": "0xfffe",
+              "name": "reporting_status",
+              "value": 0,
+              "zcl_type": "enum8"
+            },
+            {
+              "id": "0x0000",
+              "name": "zcl_version",
+              "value": 3,
+              "zcl_type": "uint8"
+            }
+          ],
+          "cluster_id": "0x0000",
+          "endpoint_attribute": "basic"
+        },
+        {
+          "attributes": [
+            {
+              "id": "0x0021",
+              "name": "battery_percentage_remaining",
+              "value": 176,
+              "zcl_type": "uint8"
+            },
+            {
+              "id": "0x0033",
+              "name": "battery_quantity",
+              "value": 2,
+              "zcl_type": "uint8"
+            },
+            {
+              "id": "0x0034",
+              "name": "battery_rated_voltage",
+              "value": 15,
+              "zcl_type": "uint8"
+            },
+            {
+              "id": "0x0031",
+              "name": "battery_size",
+              "value": 3,
+              "zcl_type": "enum8"
+            }
+          ],
+          "cluster_id": "0x0001",
+          "endpoint_attribute": "power"
+        },
+        {
+          "attributes": [],
+          "cluster_id": "0x0004",
+          "endpoint_attribute": "groups"
+        },
+        {
+          "attributes": [],
+          "cluster_id": "0x0005",
+          "endpoint_attribute": "scenes"
+        },
+        {
+          "attributes": [
+            {
+              "id": "0x0004",
+              "name": "abs_max_heat_setpoint_limit",
+              "value": 3500,
+              "zcl_type": "int16"
+            },
+            {
+              "id": "0x0003",
+              "name": "abs_min_heat_setpoint_limit",
+              "value": 0,
+              "zcl_type": "int16"
+            },
+            {
+              "id": "0x001b",
+              "name": "ctrl_sequence_of_oper",
+              "value": 2,
+              "zcl_type": "enum8"
+            },
+            {
+              "id": "0x0000",
+              "name": "local_temperature",
+              "value": 2200,
+              "zcl_type": "int16"
+            },
+            {
+              "id": "0x0012",
+              "name": "occupied_heating_setpoint",
+              "value": 2000,
+              "zcl_type": "int16"
+            },
+            {
+              "id": "0x4002",
+              "name": "operation_preset",
+              "value": 2,
+              "zcl_type": "enum8"
+            },
+            {
+              "id": "0x001c",
+              "name": "system_mode",
+              "value": 4,
+              "zcl_type": "enum8"
+            }
+          ],
+          "cluster_id": "0x0201",
+          "endpoint_attribute": "thermostat"
+        },
+        {
+          "attributes": [
+            {
+              "id": "0xef05",
+              "name": "boost_countdown",
+              "value": 0,
+              "zcl_type": "uint32"
+            },
+            {
+              "id": "0xef67",
+              "name": "boost_duration",
+              "value": 900,
+              "zcl_type": "uint32"
+            },
+            {
+              "id": "0xef04",
+              "name": "boost_heating",
+              "value": 0,
+              "zcl_type": "bool"
+            },
+            {
+              "id": "0xef0d",
+              "name": "child_lock",
+              "value": 0,
+              "zcl_type": "bool"
+            },
+            {
+              "id": "0xef6b",
+              "name": "eco_temperature",
+              "value": 15,
+              "zcl_type": "uint32"
+            },
+            {
+              "id": "0xef6c",
+              "name": "max_temperature",
+              "value": 30,
+              "zcl_type": "uint32"
+            },
+            {
+              "id": "0xef6d",
+              "name": "min_temperature",
+              "value": 5,
+              "zcl_type": "uint32"
+            },
+            {
+              "id": "0xef69",
+              "name": "temperature_calibration",
+              "value": 1,
+              "zcl_type": "int32"
+            },
+            {
+              "id": "0xef09",
+              "name": "window",
+              "value": 0,
+              "zcl_type": "bool"
+            }
+          ],
+          "cluster_id": "0xef00",
+          "endpoint_attribute": "tuya_manufacturer"
+        }
+      ],
+      "out_clusters": [
+        {
+          "attributes": [],
+          "cluster_id": "0x000a",
+          "endpoint_attribute": "time"
+        },
+        {
+          "attributes": [
+            {
+              "id": "0x0002",
+              "name": "current_file_version",
+              "value": 64,
+              "zcl_type": "uint32"
+            }
+          ],
+          "cluster_id": "0x0019",
+          "endpoint_attribute": "ota",
+          "last_query_cmd": {
+            "current_file_version": 64,
+            "hardware_version": null,
+            "image_type": 5634,
+            "manufacturer_code": 4098
+          }
+        }
+      ],
+      "profile_id": 260
+    }
+  },
+  "exposes_features": [],
+  "friendly_manufacturer": "_TZE200_b6wax7g0",
+  "friendly_model": "TS0601",
+  "ieee": "00:3c:84:ff:fe:f2:d6:14",
+  "last_seen": "2026-12-09T10:52:54.055627+00:00",
+  "lqi": 196,
+  "manufacturer": "_TZE200_b6wax7g0",
+  "manufacturer_code": 4098,
+  "model": "TS0601",
+  "name": "_TZE200_b6wax7g0 TS0601",
+  "neighbors": [],
+  "node_descriptor": {
+    "aps_flags": 0,
+    "complex_descriptor_available": false,
+    "descriptor_capability_field": 0,
+    "frequency_band": 8,
+    "logical_type": "EndDevice",
+    "mac_capability_flags": 128,
+    "manufacturer_code": 4098,
+    "maximum_buffer_size": 82,
+    "maximum_incoming_transfer_size": 82,
+    "maximum_outgoing_transfer_size": 82,
+    "reserved": 0,
+    "server_mask": 11264,
+    "user_descriptor_available": false
+  },
+  "nwk": "0x2A52",
+  "original_signature": {
+    "endpoints": {
+      "1": {
+        "device_type": "0x0051",
+        "input_clusters": [
+          "0x0000",
+          "0x0004",
+          "0x0005",
+          "0xef00"
+        ],
+        "output_clusters": [
+          "0x0019",
+          "0x000a"
+        ],
+        "profile_id": "0x0104"
+      }
+    },
+    "manufacturer": "_TZE200_b6wax7g0",
+    "model": "TS0601",
+    "node_desc": {
+      "aps_flags": 0,
+      "complex_descriptor_available": 0,
+      "descriptor_capability_field": 0,
+      "frequency_band": 8,
+      "logical_type": 2,
+      "mac_capability_flags": 128,
+      "manufacturer_code": 4098,
+      "maximum_buffer_size": 82,
+      "maximum_incoming_transfer_size": 82,
+      "maximum_outgoing_transfer_size": 82,
+      "reserved": 0,
+      "server_mask": 11264,
+      "user_descriptor_available": 0
+    }
+  },
+  "power_source": "Battery or Unknown",
+  "quirk_applied": true,
+  "quirk_class": "zhaquirks.tuya.builder:(_TZE200_b6wax7g0 / TS0601)",
+  "routes": [],
+  "rssi": -51,
+  "version": 3,
+  "zha_lib_entities": {
+    "binary_sensor": [
+      {
+        "attribute_name": "window",
+        "available": true,
+        "child_device_id": null,
+        "class_name": "BinarySensor",
+        "device_class": "window",
+        "enabled": true,
+        "endpoint_id": 1,
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": true,
+        "extra_state_attribute_names": [],
+        "fallback_name": "Window",
+        "group_id": null,
+        "is_on": false,
+        "migrate_unique_ids": [],
+        "platform": "binary_sensor",
+        "primary": false,
+        "state_class": null,
+        "translation_key": "window",
+        "translation_placeholders": null
+      }
+    ],
+    "climate": [
+      {
+        "available": true,
+        "child_device_id": null,
+        "class_name": "BecaThermostat",
+        "current_temperature": 22.0,
+        "device_class": null,
+        "enabled": true,
+        "endpoint_id": 1,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "extra_state_attribute_names": [],
+        "fallback_name": null,
+        "fan_mode": "auto",
+        "fan_modes": null,
+        "group_id": null,
+        "hvac_action": null,
+        "hvac_mode": "heat",
+        "hvac_modes": [
+          "heat"
+        ],
+        "max_temp": 35.0,
+        "migrate_unique_ids": [],
+        "min_temp": 0.0,
+        "occupancy": null,
+        "occupied_cooling_setpoint": null,
+        "occupied_heating_setpoint": 2000,
+        "outdoor_temperature": null,
+        "pi_cooling_demand": null,
+        "pi_heating_demand": null,
+        "platform": "climate",
+        "preset_mode": "none",
+        "preset_modes": [
+          "none",
+          "away",
+          "Schedule",
+          "eco",
+          "boost",
+          "Temporary manual"
+        ],
+        "primary": true,
+        "state_class": null,
+        "supported_features": 401,
+        "sys_mode": "[<SystemMode.Heat: 4>]/heat",
+        "target_temperature": 20.0,
+        "target_temperature_high": null,
+        "target_temperature_low": null,
+        "translation_key": "thermostat",
+        "translation_placeholders": null,
+        "unoccupied_cooling_setpoint": null,
+        "unoccupied_heating_setpoint": null
+      }
+    ],
+    "number": [
+      {
+        "available": true,
+        "child_device_id": null,
+        "class_name": "NumberConfigurationEntity",
+        "device_class": "duration",
+        "enabled": true,
+        "endpoint_id": 1,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "extra_state_attribute_names": [],
+        "fallback_name": "Boost duration",
+        "group_id": null,
+        "migrate_unique_ids": [],
+        "mode": "auto",
+        "native_max_value": 900,
+        "native_min_value": 0,
+        "native_step": 1,
+        "native_unit_of_measurement": "s",
+        "native_value": 900,
+        "platform": "number",
+        "primary": false,
+        "state_class": null,
+        "translation_key": "boost_duration",
+        "translation_placeholders": null
+      },
+      {
+        "available": true,
+        "child_device_id": null,
+        "class_name": "NumberConfigurationEntity",
+        "device_class": "temperature",
+        "enabled": true,
+        "endpoint_id": 1,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "extra_state_attribute_names": [],
+        "fallback_name": "Eco temperature",
+        "group_id": null,
+        "migrate_unique_ids": [],
+        "mode": "auto",
+        "native_max_value": 30,
+        "native_min_value": 5,
+        "native_step": 1,
+        "native_unit_of_measurement": "\u00b0C",
+        "native_value": 15,
+        "platform": "number",
+        "primary": false,
+        "state_class": null,
+        "translation_key": "eco_temperature",
+        "translation_placeholders": null
+      },
+      {
+        "available": true,
+        "child_device_id": null,
+        "class_name": "NumberConfigurationEntity",
+        "device_class": "temperature",
+        "enabled": true,
+        "endpoint_id": 1,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "extra_state_attribute_names": [],
+        "fallback_name": "Maximum temperature",
+        "group_id": null,
+        "migrate_unique_ids": [],
+        "mode": "auto",
+        "native_max_value": 45,
+        "native_min_value": 5,
+        "native_step": 1,
+        "native_unit_of_measurement": "\u00b0C",
+        "native_value": 30,
+        "platform": "number",
+        "primary": false,
+        "state_class": null,
+        "translation_key": "max_temperature",
+        "translation_placeholders": null
+      },
+      {
+        "available": true,
+        "child_device_id": null,
+        "class_name": "NumberConfigurationEntity",
+        "device_class": "temperature",
+        "enabled": true,
+        "endpoint_id": 1,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "extra_state_attribute_names": [],
+        "fallback_name": "Minimum temperature",
+        "group_id": null,
+        "migrate_unique_ids": [],
+        "mode": "auto",
+        "native_max_value": 30,
+        "native_min_value": 0,
+        "native_step": 1,
+        "native_unit_of_measurement": "\u00b0C",
+        "native_value": 5,
+        "platform": "number",
+        "primary": false,
+        "state_class": null,
+        "translation_key": "min_temperature",
+        "translation_placeholders": null
+      },
+      {
+        "available": true,
+        "child_device_id": null,
+        "class_name": "NumberConfigurationEntity",
+        "device_class": "temperature_delta",
+        "enabled": true,
+        "endpoint_id": 1,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "extra_state_attribute_names": [],
+        "fallback_name": "Temperature calibration",
+        "group_id": null,
+        "migrate_unique_ids": [],
+        "mode": "auto",
+        "native_max_value": 9,
+        "native_min_value": -9,
+        "native_step": 1,
+        "native_unit_of_measurement": "K",
+        "native_value": 1,
+        "platform": "number",
+        "primary": false,
+        "state_class": null,
+        "translation_key": "temperature_calibration",
+        "translation_placeholders": null
+      }
+    ],
+    "sensor": [
+      {
+        "available": true,
+        "child_device_id": null,
+        "class_name": "LQISensor",
+        "device_class": null,
+        "enabled": true,
+        "endpoint_id": null,
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": false,
+        "extra_state_attribute_names": [],
+        "fallback_name": null,
+        "group_id": null,
+        "migrate_unique_ids": [],
+        "native_value": 196,
+        "platform": "sensor",
+        "primary": false,
+        "state_class": "measurement",
+        "suggested_display_precision": null,
+        "translation_key": "lqi",
+        "translation_placeholders": null,
+        "unit": null
+      },
+      {
+        "available": true,
+        "child_device_id": null,
+        "class_name": "RSSISensor",
+        "device_class": "signal_strength",
+        "enabled": false,
+        "endpoint_id": null,
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": false,
+        "extra_state_attribute_names": [],
+        "fallback_name": null,
+        "group_id": null,
+        "migrate_unique_ids": [],
+        "native_value": -51,
+        "platform": "sensor",
+        "primary": false,
+        "state_class": "measurement",
+        "suggested_display_precision": null,
+        "translation_key": "rssi",
+        "translation_placeholders": null,
+        "unit": "dBm"
+      },
+      {
+        "available": true,
+        "battery_quantity": 2,
+        "battery_size": "AA",
+        "battery_voltage": null,
+        "child_device_id": null,
+        "class_name": "Battery",
+        "device_class": "battery",
+        "enabled": true,
+        "endpoint_id": 1,
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": true,
+        "extra_state_attribute_names": [
+          "battery_quantity",
+          "battery_size",
+          "battery_voltage"
+        ],
+        "fallback_name": null,
+        "group_id": null,
+        "migrate_unique_ids": [],
+        "native_value": 88.0,
+        "platform": "sensor",
+        "primary": false,
+        "state_class": "measurement",
+        "suggested_display_precision": 0,
+        "translation_key": null,
+        "translation_placeholders": null,
+        "unit": "%"
+      },
+      {
+        "available": true,
+        "child_device_id": null,
+        "class_name": "ThermostatHVACAction",
+        "device_class": null,
+        "enabled": true,
+        "endpoint_id": 1,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "extra_state_attribute_names": [],
+        "fallback_name": null,
+        "group_id": null,
+        "migrate_unique_ids": [],
+        "native_value": null,
+        "platform": "sensor",
+        "primary": false,
+        "state_class": null,
+        "suggested_display_precision": null,
+        "translation_key": "hvac_action",
+        "translation_placeholders": null,
+        "unit": null
+      },
+      {
+        "available": true,
+        "child_device_id": null,
+        "class_name": "Sensor",
+        "device_class": "duration",
+        "enabled": true,
+        "endpoint_id": 1,
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": true,
+        "extra_state_attribute_names": [],
+        "fallback_name": "Boost countdown",
+        "group_id": null,
+        "migrate_unique_ids": [],
+        "native_value": 0,
+        "platform": "sensor",
+        "primary": false,
+        "state_class": "measurement",
+        "suggested_display_precision": null,
+        "translation_key": "boost_countdown",
+        "translation_placeholders": null,
+        "unit": "min"
+      },
+      {
+        "available": true,
+        "child_device_id": null,
+        "class_name": "Sensor",
+        "device_class": null,
+        "enabled": true,
+        "endpoint_id": 1,
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": true,
+        "extra_state_attribute_names": [],
+        "fallback_name": "Weekly schedule",
+        "group_id": null,
+        "migrate_unique_ids": [],
+        "native_value": null,
+        "platform": "sensor",
+        "primary": false,
+        "state_class": null,
+        "suggested_display_precision": null,
+        "translation_key": "schedule",
+        "translation_placeholders": null,
+        "unit": null
+      },
+      {
+        "available": true,
+        "child_device_id": null,
+        "class_name": "Sensor",
+        "device_class": null,
+        "enabled": true,
+        "endpoint_id": 1,
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": false,
+        "extra_state_attribute_names": [],
+        "fallback_name": "Valve position",
+        "group_id": null,
+        "migrate_unique_ids": [],
+        "native_value": null,
+        "platform": "sensor",
+        "primary": false,
+        "state_class": "measurement",
+        "suggested_display_precision": null,
+        "translation_key": "valve_position",
+        "translation_placeholders": null,
+        "unit": "%"
+      }
+    ],
+    "switch": [
+      {
+        "attribute_name": "boost_heating",
+        "available": true,
+        "child_device_id": null,
+        "class_name": "ConfigurableAttributeSwitch",
+        "device_class": null,
+        "enabled": true,
+        "endpoint_id": 1,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "extra_state_attribute_names": [],
+        "fallback_name": "Boost heating",
+        "force_inverted": false,
+        "group_id": null,
+        "invert_attribute_name": null,
+        "inverted": false,
+        "is_on": false,
+        "migrate_unique_ids": [],
+        "off_value": 0,
+        "on_value": 1,
+        "platform": "switch",
+        "primary": false,
+        "state_class": null,
+        "translation_key": "boost_heating",
+        "translation_placeholders": null
+      },
+      {
+        "attribute_name": "child_lock",
+        "available": true,
+        "child_device_id": null,
+        "class_name": "ConfigurableAttributeSwitch",
+        "device_class": null,
+        "enabled": true,
+        "endpoint_id": 1,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "extra_state_attribute_names": [],
+        "fallback_name": "Child lock",
+        "force_inverted": false,
+        "group_id": null,
+        "invert_attribute_name": null,
+        "inverted": false,
+        "is_on": false,
+        "migrate_unique_ids": [],
+        "off_value": 0,
+        "on_value": 1,
+        "platform": "switch",
+        "primary": false,
+        "state_class": null,
+        "translation_key": "child_lock",
+        "translation_placeholders": null
+      },
+      {
+        "attribute_name": "eco_mode",
+        "available": true,
+        "child_device_id": null,
+        "class_name": "ConfigurableAttributeSwitch",
+        "device_class": null,
+        "enabled": true,
+        "endpoint_id": 1,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "extra_state_attribute_names": [],
+        "fallback_name": "Eco mode",
+        "force_inverted": false,
+        "group_id": null,
+        "invert_attribute_name": null,
+        "inverted": false,
+        "is_on": false,
+        "migrate_unique_ids": [],
+        "off_value": 0,
+        "on_value": 1,
+        "platform": "switch",
+        "primary": false,
+        "state_class": null,
+        "translation_key": "eco_mode",
+        "translation_placeholders": null
+      },
+      {
+        "attribute_name": "window_detection",
+        "available": true,
+        "child_device_id": null,
+        "class_name": "ConfigurableAttributeSwitch",
+        "device_class": null,
+        "enabled": true,
+        "endpoint_id": 1,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "extra_state_attribute_names": [],
+        "fallback_name": "Window detection",
+        "force_inverted": false,
+        "group_id": null,
+        "invert_attribute_name": null,
+        "inverted": false,
+        "is_on": false,
+        "migrate_unique_ids": [],
+        "off_value": 0,
+        "on_value": 1,
+        "platform": "switch",
+        "primary": false,
+        "state_class": null,
+        "translation_key": "window_detection",
+        "translation_placeholders": null
+      }
+    ],
+    "update": [
+      {
+        "available": true,
+        "child_device_id": null,
+        "class_name": "FirmwareUpdateEntity",
+        "device_class": "firmware",
+        "enabled": true,
+        "endpoint_id": 1,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "extra_state_attribute_names": [],
+        "fallback_name": null,
+        "group_id": null,
+        "in_progress": false,
+        "installed_version": "0x00000040",
+        "latest_version": null,
+        "migrate_unique_ids": [],
+        "platform": "update",
+        "primary": false,
+        "release_notes": null,
+        "release_summary": null,
+        "release_url": null,
+        "state_class": null,
+        "supported_features": 23,
+        "translation_key": null,
+        "translation_placeholders": null,
+        "update_percentage": null
+      }
+    ]
+  }
+}
