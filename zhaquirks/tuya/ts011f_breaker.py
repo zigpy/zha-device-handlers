@@ -280,7 +280,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
         if (
             isinstance(value, bool)
             or not isinstance(value, (int, float))
-            or not float(value).is_integer()
+            or (isinstance(value, float) and not value.is_integer())
         ):
             raise ValueError(f"{value!r} is not an integer for {attr_def.name}")
         int_value = int(value)

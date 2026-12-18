@@ -1617,6 +1617,15 @@ async def test_stale_async_report_before_readback_transport_error_not_marked_fre
     assert not _is_fresh(cluster, OC_RECORD)
 
 
+async def test_validate_value_large_int_raises_value_error_not_overflow(
+    breaker_device,
+):
+    """Test that passing a huge int to _validate_value raises ValueError instead of OverflowError."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    with pytest.raises(ValueError):
+        cluster._validate_value(cluster.AttributeDefs.over_current_threshold, 10**400)
+
+
 @pytest.mark.parametrize(
     ("diagnostics_file", "ieee"),
     [
