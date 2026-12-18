@@ -205,7 +205,6 @@ async def test_write_refuses_when_companion_drifted_from_cache(breaker_device):
     assert calls == [
         (CURR_VOLT_CMD, b""),
         (CURR_VOLT_CMD, bytes([1, 1, 0x00, 50])),
-        (CURR_VOLT_CMD, b""),
     ]
     assert res_ok == [
         [
@@ -229,7 +228,6 @@ async def test_write_refuses_when_companion_drifted_from_cache(breaker_device):
     assert calls == [
         (CURR_VOLT_CMD, b""),
         (CURR_VOLT_CMD, bytes([1, 0, 0x00, 60])),
-        (CURR_VOLT_CMD, b""),
     ]
     assert cluster.get("over_current_enabled") is False
     assert cluster.get("over_current_threshold") == 60
@@ -254,7 +252,7 @@ async def test_write_idempotent_noop_and_whole_float(breaker_device):
         # Writing the already-active value (32.0 as ZHA Number sends) only queries
         res_noop = await cluster.write_attributes({"over_current_threshold": 32.0})
         assert _is_fresh(cluster, OC_RECORD)
-        # Writing a new whole-number float (40.0) queries, writes, and reads back
+        # Writing a new whole-number float (40.0) queries and writes (no redundant read-back)
         res_write = await cluster.write_attributes({"over_current_threshold": 40.0})
 
     assert res_noop[0][0].status == foundation.Status.SUCCESS
@@ -263,7 +261,6 @@ async def test_write_idempotent_noop_and_whole_float(breaker_device):
         (CURR_VOLT_CMD, b""),
         (CURR_VOLT_CMD, b""),
         (CURR_VOLT_CMD, bytes([1, 1, 0x00, 40])),
-        (CURR_VOLT_CMD, b""),
     ]
     assert cluster.get("over_current_threshold") == 40
 
@@ -291,7 +288,7 @@ async def test_write_validation_rejects_bad_types_and_ranges(breaker_device):
 
 
 async def test_write_rejection_and_readback_recovery(breaker_device, monkeypatch):
-    """Test write rejection, fallback read-back on timeout, and VERIFY_WITH_READBACK."""
+    """Test write rejection and fallback read-back recovery on dropped write reply."""
     monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.01)
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
 
@@ -336,26 +333,8 @@ async def test_write_rejection_and_readback_recovery(breaker_device, monkeypatch
         (CURR_VOLT_CMD, bytes([1, 1, 0x00, 40])),
         (CURR_VOLT_CMD, b""),
     ]
-
-    # 3. Skipping unconditional read-back when VERIFY_WITH_READBACK = False
-    monkeypatch.setattr(TongouProtectionCluster, "VERIFY_WITH_READBACK", False)
-    no_rb_calls: list[tuple[int, bytes]] = []
-
-    async def fake_no_readback(command_id: int, payload: bytes):
-        no_rb_calls.append((command_id, payload))
-        if len(no_rb_calls) == 1:
-            cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
-        else:
-            cluster.report_received(CURR_VOLT_CMD, bytes([1, 1, 0x00, 45]))
-        return foundation.Status.SUCCESS
-
-    with mock.patch.object(cluster, "command", side_effect=fake_no_readback):
-        res = await cluster.write_attributes({"over_current_threshold": 45})
-    assert res[0][0].status == foundation.Status.SUCCESS
-    assert no_rb_calls == [
-        (CURR_VOLT_CMD, b""),
-        (CURR_VOLT_CMD, bytes([1, 1, 0x00, 45])),
-    ]
+    assert cluster.get("over_current_threshold") == 40
+    assert _is_fresh(cluster, OC_RECORD)
 
 
 async def test_read_attributes_queries_and_caches(breaker_device):
@@ -620,27 +599,6 @@ async def test_fallback_readback_failures(breaker_device, monkeypatch):
     assert res[0][0].status == foundation.Status.FAILURE
     assert len(calls2) == 3
     assert cluster.get("over_current_threshold") == 32
-
-    # 3. Write reply arrives (45A), then VERIFY_WITH_READBACK query times out
-    calls3: list[tuple[int, bytes]] = []
-
-    async def fake_verify_readback_timeout(command_id: int, payload: bytes):
-        calls3.append((command_id, payload))
-        if len(calls3) == 1:
-            cluster.report_received(CURR_VOLT_CMD, SAMPLE_E7_REPORT)
-        elif len(calls3) == 2:
-            cluster.report_received(CURR_VOLT_CMD, bytes([1, 1, 0x00, 45]))
-        # 3rd call (VERIFY_WITH_READBACK query) gets no response
-        return foundation.Status.SUCCESS
-
-    with mock.patch.object(
-        cluster, "command", side_effect=fake_verify_readback_timeout
-    ):
-        res = await cluster.write_attributes({"over_current_threshold": 45})
-    assert res[0][0].status == foundation.Status.FAILURE
-    assert len(calls3) == 3
-    # Cache shows the newest device report (the write echo); freshness is revoked
-    assert cluster.get("over_current_threshold") == 45
     assert not _is_fresh(cluster, OC_RECORD)
 
 
@@ -757,8 +715,6 @@ async def test_queued_writes_run_in_order_and_failure_keeps_newest_report(
         if payload == b"":
             if not fail_queries:
                 cluster.report_received(CURR_VOLT_CMD, bytes(live_e7))
-                if live_e7[3] == 34:
-                    fail_queries = True  # device goes quiet after 34 is confirmed
         else:
             threshold = int.from_bytes(payload[2:4], "big")
             writes_sent.append(threshold)
@@ -767,6 +723,8 @@ async def test_queued_writes_run_in_order_and_failure_keeps_newest_report(
                 await release_first_write.wait()
             live_e7[:4] = payload
             cluster.report_received(CURR_VOLT_CMD, bytes(live_e7))
+            if threshold == 34:
+                fail_queries = True  # device goes quiet after 34 is confirmed
         return foundation.Status.SUCCESS
 
     with mock.patch.object(cluster, "command", side_effect=fake_command):
@@ -857,43 +815,32 @@ async def test_partial_refresh_reply_marks_only_reported_records_fresh(
 async def test_tsn_matched_reply_and_transport_error_after_report(
     breaker_device, monkeypatch
 ):
-    """Test F7 and F8: TSN-matched reply wins over stray async report; transport error after report."""
+    """Test TSN-matched reply precedence, transport error rejection, and REQUIRE_TSN_REPLY."""
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
     report_schema = cluster.client_commands[CURR_VOLT_CMD].schema
 
-    # 1. TSN-matched command() reply overrides a stray async report during read-back (F7)
+    # 1. TSN-matched command() reply overrides a stray async report during write
     live_e7 = bytearray(SAMPLE_E7_REPORT)
-    call_num = 0
 
     async def fake_tsn_command(command_id: int, payload: bytes):
-        nonlocal call_num
-        call_num += 1
-        if payload == b"":
-            if call_num == 3:
-                # Stray async echo with stale value arrives before TSN-matched read-back
-                cluster.report_received(CURR_VOLT_CMD, bytes([1, 1, 0x00, 40]))
-            return report_schema(data=bytes(live_e7))
-        # Device echoes write payload but does NOT persist it in live_e7
-        return report_schema(data=payload)
+        if payload:
+            # Stray async report with requested value arrives before TSN-matched reply keeping 32A
+            cluster.report_received(CURR_VOLT_CMD, bytes([1, 1, 0x00, 40]))
+        return report_schema(data=bytes(live_e7))
 
     with mock.patch.object(cluster, "command", side_effect=fake_tsn_command):
         res = await cluster.write_attributes({"over_current_threshold": 40})
     assert res[0][0].status == foundation.Status.FAILURE
     assert cluster.get("over_current_threshold") == 32
 
-    # 2. Transport error from command() after matching report already arrived (F8)
+    # 2. Transport error from command() fails even if an async report arrived during _send()
     async def fake_report_then_error(command_id: int, payload: bytes):
-        if payload == b"":
-            cluster.report_received(CURR_VOLT_CMD, bytes(live_e7))
-            raise OSError("missing Default Response after report already arrived")
-        live_e7[:4] = payload
         cluster.report_received(CURR_VOLT_CMD, bytes(live_e7))
-        return foundation.Status.SUCCESS
+        raise OSError("DeliveryError after stray report")
 
     with mock.patch.object(cluster, "command", side_effect=fake_report_then_error):
         res = await cluster.write_attributes({"over_current_threshold": 40})
-    assert res[0][0].status == foundation.Status.SUCCESS
-    assert cluster.get("over_current_threshold") == 40
+    assert res[0][0].status == foundation.Status.FAILURE
 
     # 3. REQUIRE_TSN_REPLY=True rejects async-only replies and transport errors
     monkeypatch.setattr(TongouProtectionCluster, "REQUIRE_TSN_REPLY", True)
@@ -1064,7 +1011,7 @@ async def test_write_transport_error_matrix(breaker_device, monkeypatch):
     assert not _is_fresh(cluster, OC_RECORD)
     assert cluster.get("over_current_threshold") == 32
 
-    # 4. Transport error on write AFTER matching write reply already arrived -> proceeds to read-back
+    # 4. Transport error on write AFTER matching async report arrived -> falls back to read-back (Bug #4)
     calls4: list[tuple[int, bytes]] = []
 
     async def fake_write_report_then_err(command_id: int, payload: bytes):
@@ -1074,7 +1021,7 @@ async def test_write_transport_error_matrix(breaker_device, monkeypatch):
             return foundation.Status.SUCCESS
         if len(calls4) == 2:
             cluster.report_received(CURR_VOLT_CMD, bytes([1, 1, 0x00, 40]))
-            raise OSError("missing Default Response after write reply arrived")
+            raise OSError("DeliveryError after stray async report")
         cluster.report_received(CURR_VOLT_CMD, bytes([1, 1, 0x00, 40]))
         return foundation.Status.SUCCESS
 
@@ -1083,28 +1030,7 @@ async def test_write_transport_error_matrix(breaker_device, monkeypatch):
     assert res[0][0].status == foundation.Status.SUCCESS
     assert len(calls4) == 3
     assert cluster.get("over_current_threshold") == 40
-
-    # 5. Write reply arrives, then VERIFY_WITH_READBACK raises transport error -> FAILURE & invalidates refresh
-    _mark_fresh(cluster, OC_RECORD)
-    calls5: list[tuple[int, bytes]] = []
-
-    async def fake_readback_transport_err(command_id: int, payload: bytes):
-        calls5.append((command_id, payload))
-        if len(calls5) == 1:
-            cluster.report_received(CURR_VOLT_CMD, bytes([1, 1, 0x00, 40]))
-            return foundation.Status.SUCCESS
-        if len(calls5) == 2:
-            cluster.report_received(CURR_VOLT_CMD, bytes([1, 1, 0x00, 45]))
-            return foundation.Status.SUCCESS
-        raise OSError("DeliveryError on VERIFY_WITH_READBACK")
-
-    with mock.patch.object(cluster, "command", side_effect=fake_readback_transport_err):
-        res = await cluster.write_attributes({"over_current_threshold": 45})
-    assert res[0][0].status == foundation.Status.FAILURE
-    assert len(calls5) == 3
-    assert not _is_fresh(cluster, OC_RECORD)
-    # Newest device report (write echo, 45) stays cached; freshness is revoked
-    assert cluster.get("over_current_threshold") == 45
+    assert _is_fresh(cluster, OC_RECORD)
 
 
 async def test_cancellation_mid_write_cleans_up_and_unblocks_cluster(breaker_device):
@@ -1529,8 +1455,6 @@ async def test_partial_tsn_reply_does_not_fall_back_to_stray_async_report(
         call_num += 1
         if call_num == 1:
             return schema(data=SAMPLE_E7_REPORT)
-        if call_num == 2:
-            return schema(data=payload)
         # Stray async echo for key 1 arrives, then TSN reply omits key 1 (OV only)
         _deliver_async_report(cluster, CURR_VOLT_CMD, bytes([1, 1, 0x00, 40]))
         return schema(data=bytes([3, 1, 0x00, 250]))
@@ -1539,6 +1463,9 @@ async def test_partial_tsn_reply_does_not_fall_back_to_stray_async_report(
         res = await cluster.write_attributes({"over_current_threshold": 40})
 
     assert res[0][0].status == foundation.Status.FAILURE
+    assert (
+        call_num == 3
+    )  # pre-write query, partial write reply, partial fallback read-back
 
 
 async def test_refresh_waits_for_requested_key_despite_unrelated_partial_report(
@@ -1605,23 +1532,25 @@ async def test_incomplete_post_write_report_leaves_record_stale(
         call_num += 1
         if call_num == 1:
             return SAMPLE_E7_REPORT
-        if call_num == 2:
-            return payload + SAMPLE_E7_REPORT[4:]
-        # Post-write read-back emits an incomplete record (missing threshold)
+        # Post-write reply emits an incomplete record (missing threshold)
         cluster._mirror.observe({OC_RECORD: {enabled_id: True}})
         return None
 
-    with mock.patch.object(cluster, "_send", side_effect=fake_send):
+    with (
+        mock.patch.object(cluster, "_send", side_effect=fake_send),
+        mock.patch.object(cluster, "_republish_record") as republish_mock,
+    ):
         res = await cluster.write_attributes({"over_current_threshold": 40})
 
     assert res[0][0].status == foundation.Status.FAILURE
     assert not _is_fresh(cluster, OC_RECORD)
+    assert republish_mock.call_count == 0
 
 
 async def test_stale_async_report_before_readback_transport_error_not_marked_fresh(
     breaker_device, monkeypatch
 ):
-    """Test that a stale async report before read-back transport failure does not mark record fresh."""
+    """Test Bug #2b: stale async report before fallback read-back transport failure neither marks fresh nor republishes."""
     monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.02)
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
     call_num = 0
@@ -1633,20 +1562,20 @@ async def test_stale_async_report_before_readback_transport_error_not_marked_fre
             _deliver_async_report(cluster, CURR_VOLT_CMD, SAMPLE_E7_REPORT)
             return foundation.Status.SUCCESS
         if call_num == 2:
-            # Device actually applied 40 A
-            _deliver_async_report(
-                cluster, CURR_VOLT_CMD, bytes([1, 1, 0x00, 40]) + SAMPLE_E7_REPORT[4:]
-            )
-            return foundation.Status.SUCCESS
-        # Delayed stale report (32 A) arrives before read-back raises DeliveryError
+            raise OSError("DeliveryError on write")
+        # Delayed stale report (32 A) arrives before fallback read-back raises DeliveryError
         _deliver_async_report(cluster, CURR_VOLT_CMD, SAMPLE_E7_REPORT)
         raise OSError("DeliveryError on read-back")
 
-    with mock.patch.object(cluster, "command", side_effect=fake_command):
+    with (
+        mock.patch.object(cluster, "command", side_effect=fake_command),
+        mock.patch.object(cluster, "_republish_record") as republish_mock,
+    ):
         res = await cluster.write_attributes({"over_current_threshold": 40})
 
     assert res[0][0].status == foundation.Status.FAILURE
     assert not _is_fresh(cluster, OC_RECORD)
+    assert republish_mock.call_count == 0
 
 
 async def test_validate_value_large_int_raises_value_error_not_overflow(
@@ -1658,39 +1587,32 @@ async def test_validate_value_large_int_raises_value_error_not_overflow(
         cluster._validate_value(cluster.AttributeDefs.over_current_threshold, 10**400)
 
 
-async def test_unconfirmed_prewrite_fallback_does_not_skip_write_or_mark_fresh(
+async def test_prewrite_transport_error_with_stray_report_aborts_immediately(
     breaker_device, monkeypatch
 ):
-    """Test C1: transport error + stray report matching target does not shortcut as no-op."""
+    """Test C1: pre-write transport error after stray report aborts without writing or marking fresh."""
     monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.01)
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
     calls: list[tuple[int, bytes]] = []
 
     async def fake_command(command_id: int, payload: bytes):
         calls.append((command_id, payload))
-        if len(calls) == 1:
-            # Stray report matches target (32 A), but pre-write query transport fails
-            _deliver_async_report(cluster, CURR_VOLT_CMD, SAMPLE_E7_REPORT)
-            raise OSError("DeliveryError on pre-write query")
-        raise OSError("device unreachable")
+        # Stray report matches target (32 A), but pre-write query transport fails
+        _deliver_async_report(cluster, CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+        raise OSError("DeliveryError on pre-write query")
 
     with mock.patch.object(cluster, "command", side_effect=fake_command):
         res = await cluster.write_attributes({"over_current_threshold": 32})
 
     assert res[0][0].status == foundation.Status.FAILURE
-    # Must have attempted the write frame and fallback read-back, not skipped as a no-op
-    assert calls == [
-        (CURR_VOLT_CMD, b""),
-        (CURR_VOLT_CMD, bytes([1, 1, 0x00, 32])),
-        (CURR_VOLT_CMD, b""),
-    ]
+    assert calls == [(CURR_VOLT_CMD, b"")]
     assert not _is_fresh(cluster, OC_RECORD)
 
 
-async def test_confirmed_write_not_overridden_as_mismatch_by_unconfirmed_readback(
+async def test_failed_write_and_failed_readback_with_stray_matching_report_fails(
     breaker_device,
 ):
-    """Test C2: stale fallback report on failed read-back raises TimeoutError, not mismatch."""
+    """Test Bug #2a: write error + read-back error after stray matching report returns FAILURE."""
     cluster = breaker_device.endpoints[1].tuya_external_switch_type
     schema = cluster.client_commands[CURR_VOLT_CMD].schema
     call_num = 0
@@ -1701,24 +1623,13 @@ async def test_confirmed_write_not_overridden_as_mismatch_by_unconfirmed_readbac
         if call_num == 1:
             return schema(data=SAMPLE_E7_REPORT)
         if call_num == 2:
-            # Authoritative TSN-matched write reply confirms 40 A
-            return schema(data=bytes([1, 1, 0x00, 40]) + SAMPLE_E7_REPORT[4:])
-        # Stray stale 32 A report arrives before read-back transport fails
-        _deliver_async_report(cluster, CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+            raise OSError("DeliveryError on write")
+        # Stray async report matches target (40 A), then fallback read-back transport fails
+        _deliver_async_report(
+            cluster, CURR_VOLT_CMD, bytes([1, 1, 0x00, 40]) + SAMPLE_E7_REPORT[4:]
+        )
         raise OSError("DeliveryError on read-back")
 
-    with (
-        mock.patch.object(cluster, "command", side_effect=fake_command),
-        pytest.raises(TimeoutError, match="unconfirmed"),
-    ):
-        await cluster._write_record(
-            OC_RECORD, {cluster.AttributeDefs.over_current_threshold.id: 40}
-        )
-
-    assert not _is_fresh(cluster, OC_RECORD)
-
-    # Via write_attributes(): returns FAILURE and does not call _republish_record()
-    call_num = 0
     with (
         mock.patch.object(cluster, "command", side_effect=fake_command),
         mock.patch.object(cluster, "_republish_record") as republish_mock,
@@ -1728,6 +1639,68 @@ async def test_confirmed_write_not_overridden_as_mismatch_by_unconfirmed_readbac
     assert res[0][0].status == foundation.Status.FAILURE
     assert republish_mock.call_count == 0
     assert not _is_fresh(cluster, OC_RECORD)
+
+
+async def test_readback_default_response_rejection_does_not_republish_stale_state(
+    breaker_device,
+):
+    """Test Bug #3: DefaultResponse rejection on fallback read-back does not republish stale state."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    schema = cluster.client_commands[CURR_VOLT_CMD].schema
+
+    with mock.patch.object(
+        cluster,
+        "command",
+        new=mock.AsyncMock(return_value=schema(data=SAMPLE_E7_REPORT)),
+    ):
+        await cluster.read_attributes(["over_current_threshold"])
+    assert _is_fresh(cluster, OC_RECORD)
+
+    listener = ClusterListener(cluster)
+    call_num = 0
+
+    async def fake_command(command_id: int, payload: bytes):
+        nonlocal call_num
+        call_num += 1
+        if call_num == 1:
+            return schema(data=SAMPLE_E7_REPORT)
+        if call_num == 2:
+            raise OSError("DeliveryError on write")
+        return _default_response(CURR_VOLT_CMD, foundation.Status.FAILURE)
+
+    with mock.patch.object(cluster, "command", side_effect=fake_command):
+        res = await cluster.write_attributes({"over_current_threshold": 40})
+
+    assert res[0][0].status == foundation.Status.FAILURE
+    assert not _is_fresh(cluster, OC_RECORD)
+    assert listener.attribute_updates == []
+
+
+async def test_read_failed_stale_record_does_not_fail_fresh_sibling(breaker_device):
+    """Test Bug #1: failing to refresh a stale record does not fail an already-fresh sibling in the same group."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    schema = cluster.client_commands[CURR_VOLT_CMD].schema
+
+    # Make over_voltage fresh via partial reply; over_current remains stale
+    with mock.patch.object(
+        cluster,
+        "command",
+        new=mock.AsyncMock(return_value=schema(data=SAMPLE_E7_REPORT[4:8])),
+    ):
+        success, failure = await cluster.read_attributes(["over_voltage_threshold"])
+    assert success == {"over_voltage_threshold": 250}
+    assert failure == {}
+    assert _is_fresh(cluster, OV_RECORD)
+    assert not _is_fresh(cluster, OC_RECORD)
+
+    # Refreshing both with allow_cache=False when 0xE7 fails keeps fresh over_voltage in success
+    with mock.patch.object(cluster, "command", side_effect=OSError("timeout")):
+        success, failure = await cluster.read_attributes(
+            ["over_voltage_threshold", "over_current_threshold"], allow_cache=False
+        )
+
+    assert success == {"over_voltage_threshold": 250}
+    assert failure == {"over_current_threshold": foundation.Status.FAILURE}
 
 
 async def test_default_response_rejection_fails_fast_without_fallback(breaker_device):
@@ -1988,7 +1961,7 @@ async def test_zigpy_request_and_packet_received_transport(breaker_device):
         res = await cluster.write_attributes({"over_current_threshold": 45})
 
     assert res[0][0].status == foundation.Status.SUCCESS
-    assert wire_payloads == [b"", bytes([1, 1, 0x00, 45]), b""]
+    assert wire_payloads == [b"", bytes([1, 1, 0x00, 45])]
     assert cluster.get("over_current_threshold") == 45
     assert _is_fresh(cluster, OC_RECORD)
 
@@ -2039,10 +2012,10 @@ async def test_write_end_to_end_with_tsn_matched_replies(breaker_device):
         return cluster.client_commands[command_id].schema(data=bytes(state))
 
     with mock.patch.object(cluster, "command", side_effect=fake_tsn_command):
-        # 1. Normal write: pre-write query, write(40), read-back query
+        # 1. Normal write: pre-write query and write(40) (no redundant read-back)
         res_ok = await cluster.write_attributes({"over_current_threshold": 40})
         assert res_ok[0][0].status == foundation.Status.SUCCESS
-        assert sent == [b"", bytes([1, 1, 0x00, 40]), b""]
+        assert sent == [b"", bytes([1, 1, 0x00, 40])]
         assert cluster.get("over_current_threshold") == 40
         assert _is_fresh(cluster, OC_RECORD)
 
@@ -2082,7 +2055,7 @@ async def test_write_end_to_end_with_default_response_and_async_reports(
         res = await cluster.write_attributes({"over_current_threshold": 42})
 
     assert res[0][0].status == foundation.Status.SUCCESS
-    assert sent == [b"", bytes([1, 1, 0x00, 42]), b""]
+    assert sent == [b"", bytes([1, 1, 0x00, 42])]
     assert cluster.get("over_current_threshold") == 42
 
 
@@ -2283,9 +2256,7 @@ async def test_breaker_end_to_end(monkeypatch, diagnostics_file, ieee):
             (CURR_VOLT_CMD, b""),
             (CURR_VOLT_CMD, bytes([1, 1, 0x00, 40])),
             (CURR_VOLT_CMD, b""),
-            (CURR_VOLT_CMD, b""),
             (CURR_VOLT_CMD, bytes([1, 0, 0x00, 40])),
-            (CURR_VOLT_CMD, b""),
         ]
         assert threshold_entity.native_value == 40
         assert enabled_entity.is_on is False

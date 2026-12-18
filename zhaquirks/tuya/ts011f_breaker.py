@@ -120,7 +120,7 @@ class _Mirror:
     the zigpy attribute cache. Each report gets an increasing sequence number,
     so an exchange can ask for "the newest report since I sent my frame"
     instead of trying to pair responses with requests. Freshness is tracked per
-    record and is only granted to query replies.
+    record and is only granted to confirmed command replies.
     """
 
     def __init__(self, publish: Callable[[int, Any, bool], None]) -> None:
@@ -180,7 +180,7 @@ class _Mirror:
         return fields
 
     def mark_fresh(self, group_id: int, *, after: int) -> None:
-        """Mark records of ``group_id`` reported after ``after`` as fresh (query replies only)."""
+        """Mark records of ``group_id`` reported after ``after`` as fresh."""
         now = time.monotonic()
         for rid, obs in self._latest.items():
             if rid[0] == group_id and obs.seq > after:
@@ -208,8 +208,8 @@ class VerifiedCommandClusterMixin(CustomCluster):
       ``_encode_query``, ``_encode_write``, ``_send``. Pure protocol, no state.
     - **Mirror**: every device report goes through ``report_received()`` or a
       TSN-matched reply into ``_Mirror.observe()``, the only writer of virtual
-      attributes in the cache. Freshness is per record, granted only by query
-      replies and revoked on any indeterminate write.
+      attributes in the cache. Freshness is per record, granted only by
+      confirmed command replies and revoked on any indeterminate write.
     - **Exchange**: ``_exchange()`` sends one frame and returns the newest
       report of the wanted record observed *after* the frame was sent. A
       TSN-matched reply is authoritative. If ``REQUIRE_TSN_REPLY`` is False
@@ -217,24 +217,25 @@ class VerifiedCommandClusterMixin(CustomCluster):
       whose reports describe committed state (not mere echoes of the command).
     - **Writes**: each write runs to completion under one lock (FIFO, no
       coalescing): query the record, optionally refuse on companion drift,
-      skip if unchanged, write the merged record, read back, compare.
+      skip if unchanged, write the merged record (falling back to a read-back
+      query only if the write exchange fails), compare.
 
     Invariants:
     1. Only the Mirror writes virtual attributes to the cache, and it only
        ever writes the newest device report (no stashed or replayed values).
-       After a failed write it re-emits that report so UIs drop the rejected
+       After a rejected write it re-emits that report so UIs drop the rejected
        value.
-    2. A record is fresh only after a query reply. A record being written is
-       stale from the moment the write is requested until a read-back
-       confirms it, and stays stale if the outcome is indeterminate.
+    2. A record is fresh only after a confirmed command reply. A record being
+       written is stale from the moment the write is requested until a
+       confirmed post-write report arrives, and stays stale if the outcome is
+       indeterminate.
     3. A write is confirmed only by a report observed after its frame was sent.
     4. No state outlives the call that created it, except the Mirror itself;
        cancellation therefore can't leave inconsistent state behind.
     """
 
-    REFRESH_COOLDOWN: float = 30.0  # seconds a query reply keeps a record fresh
+    REFRESH_COOLDOWN: float = 30.0  # seconds a reply keeps a record fresh
     REPORT_TIMEOUT: float = 5.0  # seconds to wait for a report after a command
-    VERIFY_WITH_READBACK: bool = True  # always query again after a write
     REQUIRE_TSN_REPLY: bool = False  # only accept TSN-matched replies as evidence
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -330,26 +331,15 @@ class VerifiedCommandClusterMixin(CustomCluster):
         keys: Collection[int],
         *,
         mark_fresh: bool = False,
-    ) -> tuple[dict[int, Any], bool]:
-        """Send one frame; return ``(fields, confirmed)`` observed after sending.
+    ) -> dict[int, Any]:
+        """Send one frame and return the fields observed after sending.
 
-        ``confirmed`` is True for a TSN-matched reply or an awaited report after
-        a successful send, and False when falling back to an async report after
-        a transport error. Caller must hold ``self._lock``. Raises the transport
-        error, ``_CommandRejectedError``, or ``TimeoutError`` if no qualifying
+        Caller must hold ``self._lock``. Raises transport errors,
+        ``_CommandRejectedError``, or ``TimeoutError`` if no qualifying
         report arrives.
         """
         mark = self._mirror.seq
-        try:
-            reply = await self._send(group_id, payload)
-        except _CommandRejectedError:
-            raise
-        except Exception:
-            if not self.REQUIRE_TSN_REPLY:
-                fields = self._mirror.since(group_id, keys, mark)
-                if fields is not None:
-                    return fields, False
-            raise
+        reply = await self._send(group_id, payload)
 
         if reply is not None:
             records = self._decode(group_id, reply)
@@ -368,7 +358,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
 
         if mark_fresh:
             self._mirror.mark_fresh(group_id, after=mark)
-        return fields, True
+        return fields
 
     async def _query(
         self,
@@ -376,7 +366,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
         keys: Collection[int],
         *,
         fresh: bool = True,
-    ) -> tuple[dict[int, Any], bool]:
+    ) -> dict[int, Any]:
         """Query ``group_id``; if ``fresh``, mark every record in the reply fresh.
 
         Caller holds the lock.
@@ -387,9 +377,9 @@ class VerifiedCommandClusterMixin(CustomCluster):
 
     # --- Reads ------------------------------------------------------------------
 
-    async def _refresh(self, rids: set[RecordId]) -> set[int]:
-        """Query each group that still has a stale record in ``rids``, returning failed groups."""
-        failed_groups: set[int] = set()
+    async def _refresh(self, rids: set[RecordId]) -> set[RecordId]:
+        """Query each group that still has a stale record in ``rids``, returning failed records."""
+        failed_rids: set[RecordId] = set()
         async with self._lock:
             stale_by_group: dict[int, set[int]] = {}
             for group_id, key in rids:
@@ -399,14 +389,14 @@ class VerifiedCommandClusterMixin(CustomCluster):
                 try:
                     await self._query(group_id, keys)
                 except Exception as exc:  # noqa: BLE001
-                    failed_groups.add(group_id)
+                    failed_rids.update((group_id, key) for key in keys)
                     _LOGGER.warning(
                         "%s: reading group 0x%02X failed: %r",
                         type(self).__name__,
                         group_id,
                         exc,
                     )
-        return failed_groups
+        return failed_rids
 
     async def read_attributes(
         self,
@@ -440,7 +430,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
             else:
                 virtual.append((attribute, attr_def, rid))
 
-        failed_groups: set[int] = set()
+        failed_rids: set[RecordId] = set()
         if virtual and not only_cache:
             stale_records = {
                 rid
@@ -449,12 +439,12 @@ class VerifiedCommandClusterMixin(CustomCluster):
                 and not self._mirror.is_fresh(rid, self.REFRESH_COOLDOWN)
             }
             if stale_records:
-                failed_groups = await self._refresh(stale_records)
+                failed_rids = await self._refresh(stale_records)
 
         success: dict[Any, Any] = {}
         failure: dict[Any, Any] = {}
         for attribute, attr_def, rid in virtual:
-            if rid[0] in failed_groups and not allow_cache:
+            if rid in failed_rids and not allow_cache:
                 failure[attribute] = foundation.Status.FAILURE
             elif (value := self.get(attr_def.id)) is not None:
                 success[attribute] = value
@@ -494,7 +484,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
             displayed = {attr_id: self.get(attr_id) for attr_id in field_ids}
 
             mark = self._mirror.seq
-            before, before_confirmed = await self._query(group_id, {key}, fresh=False)
+            before = await self._query(group_id, {key}, fresh=False)
             if any(attr_id not in before for attr_id in field_ids):
                 raise ValueError(f"device report for record {rid} is incomplete")
 
@@ -513,38 +503,28 @@ class VerifiedCommandClusterMixin(CustomCluster):
 
             current = {attr_id: before[attr_id] for attr_id in field_ids}
             target = {**current, **desired}
-            if before_confirmed and target == current:
+            if target == current:
                 self._mirror.mark_fresh(group_id, after=mark)
                 return
 
             payload = self._encode_write(rid, target)
             try:
-                after, after_confirmed = await self._exchange(group_id, payload, {key})
+                after = await self._exchange(group_id, payload, {key}, mark_fresh=True)
             except _CommandRejectedError:
                 raise
             except Exception:  # noqa: BLE001
-                after, after_confirmed = {}, False
-                need_readback = True
-            else:
-                need_readback = self.VERIFY_WITH_READBACK
-
-            if need_readback:
                 try:
-                    rb_after, rb_confirmed = await self._query(group_id, {key})
-                except Exception:
+                    after = await self._query(group_id, {key})
+                except Exception as exc:
                     # No post-write answer from the device: stop trusting the cache.
                     self._mirror.invalidate(rid)
-                    raise
-                if not rb_confirmed and after_confirmed and rb_after != after:
-                    self._mirror.invalidate(rid)
                     raise TimeoutError(
-                        f"read-back for group 0x{group_id:02X} unconfirmed"
-                    )
-                after = rb_after
+                        f"read-back for group 0x{group_id:02X} failed"
+                    ) from exc
 
             if any(attr_id not in after for attr_id in field_ids):
                 self._mirror.invalidate(rid)
-                raise ValueError(f"post-write report for record {rid} is incomplete")
+                raise TimeoutError(f"post-write report for record {rid} is incomplete")
 
             mismatched = {a: after[a] for a in field_ids if after[a] != target[a]}
             if mismatched:
