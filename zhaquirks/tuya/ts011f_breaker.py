@@ -90,24 +90,16 @@ class _Observation(NamedTuple):
 def _select(
     records: Mapping[RecordId, Mapping[int, Any]],
     group_id: int,
-    keys: Collection[int] | None,
+    keys: Collection[int],
 ) -> dict[int, Any] | None:
-    """Return merged fields for ``keys`` in ``group_id``, or all records if ``keys`` is None."""
-    if keys is not None:
-        if not all((group_id, key) in records for key in keys):
-            return None
-        return {
-            attr_id: value
-            for key in keys
-            for attr_id, value in records[(group_id, key)].items()
-        }
-    merged = {
+    """Return merged fields for ``keys`` in ``group_id``, or None if any key is absent."""
+    if not all((group_id, key) in records for key in keys):
+        return None
+    return {
         attr_id: value
-        for (gid, _), fields in records.items()
-        if gid == group_id
-        for attr_id, value in fields.items()
+        for key in keys
+        for attr_id, value in records[(group_id, key)].items()
     }
-    return merged or None
 
 
 class _Mirror:
@@ -150,9 +142,9 @@ class _Mirror:
         return False
 
     def since(
-        self, group_id: int, keys: Collection[int] | None, after: int
+        self, group_id: int, keys: Collection[int], after: int
     ) -> dict[int, Any] | None:
-        """Return fields of ``keys`` in ``group_id`` (or the whole group) observed after ``after``."""
+        """Return fields of ``keys`` in ``group_id`` observed after ``after``."""
         newer = {
             rid: obs.fields
             for rid, obs in self._latest.items()
@@ -163,7 +155,7 @@ class _Mirror:
     async def wait_for(
         self,
         group_id: int,
-        keys: Collection[int] | None,
+        keys: Collection[int],
         *,
         after: int,
         timeout: float,
@@ -254,7 +246,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
 
     def _encode_query(self, group_id: int) -> bytes:
         """Return the payload that asks the device to report ``group_id``."""
-        return b""  # pragma: no cover
+        return b""
 
     def _encode_write(self, rid: RecordId, fields: dict[int, Any]) -> bytes:
         """Encode a complete record (all ``_fields_of(rid)``) into a write payload."""
@@ -321,7 +313,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
         self,
         group_id: int,
         payload: bytes,
-        keys: Collection[int] | None = None,
+        keys: Collection[int],
         *,
         mark_fresh: bool = False,
     ) -> dict[int, Any]:
@@ -344,18 +336,17 @@ class VerifiedCommandClusterMixin(CustomCluster):
             records = self._decode(group_id, reply)
             self._mirror.observe(records)
             fields = _select(records, group_id, keys)
-            if fields is not None:
-                if mark_fresh:
-                    self._mirror.mark_fresh(group_id, after=mark)
-                return fields
-            raise TimeoutError(
-                f"TSN reply for group 0x{group_id:02X} omitted requested record"
-            )
-        if self.REQUIRE_TSN_REPLY:
+            if fields is None:
+                raise TimeoutError(
+                    f"TSN reply for group 0x{group_id:02X} omitted requested record"
+                )
+        elif self.REQUIRE_TSN_REPLY:
             raise TimeoutError(f"no TSN-matched report for group 0x{group_id:02X}")
-        fields = await self._mirror.wait_for(
-            group_id, keys, after=mark, timeout=self.REPORT_TIMEOUT
-        )
+        else:
+            fields = await self._mirror.wait_for(
+                group_id, keys, after=mark, timeout=self.REPORT_TIMEOUT
+            )
+
         if mark_fresh:
             self._mirror.mark_fresh(group_id, after=mark)
         return fields
@@ -363,7 +354,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
     async def _query(
         self,
         group_id: int,
-        keys: Collection[int] | None = None,
+        keys: Collection[int],
         *,
         fresh: bool = True,
     ) -> dict[int, Any]:
@@ -494,35 +485,33 @@ class VerifiedCommandClusterMixin(CustomCluster):
                             f"(shown {shown!r}, device {before[attr_id]!r})"
                         )
 
-            target = {
-                attr_id: desired.get(attr_id, before[attr_id]) for attr_id in field_ids
-            }
-            if target == {attr_id: before[attr_id] for attr_id in field_ids}:
+            current = {attr_id: before[attr_id] for attr_id in field_ids}
+            target = {**current, **desired}
+            if target == current:
                 self._mirror.mark_fresh(group_id, after=mark)
                 return
 
             payload = self._encode_write(rid, target)
             try:
+                after = await self._exchange(group_id, payload, {key})
+            except Exception:  # noqa: BLE001
+                need_readback = True
+            else:
+                need_readback = self.VERIFY_WITH_READBACK
+
+            if need_readback:
                 try:
-                    after = await self._exchange(group_id, payload, {key})
-                except Exception:  # noqa: BLE001
-                    # Outcome unknown: ask the device what it holds now.
                     after = await self._query(group_id, {key})
-                else:
-                    if self.VERIFY_WITH_READBACK:
-                        after = await self._query(group_id, {key})
-            except Exception:
-                # No post-write answer from the device: stop trusting the cache.
-                self._mirror.invalidate(rid)
-                raise
+                except Exception:
+                    # No post-write answer from the device: stop trusting the cache.
+                    self._mirror.invalidate(rid)
+                    raise
 
             if any(attr_id not in after for attr_id in field_ids):
                 self._mirror.invalidate(rid)
                 raise ValueError(f"post-write report for record {rid} is incomplete")
 
-            mismatched = {
-                a: after.get(a) for a in field_ids if after.get(a) != target[a]
-            }
+            mismatched = {a: after[a] for a in field_ids if after[a] != target[a]}
             if mismatched:
                 raise ValueError(f"device reports {mismatched!r}, expected {target!r}")
 
@@ -736,10 +725,6 @@ class TongouProtectionCluster(
                 setting.threshold_attr.id: threshold,
             }
         return records
-
-    def _encode_query(self, group_id: int) -> bytes:
-        """Query a settings group with an empty payload."""
-        return b""
 
     def _encode_write(self, rid: RecordId, fields: dict[int, Any]) -> bytes:
         """Encode a setting's enabled flag and threshold into a 4-byte record."""
