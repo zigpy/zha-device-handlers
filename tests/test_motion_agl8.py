@@ -223,3 +223,27 @@ async def test_aqara_fp300_configuration_survives_read_failure(
         side_effect=TimeoutError,
     ):
         await device.apply_custom_configuration()
+
+
+async def test_fp300_restart_write(zigpy_device_from_v2_quirk):
+    """Restart writes boolean 0 to attribute 0x00E8, matching Zigbee2MQTT and the FP1E quirk."""
+    device = zigpy_device_from_v2_quirk(AQARA, "lumi.sensor_occupy.agl8")
+    manu_cluster = device.endpoints[1].aqara_fp300_manu
+    manu_cluster._write_attributes = mock.AsyncMock(
+        return_value=[
+            [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]
+        ]
+    )
+
+    await manu_cluster.write_attributes(
+        {AqaraFP300ManuCluster.AttributeDefs.restart_device.name: (0)}
+    )
+
+    assert len(manu_cluster._write_attributes.mock_calls) == 1
+    call = manu_cluster._write_attributes.mock_calls[0]
+    assert call.kwargs["manufacturer"] == 0x115F
+    [written] = call.args[0]
+    assert written.attrid == 0x00E8
+    assert written.value.type == foundation.DataTypeId.bool_
+    assert written.value.value == t.Bool.false
+    manu_cluster._write_attributes.reset_mock()
