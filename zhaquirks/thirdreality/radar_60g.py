@@ -2,17 +2,17 @@
 
 from typing import Final
 
-from zha.application.platforms.number.device_class import NumberDeviceClass
-from zha.application.platforms.sensor.device_class import (
-    SensorDeviceClass,
-    SensorStateClass,
-)
-from zha.units import CONCENTRATION_PARTS_PER_BILLION
 import zigpy.types as t
 from zigpy.zcl.clusters.measurement import OccupancySensing
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
-from zhaquirks.builder import QuirkBuilder
+from zhaquirks.builder import (
+    CONCENTRATION_PARTS_PER_BILLION,
+    NumberDeviceClass,
+    QuirkBuilder,
+    SensorDeviceClass,
+    SensorStateClass,
+)
 from zhaquirks.clusters import CustomCluster
 
 
@@ -99,6 +99,7 @@ class ThirdRealityRadarCluster(CustomCluster):
         max_value=6,
         step=1,
         cluster_id=ThirdRealityRadarCluster.cluster_id,
+        unique_id_suffix="sensor_sensitivity",
         translation_key="presence_sensor_detect_distance_level",
         fallback_name="Presence sensor detect distance level",
     )
