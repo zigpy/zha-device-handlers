@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from zigpy.device import ResponseKey
+import re
+
+from zigpy.device import ResponseKey, ZigbeeDevice
 import zigpy.types as t
 from zigpy.zcl import foundation
+from zigpy.zcl.clusters.general import Basic
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
 from zhaquirks.builder import QuirkBuilder
@@ -16,6 +19,54 @@ SHELLY_WIFI_SETUP_ENDPOINT_ID = 239
 SHELLY_WIFI_SETUP_PROFILE_ID = 0xC001
 SHELLY_WIFI_SETUP_CLUSTER_ID = 0xFC02
 SHELLY_RPC_CLUSTER_ID = 0xFC01
+SHELLY_GEN4_MODELS = (
+    "1PM",
+    "1",
+    "1L",
+    "2L",
+    "2PM",
+    "Dimmer",
+    "Dimmer 0-1/10",
+    "Dimmer US",
+    "EM",
+    "EM Mini",
+    "Fil Pilote",
+    "I4",
+    "I4 Mini",
+    "Mini1",
+    "Mini1PM",
+    "Plug C",
+    "Plug C PM",
+    "Plug US",
+    "Power Strip",
+    "Power Strip US",
+)
+SHELLY_ROUTING_ISSUE_MODELS = ("1PM", "2PM", "Mini1PM")
+SHELLY_ROUTING_ISSUE_URL = "https://github.com/Koenkk/zigbee2mqtt/issues/32704"
+SHELLY_ROUTING_ISSUE_MESSAGE = (
+    "Shelly firmware 2.0.x and 2.1.x has a known Zigbee routing issue that can "
+    "leave the device reporting telemetry while rejecting commands. Update the "
+    f"device when Shelly publishes a fix. See {SHELLY_ROUTING_ISSUE_URL}."
+)
+
+
+def _has_shelly_routing_issue(device: ZigbeeDevice) -> bool:
+    """Return whether the device runs a firmware version with the routing issue."""
+    try:
+        basic_cluster = device.endpoints[1].in_clusters[Basic.cluster_id]
+    except KeyError:
+        return False
+
+    software_build_id = basic_cluster.get(Basic.AttributeDefs.sw_build_id.id)
+    if not isinstance(software_build_id, str):
+        return False
+
+    match = re.match(r"^(\d+)\.(\d+)\.(\d+)", software_build_id)
+    if match is None:
+        return False
+
+    version = tuple(int(component) for component in match.groups())
+    return (2, 0, 0) <= version < (2, 2, 0)
 
 
 class ShellyRpcCluster(CustomCluster):
@@ -146,31 +197,25 @@ class ShellyCustomProfileDevice(CustomZigpyDevice):
         return hdr, rsp_key
 
 
+def _shelly_setup_quirk_builder(models: tuple[str, ...]) -> QuirkBuilder:
+    """Create a quirk builder with Shelly RPC and WiFi setup support."""
+    builder = QuirkBuilder("Shelly", models[0])
+    for model in models[1:]:
+        builder.applies_to("Shelly", model)
+    return (
+        builder.zigpy_device_class(ShellyCustomProfileDevice)
+        .replaces(ShellyRpcCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
+        .replaces(ShellyWiFiSetupCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
+    )
+
+
 # Models with a quirk of their own (Presence) add the same device class and
 # clusters there, as ZHA applies a single quirk per model.
+_shelly_setup_quirk_builder(SHELLY_GEN4_MODELS).add_to_registry()
+
 (
-    QuirkBuilder("Shelly", "1PM")
-    .applies_to("Shelly", "1")
-    .applies_to("Shelly", "1L")
-    .applies_to("Shelly", "2L")
-    .applies_to("Shelly", "2PM")
-    .applies_to("Shelly", "Dimmer")
-    .applies_to("Shelly", "Dimmer 0-1/10")
-    .applies_to("Shelly", "Dimmer US")
-    .applies_to("Shelly", "EM")
-    .applies_to("Shelly", "EM Mini")
-    .applies_to("Shelly", "Fil Pilote")
-    .applies_to("Shelly", "I4")
-    .applies_to("Shelly", "I4 Mini")
-    .applies_to("Shelly", "Mini1")
-    .applies_to("Shelly", "Mini1PM")
-    .applies_to("Shelly", "Plug C")
-    .applies_to("Shelly", "Plug C PM")
-    .applies_to("Shelly", "Plug US")
-    .applies_to("Shelly", "Power Strip")
-    .applies_to("Shelly", "Power Strip US")
-    .zigpy_device_class(ShellyCustomProfileDevice)
-    .replaces(ShellyRpcCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
-    .replaces(ShellyWiFiSetupCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
+    _shelly_setup_quirk_builder(SHELLY_ROUTING_ISSUE_MODELS)
+    .filter(_has_shelly_routing_issue)
+    .device_alert(level="warning", message=SHELLY_ROUTING_ISSUE_MESSAGE)
     .add_to_registry()
 )
