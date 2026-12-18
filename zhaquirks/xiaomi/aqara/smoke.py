@@ -84,7 +84,7 @@ class LocalIasZone(LocalDataCluster, IasZone):
 # Battery levels from the manufacturer's specification for this detector, as
 # (reported battery voltage in mV, battery percentage): a level applies above its
 # voltage, and the lowest level at and below the last voltage. The voltage is the
-# value the detector reports. The Aqara app shows low battery below 2700 mV.
+# value the detector reports. The Aqara app shows low battery at 2700 mV.
 BATTERY_LEVELS = (
     (2890, 100),
     (2820, 75),
