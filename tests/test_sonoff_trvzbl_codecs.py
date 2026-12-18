@@ -3,8 +3,10 @@
 from types import SimpleNamespace
 
 import pytest
+from zha.application.platforms.number import ThermostatLocalTempCalibration
 from zigpy.zcl import foundation
 
+from zhaquirks.builder import EntityFilter
 from zhaquirks.sonoff import trvzbl
 
 
@@ -238,9 +240,6 @@ def test_attribute_lookup_helpers():
 
 def test_temperature_calibration_entity_filter_preserves_unique_id():
     """Disable only the built-in calibration entity and preserve its legacy ID."""
-    from zha.application.platforms.number import ThermostatLocalTempCalibration
-
-    from zhaquirks.builder import EntityFilter
 
     builder = trvzbl.SONOFF_TRVZBL_QUIRK_BUILDER
 
