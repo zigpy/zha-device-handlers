@@ -703,6 +703,46 @@ class MoesSwitchManufCluster(TuyaOnOffManufCluster):
     data_point_handlers.update({15: "_dp_2_attr_update"})
 
 
+class ZSTYG3SwitchManufCluster(TuyaOnOffManufCluster):
+    """On/Off Tuya cluster for ZS-TYG3-SM switches.
+
+    These models switch the backlight with DP 16 as a boolean; the
+    four-value backlight enum on DP 15 belongs to the Moes switches.
+    """
+
+    class AttributeDefs(TuyaOnOffManufCluster.AttributeDefs):
+        """Attribute definitions."""
+
+        backlight: Final = ZCLAttributeDef(id=0x8003, type=t.Bool)
+        power_on_state: Final = ZCLAttributeDef(id=0x8002, type=PowerOnState)
+
+    dp_to_attribute: dict[int, DPToAttributeMapping] = (
+        TuyaOnOffManufCluster.dp_to_attribute.copy()
+    )
+    dp_to_attribute.update(
+        {
+            14: DPToAttributeMapping(
+                TuyaMCUCluster.ep_attribute,
+                "power_on_state",
+                converter=PowerOnState,
+            )
+        }
+    )
+    dp_to_attribute.update(
+        {
+            16: DPToAttributeMapping(
+                TuyaMCUCluster.ep_attribute,
+                "backlight",
+                converter=t.Bool,
+            ),
+        }
+    )
+
+    data_point_handlers = TuyaOnOffManufCluster.data_point_handlers.copy()
+    data_point_handlers.update({14: "_dp_2_attr_update"})
+    data_point_handlers.update({16: "_dp_2_attr_update"})
+
+
 class TuyaLevelControl(LevelControl, TuyaLocalCluster):
     """Tuya MCU Level cluster for dimmable device."""
 
