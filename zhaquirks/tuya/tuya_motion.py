@@ -1207,6 +1207,7 @@ base_tuya_motion = (
 # Tuya PIR motion + illuminance sensor, HOBEIAN ZG-204ZL
 (
     TuyaQuirkBuilder("HOBEIAN", "ZG-204ZL")
+    .applies_to("_TZE200_jxyhl4eq", "TS0601")
     # Occupancy (DP 1), battery (DP 4) and illuminance (DP 12) intentionally stay
     # on the native IasZone (0x0500), PowerConfiguration (0x0001) and
     # IlluminanceMeasurement (0x0400) clusters this device also exposes: mapping
