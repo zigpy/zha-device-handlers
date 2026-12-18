@@ -505,13 +505,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
         by_record: dict[RecordId, list[tuple[ZCLAttributeDef, Any]]] = {}
 
         for attribute, value in attributes.items():
-            try:
-                attr_def = self.find_attribute(
-                    attribute, manufacturer_code=manufacturer
-                )
-            except KeyError:
-                remote[attribute] = value
-                continue
+            attr_def = self.find_attribute(attribute, manufacturer_code=manufacturer)
             rid = self._record_for(attr_def)
             if rid is None:
                 remote[attribute] = value

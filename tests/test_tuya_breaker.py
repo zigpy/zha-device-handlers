@@ -1350,9 +1350,27 @@ async def test_non_protection_attributes_delegate_to_super(breaker_device):
         new_callable=mock.AsyncMock,
         return_value=[[remote_record]],
     ) as write_mock:
-        res = await cluster.write_attributes({ext_attr.name: 1, 0x9999: 2})
+        res = await cluster.write_attributes({ext_attr.name: 1})
     assert write_mock.call_count == 1
     assert res == [[remote_record]]
+
+
+async def test_mixed_virtual_and_unknown_write_does_not_mutate_hardware(
+    breaker_device,
+):
+    """Test that write_attributes with an unknown attribute fails before writing virtual attrs."""
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+
+    async def fake_command(command_id: int, payload: bytes):
+        return cluster.client_commands[command_id].schema(data=SAMPLE_E7_REPORT)
+
+    with (
+        mock.patch.object(cluster, "command", side_effect=fake_command) as cmd_mock,
+        pytest.raises(KeyError),
+    ):
+        await cluster.write_attributes({"over_current_threshold": 40, 0x9999: 1})
+
+    assert cmd_mock.call_count == 0
 
 
 async def test_timeout_and_missing_setting_errors(breaker_device, monkeypatch):
