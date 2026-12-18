@@ -245,9 +245,9 @@ class TuyaSmartRemote0042TOPlusA(CustomDevice):
 
 
 class TuyaSmartRemote0042TOPlusB(CustomDevice):
-    """Tuya 2-button remote device with time on out cluster."""
+    """Tuya 2-button remote device with with six endpoints and time on out cluster."""
 
-    signature = {
+    signature = { 
         # SizePrefixedSimpleDescriptor(endpoint=1, profile=260, device_type=0, device_version=1, input_clusters=[0, 1, 6, 57344], output_clusters=[10, 25]))
         # SizePrefixedSimpleDescriptor(endpoint=2, profile=260, device_type=0, device_version=1, input_clusters=[1, 6], output_clusters=[])
         # SizePrefixedSimpleDescriptor(endpoint=3, profile=260, device_type=0, device_version=1, input_clusters=[1, 6], output_clusters=[])
