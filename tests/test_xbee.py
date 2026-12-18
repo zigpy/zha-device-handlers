@@ -117,6 +117,78 @@ async def test_digital_output(zigpy_device_from_quirk):
         succ, fail = await onoff_cluster.read_attributes(("on_off",))
         assert succ["on_off"] == 0
 
+        # Toggle it on and off again
+        rsp = await onoff_cluster.toggle()
+
+        assert rsp.status == foundation.Status.SUCCESS
+        assert rsp.command_id == OnOff.ServerCommandDefs.toggle.id
+        m1.assert_awaited_once()
+        assert m1.await_args[0][1] == "D0"
+        assert m1.await_args[0][2] == 5
+        assert onoff_cluster.get("on_off") == 1
+        m1.reset_mock()
+
+        await onoff_cluster.toggle()
+
+        m1.assert_awaited_once()
+        assert m1.await_args[0][2] == 4
+        assert onoff_cluster.get("on_off") == 0
+        m1.reset_mock()
+
+        # Toggling a pin with an unknown state turns it on
+        other_cluster = xbee3_device.endpoints[0xD1].in_clusters[OnOff.cluster_id]
+        assert other_cluster.get("on_off") is None
+        await other_cluster.toggle()
+
+        m1.assert_awaited_once()
+        assert m1.await_args[0][1] == "D1"
+        assert m1.await_args[0][2] == 5
+        assert other_cluster.get("on_off") == 1
+        m1.reset_mock()
+
+        # Other commands aren't supported and send nothing
+        with mock.patch.object(onoff_cluster, "request") as request:
+            rsp = await onoff_cluster.on_with_timed_off(
+                on_off_control=0, on_time=10, off_wait_time=0
+            )
+
+        assert rsp.status == foundation.Status.UNSUP_CLUSTER_COMMAND
+        request.assert_not_called()
+        m1.assert_not_awaited()
+
+    # Commands sent before the previous AT command is answered wait for it
+    other_cluster = xbee3_device.endpoints[0xD2].in_clusters[OnOff.cluster_id]
+    pending = []
+
+    async def remote_at_command(*args, **kwargs):
+        future = asyncio.get_running_loop().create_future()
+        pending.append(future)
+        await future
+
+    with mock.patch.object(
+        xbee3_device.application,
+        "remote_at_command",
+        create=True,
+        new_callable=mock.AsyncMock,
+        side_effect=remote_at_command,
+    ) as m1:
+        tasks = [
+            asyncio.create_task(other_cluster.on()),
+            asyncio.create_task(other_cluster.toggle()),
+            asyncio.create_task(other_cluster.toggle()),
+        ]
+
+        for _ in tasks:
+            for _ in range(10):
+                await asyncio.sleep(0)
+            assert len(pending) == 1
+            pending.pop().set_result(None)
+
+        await asyncio.gather(*tasks)
+
+    assert [call[0][2] for call in m1.call_args_list] == [5, 4, 5]
+    assert other_cluster.get("on_off") == 1
+
 
 async def test_analog_output(zigpy_device_from_quirk):
     """Test XBeePWM cluster."""

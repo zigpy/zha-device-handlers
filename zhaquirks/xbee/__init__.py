@@ -215,19 +215,51 @@ class XBeeBasic(LocalDataCluster, Basic):
 class XBeeOnOff(LocalDataCluster, OnOff):
     """XBee on/off cluster."""
 
+    def __init__(self, *args, **kwargs):
+        """Initialize the pin command lock."""
+        super().__init__(*args, **kwargs)
+        self._pin_lock = asyncio.Lock()
+
     async def command(
-        self, command_id, *args, manufacturer=None, expect_reply=True, tsn=None
+        self,
+        command_id,
+        *args,
+        manufacturer=None,
+        expect_reply=True,
+        tsn=None,
+        **kwargs,
     ):
         """Xbee change pin state command, requires zigpy_xbee."""
         pin_name = ENDPOINT_TO_AT.get(self._endpoint.endpoint_id)
-        if command_id not in [0, 1] or pin_name is None:
-            return super().command(command_id, *args)
-        if command_id == 0:
-            pin_cmd = DIO_PIN_LOW
-        else:
-            pin_cmd = DIO_PIN_HIGH
-        await self._endpoint.device.remote_at(pin_name, pin_cmd)
-        self._update_attribute(ATTR_ON_OFF, command_id)
+        if pin_name is None or command_id not in (
+            OnOff.ServerCommandDefs.off.id,
+            OnOff.ServerCommandDefs.on.id,
+            OnOff.ServerCommandDefs.toggle.id,
+        ):
+            # The pin endpoints only exist in the quirk, so the device has no
+            # ZCL endpoint that could receive any other command, and there is
+            # nothing to send for an endpoint without a pin
+            return foundation.GENERAL_COMMANDS[
+                foundation.GeneralCommand.Default_Response
+            ].schema(
+                command_id=command_id,
+                status=foundation.Status.UNSUP_CLUSTER_COMMAND,
+            )
+
+        # The state is only updated once the AT command is answered, so a toggle
+        # waits for the commands sent before it
+        async with self._pin_lock:
+            if command_id == OnOff.ServerCommandDefs.toggle.id:
+                # An unknown state turns the pin on
+                on = not self.get(OnOff.AttributeDefs.on_off.name)
+            else:
+                on = command_id == OnOff.ServerCommandDefs.on.id
+
+            await self._endpoint.device.remote_at(
+                pin_name, DIO_PIN_HIGH if on else DIO_PIN_LOW
+            )
+            self._update_attribute(ATTR_ON_OFF, int(on))
+
         return foundation.GENERAL_COMMANDS[
             foundation.GeneralCommand.Default_Response
         ].schema(command_id=command_id, status=foundation.Status.SUCCESS)
