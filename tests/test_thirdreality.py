@@ -143,11 +143,11 @@ async def test_third_reality_three_button_v2_ignores_unknown_press_type(
 # ---------------------------------------------------------------------------
 
 SCALE_CLUSTER_ID = ThirdRealityScaleCluster.cluster_id  # 0xFF0C
-ATTR_SCALE_VAL = ThirdRealityScaleCluster.AttributeDefs.SCALE_VAL.id  # 0x0001
-ATTR_DISPLAY_VAL = ThirdRealityScaleCluster.AttributeDefs.DISPLAY_VAL.id  # 0x0002
-ATTR_PRIVATE_STATUS = ThirdRealityScaleCluster.AttributeDefs.PRIVATE_STATUS.id  # 0x0003
-ATTR_PRIVATE_UNIT = ThirdRealityScaleCluster.AttributeDefs.PRIVATE_UNIT.id  # 0x0004
-ATTR_TARGET_VAL = ThirdRealityScaleCluster.AttributeDefs.TARGET_VAL.id  # 0x0005
+ATTR_SCALE_VAL = ThirdRealityScaleCluster.AttributeDefs.scale_val.id  # 0x0001
+ATTR_DISPLAY_VAL = ThirdRealityScaleCluster.AttributeDefs.display_val.id  # 0x0002
+ATTR_PRIVATE_STATUS = ThirdRealityScaleCluster.AttributeDefs.private_status.id  # 0x0003
+ATTR_PRIVATE_UNIT = ThirdRealityScaleCluster.AttributeDefs.private_unit.id  # 0x0004
+ATTR_TARGET_VAL = ThirdRealityScaleCluster.AttributeDefs.target_val.id  # 0x0005
 
 
 @pytest.fixture
@@ -176,11 +176,11 @@ async def test_scale_quirk_registers_custom_cluster(scale_cluster):
 async def test_scale_cluster_has_expected_attributes(scale_cluster):
     """Cluster must expose exactly the five defined attributes."""
     expected = {
-        "SCALE_VAL",
-        "DISPLAY_VAL",
-        "PRIVATE_STATUS",
-        "PRIVATE_UNIT",
-        "TARGET_VAL",
+        "scale_val",
+        "display_val",
+        "private_status",
+        "private_unit",
+        "target_val",
     }
     actual = {attr.name for attr in ThirdRealityScaleCluster.attributes.values()}
     assert actual == expected
@@ -190,21 +190,21 @@ async def test_scale_cluster_has_expected_attributes(scale_cluster):
 
 
 async def test_scale_update_display_val_gram_mode_passthrough(scale_cluster):
-    """DISPLAY_VAL in gram mode (unit=0) must store the raw integer value."""
+    """display_val in gram mode (unit=0) must store the raw integer value."""
     listener = ClusterListener(scale_cluster)
     scale_cluster._update_attribute(ATTR_DISPLAY_VAL, 500)
     assert listener.attribute_updates[-1] == (ATTR_DISPLAY_VAL, 500)
 
 
 async def test_scale_update_scale_val_passthrough(scale_cluster):
-    """SCALE_VAL is always stored as-is regardless of unit mode."""
+    """scale_val is always stored as-is regardless of unit mode."""
     listener = ClusterListener(scale_cluster)
     scale_cluster._update_attribute(ATTR_SCALE_VAL, 250)
     assert listener.attribute_updates[-1] == (ATTR_SCALE_VAL, 250)
 
 
 async def test_scale_update_private_status_passthrough(scale_cluster):
-    """PRIVATE_STATUS is stored as-is."""
+    """private_status is stored as-is."""
     listener = ClusterListener(scale_cluster)
     scale_cluster._update_attribute(ATTR_PRIVATE_STATUS, 1)
     assert listener.attribute_updates[-1] == (ATTR_PRIVATE_STATUS, 1)
@@ -213,14 +213,8 @@ async def test_scale_update_private_status_passthrough(scale_cluster):
 # --- _update_attribute: unit switching ---
 
 
-async def test_scale_update_private_unit_sets_current_unit(scale_cluster):
-    """Writing PRIVATE_UNIT must update the internal _current_unit tracker."""
-    scale_cluster._update_attribute(ATTR_PRIVATE_UNIT, 1)
-    assert scale_cluster._current_unit == 1
-
-
 async def test_scale_update_private_unit_stores_value(scale_cluster):
-    """Writing PRIVATE_UNIT must also persist the value via super()."""
+    """Writing private_unit must also persist the value via super()."""
     listener = ClusterListener(scale_cluster)
     scale_cluster._update_attribute(ATTR_PRIVATE_UNIT, 1)
     assert listener.attribute_updates[-1] == (ATTR_PRIVATE_UNIT, 1)
@@ -238,12 +232,15 @@ async def test_scale_update_private_unit_stores_value(scale_cluster):
         (320, "2lb 0.0oz"),  # exactly 2 lb
         (165, "1lb 0.5oz"),  # fractional oz
         (16, "0lb 1.6oz"),  # less than 1 lb
+        (-247, "-1lb 8.7oz"),  # negative after tare
+        (-160, "-1lb 0.0oz"),  # exactly -1 lb
+        (-5, "-0lb 0.5oz"),  # negative, less than 1 lb
     ],
 )
 async def test_scale_display_val_lb_oz_conversion(
     scale_cluster, raw_value, expected_str
 ):
-    """DISPLAY_VAL in lb:oz mode must be formatted as '{lb}lb {oz:.1f}oz'."""
+    """display_val in lb:oz mode must be formatted as '{lb}lb {oz:.1f}oz'."""
     # Switch to lb:oz mode first
     scale_cluster._update_attribute(ATTR_PRIVATE_UNIT, 1)
     listener = ClusterListener(scale_cluster)
@@ -252,7 +249,7 @@ async def test_scale_display_val_lb_oz_conversion(
 
 
 async def test_scale_display_val_switches_back_to_gram_mode(scale_cluster):
-    """After switching back to gram mode (unit=0) DISPLAY_VAL must store raw int again."""
+    """After switching back to gram mode (unit=0) display_val must store raw int again."""
     # Enable lb:oz mode
     scale_cluster._update_attribute(ATTR_PRIVATE_UNIT, 1)
     # Switch back to gram mode
@@ -260,3 +257,17 @@ async def test_scale_display_val_switches_back_to_gram_mode(scale_cluster):
     listener = ClusterListener(scale_cluster)
     scale_cluster._update_attribute(ATTR_DISPLAY_VAL, 300)
     assert listener.attribute_updates[-1] == (ATTR_DISPLAY_VAL, 300)
+
+
+async def test_scale_display_val_lb_oz_after_restart(scale_cluster):
+    """The lb:oz unit restored from the attribute cache must be honored.
+
+    After a restart zigpy fills the attribute cache directly, without calling
+    `_update_attribute`, so the unit must be read from the cache.
+    """
+    scale_cluster._attr_cache.set_value(
+        ThirdRealityScaleCluster.AttributeDefs.private_unit, 1
+    )
+    listener = ClusterListener(scale_cluster)
+    scale_cluster._update_attribute(ATTR_DISPLAY_VAL, 247)
+    assert listener.attribute_updates[-1] == (ATTR_DISPLAY_VAL, "1lb 8.7oz")
