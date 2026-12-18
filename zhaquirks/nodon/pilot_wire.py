@@ -74,6 +74,8 @@ nodon = (
         enum_class=NodOnPilotWireMode,
         cluster_id=NodOnPilotWireCluster.cluster_id,
         entity_type=EntityType.STANDARD,
+        # The heater's main control, primary instead of the disabled switch
+        primary=True,
         translation_key="pilot_wire_mode",
         fallback_name="Pilot wire mode",
     )
