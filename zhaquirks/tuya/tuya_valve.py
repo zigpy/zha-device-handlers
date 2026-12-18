@@ -157,7 +157,7 @@ class ParksideTuyaValveManufCluster(TuyaMCUCluster):
         type=t.uint32_t,
         state_class=SensorStateClass.MEASUREMENT,
         device_class=SensorDeviceClass.DURATION,
-        unit=UnitOfTime.SECONDS,
+        unit=UnitOfTime.MINUTES,
         translation_key="time_left",
         fallback_name="Time left",
     )
