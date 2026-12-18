@@ -1586,6 +1586,37 @@ async def test_incomplete_post_write_report_leaves_record_stale(
     assert not _is_fresh(cluster, OC_RECORD)
 
 
+async def test_stale_async_report_before_readback_transport_error_not_marked_fresh(
+    breaker_device, monkeypatch
+):
+    """Test that a stale async report before read-back transport failure does not mark record fresh."""
+    monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.02)
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    call_num = 0
+
+    async def fake_command(command_id: int, payload: bytes):
+        nonlocal call_num
+        call_num += 1
+        if call_num == 1:
+            _deliver_async_report(cluster, CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+            return foundation.Status.SUCCESS
+        if call_num == 2:
+            # Device actually applied 40 A
+            _deliver_async_report(
+                cluster, CURR_VOLT_CMD, bytes([1, 1, 0x00, 40]) + SAMPLE_E7_REPORT[4:]
+            )
+            return foundation.Status.SUCCESS
+        # Delayed stale report (32 A) arrives before read-back raises DeliveryError
+        _deliver_async_report(cluster, CURR_VOLT_CMD, SAMPLE_E7_REPORT)
+        raise OSError("DeliveryError on read-back")
+
+    with mock.patch.object(cluster, "command", side_effect=fake_command):
+        res = await cluster.write_attributes({"over_current_threshold": 40})
+
+    assert res[0][0].status == foundation.Status.FAILURE
+    assert not _is_fresh(cluster, OC_RECORD)
+
+
 @pytest.mark.parametrize(
     ("diagnostics_file", "ieee"),
     [

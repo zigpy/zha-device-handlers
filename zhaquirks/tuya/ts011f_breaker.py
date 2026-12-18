@@ -322,6 +322,8 @@ class VerifiedCommandClusterMixin(CustomCluster):
         group_id: int,
         payload: bytes,
         keys: Collection[int] | None = None,
+        *,
+        mark_fresh: bool = False,
     ) -> dict[int, Any]:
         """Send one frame; return the newest report of ``keys`` observed after sending.
 
@@ -343,15 +345,20 @@ class VerifiedCommandClusterMixin(CustomCluster):
             self._mirror.observe(records)
             fields = _select(records, group_id, keys)
             if fields is not None:
+                if mark_fresh:
+                    self._mirror.mark_fresh(group_id, after=mark)
                 return fields
             raise TimeoutError(
                 f"TSN reply for group 0x{group_id:02X} omitted requested record"
             )
         if self.REQUIRE_TSN_REPLY:
             raise TimeoutError(f"no TSN-matched report for group 0x{group_id:02X}")
-        return await self._mirror.wait_for(
+        fields = await self._mirror.wait_for(
             group_id, keys, after=mark, timeout=self.REPORT_TIMEOUT
         )
+        if mark_fresh:
+            self._mirror.mark_fresh(group_id, after=mark)
+        return fields
 
     async def _query(
         self,
@@ -364,11 +371,9 @@ class VerifiedCommandClusterMixin(CustomCluster):
 
         Caller holds the lock.
         """
-        mark = self._mirror.seq
-        fields = await self._exchange(group_id, self._encode_query(group_id), keys)
-        if fresh:
-            self._mirror.mark_fresh(group_id, after=mark)
-        return fields
+        return await self._exchange(
+            group_id, self._encode_query(group_id), keys, mark_fresh=fresh
+        )
 
     # --- Reads ------------------------------------------------------------------
 
