@@ -2769,7 +2769,7 @@ SONOFF_TRVZBL_QUIRK_BUILDER = (
         unit=UnitOfTemperature.CELSIUS,
         multiplier=0.1,
         unique_id_suffix="513-local_temperature_calibration",
-        translation_key="local_temperature_calibration",
+        translation_key="local_temperature_offset",
         fallback_name="Local temperature offset",
     )
     .switch(
