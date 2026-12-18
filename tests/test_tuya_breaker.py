@@ -312,6 +312,9 @@ async def test_write_rejection_and_readback_recovery(breaker_device, monkeypatch
         cluster.AttributeDefs.under_voltage_threshold.id,
         180,
     ) in listener.attribute_updates
+    assert not _is_fresh(
+        cluster, (CURR_VOLT_CMD, TongouProtectionCluster.UNDER_VOLTAGE.setting_id)
+    )
 
     # 2. Write reply is dropped (timeout), but fallback read-back confirms hardware applied 40A
     calls: list[tuple[int, bytes]] = []
@@ -742,6 +745,13 @@ async def test_tsn_matched_write_lifecycle_and_precedence(breaker_device, monkey
         res_refused = await cluster.write_attributes({"over_current_threshold": 50})
         assert res_refused[0][0].status == foundation.Status.FAILURE
         assert cluster.get("over_current_threshold") == 40
+        assert not _is_fresh(cluster, OC_RECORD)
+        sent.clear()
+        res_read, _ = await cluster.read_attributes(
+            ["over_current_threshold"], allow_cache=False
+        )
+        assert res_read == {"over_current_threshold": 40}
+        assert sent == [b""]
 
     # 2. TSN-matched command() reply overrides a stray async report during write
     async def fake_tsn_beats_stray(command_id: int, payload: bytes):

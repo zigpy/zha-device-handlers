@@ -535,6 +535,7 @@ class VerifiedCommandClusterMixin(CustomCluster):
                 if after[attr_id] != target[attr_id]
             }
             if mismatched:
+                self._mirror.invalidate(record_id)
                 raise ValueError(f"device reports {mismatched!r}, expected {target!r}")
 
     async def write_attributes(
