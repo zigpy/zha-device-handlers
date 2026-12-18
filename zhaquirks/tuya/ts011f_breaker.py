@@ -570,8 +570,9 @@ class VerifiedCommandClusterMixin(CustomCluster):
                     exc,
                 )
                 status = foundation.Status.FAILURE
-                # Re-emit the device's state so UIs drop the rejected value.
-                self._republish_record(rid)
+                if isinstance(exc, (ValueError, _CommandRejectedError)):
+                    # Re-emit confirmed state so UIs drop the rejected value.
+                    self._republish_record(rid)
             records.extend(
                 foundation.WriteAttributesStatusRecord(status, d.id) for d, _ in items
             )

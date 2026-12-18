@@ -1726,6 +1726,42 @@ async def test_default_response_rejection_fails_fast_without_fallback(breaker_de
     assert calls_query == [(CURR_VOLT_CMD, b"")]
 
 
+async def test_undetermined_write_failure_does_not_republish_stale_state(
+    breaker_device, monkeypatch
+):
+    """Test C4: undetermined write + read-back timeout revokes freshness without republishing."""
+    monkeypatch.setattr(TongouProtectionCluster, "REPORT_TIMEOUT", 0.01)
+    cluster = breaker_device.endpoints[1].tuya_external_switch_type
+    schema = cluster.client_commands[CURR_VOLT_CMD].schema
+
+    # Warm and fresh cache with 32 A
+    with mock.patch.object(
+        cluster,
+        "command",
+        new=mock.AsyncMock(return_value=schema(data=SAMPLE_E7_REPORT)),
+    ):
+        await cluster.read_attributes(["over_current_threshold"])
+    assert _is_fresh(cluster, OC_RECORD)
+
+    listener = ClusterListener(cluster)
+    call_num = 0
+
+    async def fake_command(command_id: int, payload: bytes):
+        nonlocal call_num
+        call_num += 1
+        if call_num == 1:
+            return schema(data=SAMPLE_E7_REPORT)
+        # Both write reply and fallback read-back time out / fail
+        raise OSError("DeliveryError")
+
+    with mock.patch.object(cluster, "command", side_effect=fake_command):
+        res = await cluster.write_attributes({"over_current_threshold": 40})
+
+    assert res[0][0].status == foundation.Status.FAILURE
+    assert not _is_fresh(cluster, OC_RECORD)
+    assert listener.attribute_updates == []
+
+
 @pytest.mark.parametrize(
     ("diagnostics_file", "ieee"),
     [
