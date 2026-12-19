@@ -4436,3 +4436,77 @@ def test_w100_local_temperature_ignores_rejected_readings(zigpy_device_from_v2_q
 
     assert temperature.get(measured) == 2150
     assert device.endpoints[1].thermostat.get("local_temperature") == 2150
+
+
+def w100_slow_first_write(opple):
+    """Make the first device write wait for the returned (started, release) events."""
+    started, release = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def write(records, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            started.set()
+            await release.wait()
+        return [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
+
+    opple._write_attributes.side_effect = write
+    return started, release
+
+
+async def test_w100_overlapping_writes_build_on_the_accepted_state(w100_thermostat):
+    """A mode write that overlaps a setpoint write must carry that setpoint."""
+    thermostat, opple = w100_thermostat
+    started, release = w100_slow_first_write(opple)
+
+    setpoint = asyncio.create_task(
+        thermostat.write_attributes({"occupied_heating_setpoint": 2200})
+    )
+    await started.wait()
+    mode = asyncio.create_task(
+        thermostat.write_attributes({"system_mode": Thermostat.SystemMode.Off})
+    )
+    await asyncio.sleep(0)
+    release.set()
+    await asyncio.gather(setpoint, mode)
+
+    assert [w100_split_frame(f)[3] for f in w100_written(opple, W100_FRAME_ATTR)] == [
+        w100_pmtsd("P0_M1_T22_S0_D0"),
+        w100_pmtsd("P1_M1_T22_S0_D0"),
+    ]
+    assert thermostat.get("system_mode") == Thermostat.SystemMode.Off
+    assert thermostat.get("occupied_heating_setpoint") == 2200
+
+
+async def test_w100_acknowledges_a_panel_frame_while_a_write_is_in_flight(
+    w100_thermostat,
+):
+    """The acknowledgement must not wait for the lock: only the merge does."""
+    thermostat, opple = w100_thermostat
+    started, release = w100_slow_first_write(opple)
+    write = asyncio.create_task(
+        thermostat.write_attributes({"occupied_heating_setpoint": 2200})
+    )
+    await started.wait()
+
+    opple._update_attribute(
+        W100_FRAME_ATTR, t.LVBytes(W100_CAPTURED_SETPOINT)
+    )  # "+": T21
+    for _ in range(3):
+        await asyncio.sleep(0)
+
+    assert [w100_split_frame(f)[0] for f in w100_written(opple, W100_FRAME_ATTR)] == [
+        0x44,  # our write, still in flight
+        0x24,  # the acknowledgement, already sent
+    ]
+    assert thermostat.get("occupied_heating_setpoint") == 2000
+
+    release.set()
+    await asyncio.gather(write, *opple._background_tasks)
+
+    assert (
+        thermostat.get("occupied_heating_setpoint") == 2100
+    )  # the panel's change came last
+    last = w100_written(opple, W100_FRAME_ATTR)[-1]
+    assert w100_split_frame(last)[3] == w100_pmtsd("P0_M1_T21_S0_D0")

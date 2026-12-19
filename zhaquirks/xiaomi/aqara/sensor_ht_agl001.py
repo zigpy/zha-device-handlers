@@ -256,9 +256,11 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
         )
 
     def __init__(self, *args, **kwargs):
-        """Initialize the frame counter and the background task registry."""
+        """Initialize the frame counter, the state lock and the task registry."""
         super().__init__(*args, **kwargs)
         self._frame_counter = random.randint(0, 255)
+        # Frames carry the whole state: build each on what the previous one left
+        self._state_lock = asyncio.Lock()
         self._background_tasks: set[asyncio.Task] = set()
 
     # -- helpers -----------------------------------------------------------
@@ -326,7 +328,10 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
     async def write_thermostat_state(
         self, system_mode: Any = None, setpoint: Any = None
     ) -> None:
-        """Write a mode and/or setpoint change, then cache it on success."""
+        """Write a mode and/or setpoint change, then cache it on success.
+
+        Changes go one at a time, so a frame never carries a stale state.
+        """
         if system_mode is not None:
             system_mode = SystemMode(system_mode)
             if system_mode not in SUPPORTED_MODES:
@@ -342,19 +347,20 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
                     f" and {MAX_SETPOINT / 100} °C"
                 )
 
-        if self._uses_ha_protocol:
-            await self._write_ha_state(system_mode, setpoint)
-        else:
-            sent = await self._send_pmtsd(system_mode, setpoint)
-            if setpoint is not None:
-                # PMTSD carries whole degrees: cache what the panel was sent
-                setpoint = sent
+        async with self._state_lock:
+            if self._uses_ha_protocol:
+                await self._write_ha_state(system_mode, setpoint)
+            else:
+                sent = await self._send_pmtsd(system_mode, setpoint)
+                if setpoint is not None:
+                    # PMTSD carries whole degrees: cache what the panel was sent
+                    setpoint = sent
 
-        thermostat = self.endpoint.thermostat
-        if system_mode is not None:
-            thermostat.update_attribute(ZCL_SYSTEM_MODE, system_mode)
-        if setpoint is not None:
-            thermostat.update_attribute(ZCL_OCCUPIED_SETPOINT, setpoint)
+            thermostat = self.endpoint.thermostat
+            if system_mode is not None:
+                thermostat.update_attribute(ZCL_SYSTEM_MODE, system_mode)
+            if setpoint is not None:
+                thermostat.update_attribute(ZCL_OCCUPIED_SETPOINT, setpoint)
 
     async def _write_ha_state(
         self, system_mode: int | None, setpoint: int | None
@@ -527,8 +533,11 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
             # someone uses it. A panel that is off ignores an unsolicited power-on but
             # honors one sent as the answer to its request (seen on firmware 1641), so
             # this is where it is turned on.
-            self.endpoint.thermostat.update_attribute(ZCL_SYSTEM_MODE, SystemMode.Heat)
-            await self._echo_state()
+            async with self._state_lock:
+                self.endpoint.thermostat.update_attribute(
+                    ZCL_SYSTEM_MODE, SystemMode.Heat
+                )
+                await self._echo_state()
             return
 
         index = frame.find(PMTSD_MARKER)
@@ -548,7 +557,8 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
             if len(pair) >= 2:
                 changes[pair[0].lower()] = pair[1:]
         if changes:
-            await self._apply_pmtsd_changes(changes)
+            async with self._state_lock:
+                await self._apply_pmtsd_changes(changes)
 
     async def _apply_pmtsd_changes(self, changes: dict[str, str]) -> None:
         """Merge a partial PMTSD update from the W100 and echo the state back."""
