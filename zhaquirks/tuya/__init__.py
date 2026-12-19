@@ -582,6 +582,35 @@ class TuyaManufClusterAttributes(TuyaManufCluster):
         return [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
 
 
+def is_default_response(data: bytes) -> bool:
+    """Whether a raw ZCL frame is a Default Response."""
+    if not data or data[0] & 0b11 != foundation.FrameType.GLOBAL_COMMAND:
+        return False
+    # The manufacturer code, when present, sits between frame control and TSN
+    command_index = 4 if data[0] & 0b100 else 2
+    return (
+        len(data) > command_index
+        and data[command_index] == foundation.GeneralCommand.Default_Response
+    )
+
+
+class TuyaFastDefaultResponseMixin:
+    """Device mixin that sends Default Responses at critical priority.
+
+    Some Tuya devices repeat a report every 200 ms, about twelve times, until its
+    Default Response arrives. Queued behind other requests the response comes too
+    late, and the repeats keep the network busy enough that commands wait minutes.
+    Critical priority skips zigpy's request queues, so the response arrives in time.
+    """
+
+    async def reply(self, *args, **kwargs):
+        """Send Default Responses at critical priority."""
+        data = kwargs.get("data", args[5] if len(args) > 5 else b"")
+        if is_default_response(bytes(data)):
+            kwargs["priority"] = t.PacketPriority.CRITICAL
+        return await super().reply(*args, **kwargs)
+
+
 class BaseEnchantedDevice(BaseCustomDevice):
     """Class for Tuya devices which need to be unlocked by casting a 'spell'.
 
