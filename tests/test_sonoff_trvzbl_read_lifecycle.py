@@ -610,7 +610,7 @@ async def test_thermostat_setpoint_write_is_blocked_during_boost(clusters, monke
         ) as write,
         pytest.raises(ValueError, match="cannot be changed while Boost mode is active"),
     ):
-        await thermostat.write_attributes({attr.name: 2200})
+        await thermostat.write_attributes({attr.name: 2210})
 
     write.assert_not_awaited()
 
@@ -631,10 +631,12 @@ async def test_thermostat_setpoint_write_notifies_private_cluster_on_success(
         "write_attributes",
         autospec=True,
         return_value=_write_result(),
-    ):
-        result = await thermostat.write_attributes({attr.name: 2200})
+    ) as write:
+        result = await thermostat.write_attributes({attr.name: 2210})
 
     assert result[0][0].status == foundation.Status.SUCCESS
+    write.assert_awaited_once()
+    assert write.await_args.args[1] == {attr.name: 2210}
     notify.assert_called_once_with()
 
 

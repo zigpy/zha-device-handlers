@@ -2782,6 +2782,20 @@ SONOFF_TRVZBL_QUIRK_BUILDER = (
         translation_key="local_temperature_offset",
         fallback_name="Local temperature offset",
     )
+    .number(
+        SonoffThermostat.AttributeDefs.occupied_heating_setpoint.name,
+        SonoffThermostat.cluster_id,
+        min_value=5.0,
+        max_value=30.0,
+        step=0.1,
+        multiplier=0.01,
+        device_class=NumberDeviceClass.TEMPERATURE,
+        unit=UnitOfTemperature.CELSIUS,
+        mode=NumberMode.BOX,
+        entity_type=EntityType.STANDARD,
+        translation_key="heating_target_temperature",
+        fallback_name="Heating target temperature",
+    )
     .switch(
         CustomSonoffCluster.AttributeDefs.temperature_control_mode.name,
         CustomSonoffCluster.cluster_id,
