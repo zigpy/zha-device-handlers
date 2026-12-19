@@ -110,8 +110,11 @@ HA_TAG_MIN_HEAT = 0x04
 HA_TAG_MAX_HEAT = 0x05
 HA_TAG_MIN_COOL = 0x06
 HA_TAG_MAX_COOL = 0x07
+HA_TAG_ALLOWED_MODES = 0x08  # bitmap8, bit n = mode n (firmware 1643)
+HA_TAG_ALLOWED_FAN_MODES = 0x09  # bitmap8, bit n = fan mode n, 0 = no fan
 HA_TYPE_ENUM8 = 0x30
 HA_TYPE_INT16 = 0x29
+HA_TYPE_BITMAP8 = 0x18
 HA_TYPE_SIZES = {
     0x10: 1,  # boolean
     0x18: 1,  # bitmap8
@@ -124,6 +127,7 @@ HA_TYPE_SIZES = {
 # Writing this to 0x0174 (no valid tag) unsubscribes the W100
 HA_UNSUBSCRIBE = bytes.fromhex("001000")
 HA_FAN_AUTO = 5
+HA_NO_FAN_MODES = 0  # this thermostat has no fan: the panel hides it
 HA_DEFAULT_STEP = 50  # 0.5 °C, in °C x 100
 
 SystemMode = Thermostat.SystemMode
@@ -137,6 +141,8 @@ ZCL_CTRL_SEQUENCE = Thermostat.AttributeDefs.ctrl_sequence_of_oper.id
 # PMTSD mode field (M): 0 = cool, 1 = heat, 2 = auto. Only heat is supported for now.
 PMTSD_HEAT = 1
 SUPPORTED_MODES = (SystemMode.Off, SystemMode.Heat)
+# The same modes as a bitmap (bit n = mode n), for firmware 1643
+HA_ALLOWED_MODES = sum(1 << int(mode) for mode in SUPPORTED_MODES)
 
 DEFAULT_SYSTEM_MODE = SystemMode.Heat
 DEFAULT_SETPOINT = 2000  # 20.0 °C, in 0.01 °C
@@ -419,7 +425,7 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
                     mode=state_mode,
                     setpoint=setpoint,
                     fan=HA_FAN_AUTO,
-                    with_limits=True,
+                    with_config=True,
                 )
             else:
                 value = HA_UNSUBSCRIBE
@@ -441,9 +447,13 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
         mode: int | None = None,
         setpoint: int | None = None,
         fan: int | None = None,
-        with_limits: bool = False,
+        with_config: bool = False,
     ) -> bytes:
-        """Encode a 0x0174 TLV value."""
+        """Encode a 0x0174 TLV value.
+
+        ``with_config`` adds what the panel forgets at a reboot: the setpoint limits
+        and the modes it may offer (off and heat, no fan).
+        """
         tlv = b""
         if mode is not None:
             tlv += bytes([HA_TAG_MODE, HA_TYPE_ENUM8, int(mode) & 0xFF])
@@ -453,7 +463,7 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
             )
         if fan is not None:
             tlv += bytes([HA_TAG_FAN, HA_TYPE_ENUM8, int(fan)])
-        if with_limits:
+        if with_config:
             for tag, value in (
                 (HA_TAG_MIN_HEAT, MIN_SETPOINT),
                 (HA_TAG_MAX_HEAT, MAX_SETPOINT),
@@ -461,6 +471,9 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
                 (HA_TAG_MAX_COOL, MAX_SETPOINT),
             ):
                 tlv += bytes([tag, HA_TYPE_INT16]) + struct.pack("<h", value)
+            # Offer off and heat only, and no fan: the panel hides the other modes
+            tlv += bytes([HA_TAG_ALLOWED_MODES, HA_TYPE_BITMAP8, HA_ALLOWED_MODES])
+            tlv += bytes([HA_TAG_ALLOWED_FAN_MODES, HA_TYPE_BITMAP8, HA_NO_FAN_MODES])
         return tlv
 
     @staticmethod

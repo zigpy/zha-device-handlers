@@ -3949,8 +3949,10 @@ async def test_w100_ha_protocol_writes_only_the_changed_field(w100_thermostat):
     assert thermostat.get("system_mode") == Thermostat.SystemMode.Off
 
 
-async def test_w100_ha_protocol_subscribes_with_state_and_limits(w100_thermostat):
-    """Turning the thermostat mode on writes the step, then state and setpoint limits."""
+async def test_w100_ha_protocol_subscribes_with_state_limits_and_allowed_modes(
+    w100_thermostat,
+):
+    """Turning the thermostat mode on writes the step, state, limits and allowed modes."""
     _, opple = w100_thermostat
     opple._update_attribute(W100_HA_STEP_ATTR, 50)
 
@@ -3966,6 +3968,8 @@ async def test_w100_ha_protocol_subscribes_with_state_and_limits(w100_thermostat
         "0529b80b"  # max heat: 30 °C
         "0629f401"  # min cool
         "0729b80b"  # max cool
+        "081811"  # allowed modes: off + heat
+        "091800"  # allowed fan modes: none, so the panel hides the fan
     )
 
     opple._write_attributes.reset_mock()
