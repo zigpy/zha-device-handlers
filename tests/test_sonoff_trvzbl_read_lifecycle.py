@@ -49,6 +49,14 @@ async def clusters(zigpy_device_from_v2_quirk):
     private.sonoff_trvzbl_cancel_tasks()
 
 
+async def _cancel_startup_temporary_mode_read(private):
+    """Cancel only the independent temporary-mode startup read."""
+    task = private._sonoff_trvzbl_read_tasks.pop("temporary mode", None)
+    if task is not None:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 def _read_later_cluster(read_attributes, *, alive=True):
     """Build the minimal cluster interface used by the delayed-read helper."""
     return SimpleNamespace(
@@ -412,6 +420,7 @@ async def test_controller_exception_keeps_pending_priority_work_mode_read(
 ):
     """Retry a priority read after an in-flight read loses its controller."""
     private, _ = clusters
+    await _cancel_startup_temporary_mode_read(private)
     state = private._sonoff_trvzbl_device_work_mode_read_state
     task = private._sonoff_trvzbl_read_tasks["device work mode"]
     clock = [200.0]
@@ -422,7 +431,7 @@ async def test_controller_exception_keeps_pending_priority_work_mode_read(
     calls = []
 
     async def read_attributes(attributes, *, allow_cache):
-        calls.append((attributes, allow_cache))
+        calls.append((tuple(attributes), allow_cache))
         if len(calls) == 1:
             first_started.set()
             await release_first.wait()
@@ -450,8 +459,8 @@ async def test_controller_exception_keeps_pending_priority_work_mode_read(
     await task
 
     assert calls == [
-        ([PRIVATE.device_work_mode.name], False),
-        ([PRIVATE.device_work_mode.name], False),
+        ((PRIVATE.device_work_mode.name,), False),
+        ((PRIVATE.device_work_mode.name,), False),
     ]
     assert private._sonoff_trvzbl_device_work_mode_read_state is None
 
@@ -497,6 +506,7 @@ async def test_priority_work_mode_write_during_read_queues_one_followup(
 ):
     """Do not cancel or overlap a read; coalesce writes into one follow-up."""
     private, _ = clusters
+    await _cancel_startup_temporary_mode_read(private)
     state = private._sonoff_trvzbl_device_work_mode_read_state
     task = private._sonoff_trvzbl_read_tasks["device work mode"]
     clock = [200.0]
@@ -506,15 +516,15 @@ async def test_priority_work_mode_write_during_read_queues_one_followup(
     second_started = asyncio.Event()
     active_reads = 0
     max_active_reads = 0
-    reads = 0
+    reads = []
 
     async def read_attributes(attributes, *, allow_cache):
-        nonlocal active_reads, max_active_reads, reads
-        reads += 1
+        nonlocal active_reads, max_active_reads
+        reads.append((tuple(attributes), allow_cache))
         active_reads += 1
         max_active_reads = max(max_active_reads, active_reads)
         try:
-            if reads == 1:
+            if len(reads) == 1:
                 first_started.set()
                 await release_first.wait()
             else:
@@ -531,14 +541,17 @@ async def test_priority_work_mode_write_during_read_queues_one_followup(
     private._sonoff_trvzbl_schedule_device_work_mode_read(delay=5, priority=True)
     private._sonoff_trvzbl_schedule_device_work_mode_read(delay=5, priority=True)
 
-    assert reads == 1
+    assert len(reads) == 1
     assert state["read_in_progress"]
     release_first.set()
     clock[0] = 205.0
     await asyncio.wait_for(second_started.wait(), timeout=1)
     await task
 
-    assert reads == 2
+    assert reads == [
+        ((PRIVATE.device_work_mode.name,), False),
+        ((PRIVATE.device_work_mode.name,), False),
+    ]
     assert max_active_reads == 1
     assert not state["read_in_progress"]
     assert private._sonoff_trvzbl_device_work_mode_read_state is None
