@@ -310,6 +310,7 @@ def _add_gangs(
     _add_gangs(
         QuirkBuilder("_TZE200_2hf7x9n3", "TS0601")  # reported in #1597
         .applies_to("_TZE200_go3tvswy", "TS0601")  # reported in #1634
+        .applies_to("_TZE204_go3tvswy", "TS0601")  # reported in #6025
         .applies_to("_TZE204_2imwyigp", "TS0601"),
         gangs=3,
         onoff_cluster=TuyaOnOffNM,
@@ -349,6 +350,7 @@ def _add_gangs(
     _add_gangs(
         QuirkBuilder("_TZE200_1n2kyphz", "TS0601")
         .applies_to("_TZE200_mexisfik", "TS0601")  # reported in #1634
+        .applies_to("_TZE204_mexisfik", "TS0601")  # reported in #6026
         .applies_to("_TZE204_58of2pfn", "TS0601"),  # 4-channel relay
         gangs=4,
         onoff_cluster=TuyaOnOffNM,
