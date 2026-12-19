@@ -3417,6 +3417,17 @@ def test_aqara_w500_ntc_sensor_type_units(zigpy_device_from_v2_quirk, raw, expec
     assert opple_cluster.get(attr.name) == expected
 
 
+def test_aqara_w500_ntc_sensor_type_cleared(zigpy_device_from_v2_quirk):
+    """A cached NTC sensor type can be cleared."""
+    device = zigpy_device_from_v2_quirk("Aqara", "lumi.airrtc.aeu001")
+    opple_cluster = device.endpoints[1].opple_cluster
+    attr = AqaraThermostatW500Cluster.AttributeDefs.ntc_sensor_type
+
+    opple_cluster.update_attribute(attr.id, 10)
+    opple_cluster.update_attribute(attr.id, None)
+    assert opple_cluster.get(attr.name) is None
+
+
 def test_aqara_w500_encode_ntc_beta():
     """The beta ends up in the two least significant bytes of the float."""
     assert encode_ntc_beta(3430) == 3424.83740234375

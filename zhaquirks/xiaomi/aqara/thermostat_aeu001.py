@@ -161,7 +161,11 @@ class AqaraThermostatW500Cluster(XiaomiAqaraE1Cluster):
         return await super().write_attributes(attributes, *args, **kwargs)
 
     def _update_attribute(self, attrid, value):
-        if attrid == self.AttributeDefs.ntc_sensor_type.id and value >= 1000:
+        if (
+            attrid == self.AttributeDefs.ntc_sensor_type.id
+            and value is not None
+            and value >= 1000
+        ):
             # The resistance is written in kOhm, but the device reports it in Ohm
             # after a power cycle.
             value = AqaraNTCType(value // 1000)
