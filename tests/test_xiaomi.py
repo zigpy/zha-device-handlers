@@ -4634,3 +4634,136 @@ async def test_w100_configuration_survives_a_failing_bind(w100_thermostat):
     assert [bytes(v).hex() for v in w100_written(opple, W100_HA_STATE_ATTR)] == [
         "02296608"
     ]
+
+
+W100_POWER_ON_ATTR = 0x00EE  # firmware version, reported when the panel powers on
+
+
+async def w100_power_on(opple) -> None:
+    """Deliver the report a panel sends when it powers on and wait for the restore."""
+    opple._update_attribute(W100_POWER_ON_ATTR, t.uint32_t(4138))
+    await asyncio.gather(*opple._background_tasks)
+
+
+async def test_w100_power_on_subscribes_again_on_ha_firmware(w100_thermostat):
+    """A panel that powers on has forgotten its subscription, step and limits."""
+    _, opple = w100_thermostat
+    opple._update_attribute(W100_HA_STEP_ATTR, 50)
+    opple._read_attributes = w100_read_answers(
+        {W100_SENSOR_MODE_ATTR: W100_SENSOR_MODE_ON}
+    )
+    await opple.write_attributes({"thermostat_mode": ThermostatMode.On})
+    opple._write_attributes.reset_mock()
+    opple.bind.reset_mock()
+
+    await w100_power_on(opple)
+
+    opple.bind.assert_awaited_once()
+    assert w100_written(opple, W100_HA_STEP_ATTR) == [50]
+    [state] = w100_written(opple, W100_HA_STATE_ATTR)
+    assert bytes(state).hex().endswith("0429f4010529b80b0629f4010729b80b081811091800")
+    opple._read_attributes.assert_awaited_once()
+    assert opple.get("thermostat_mode") == ThermostatMode.On
+
+
+async def test_w100_power_on_leaves_an_unsubscribed_panel_alone(w100_thermostat):
+    """A panel the user turned off stays off: only the binding is restored."""
+    _, opple = w100_thermostat
+    opple._update_attribute(W100_HA_STEP_ATTR, 50)
+    opple._read_attributes = w100_read_answers(
+        {W100_SENSOR_MODE_ATTR: W100_SENSOR_MODE_OFF}
+    )
+    await opple.write_attributes({"thermostat_mode": ThermostatMode.Off})
+    opple._write_attributes.reset_mock()
+    opple.bind.reset_mock()
+
+    await w100_power_on(opple)
+
+    opple.bind.assert_awaited_once()
+    assert not w100_written(opple, W100_HA_STATE_ATTR)
+    assert not w100_written(opple, W100_FRAME_ATTR)
+
+
+async def test_w100_power_on_does_not_subscribe_pmtsd_firmware_again(w100_thermostat):
+    """PMTSD firmware: only the binding is restored and the mode is read again."""
+    _, opple = w100_thermostat
+    opple._read_attributes = w100_read_answers(
+        {W100_SENSOR_MODE_ATTR: W100_SENSOR_MODE_ON}
+    )
+    await opple.write_attributes({"thermostat_mode": ThermostatMode.On})
+    opple._write_attributes.reset_mock()
+    opple.bind.reset_mock()
+
+    await w100_power_on(opple)
+
+    opple.bind.assert_awaited_once()
+    assert not w100_written(opple, W100_FRAME_ATTR)
+    assert not w100_written(opple, W100_HA_STATE_ATTR)
+    opple._read_attributes.assert_awaited_once()
+
+
+async def test_w100_power_on_reports_in_a_burst_restore_once(w100_thermostat):
+    """A reconnection can report more than once: the panel is restored once."""
+    _, opple = w100_thermostat
+    opple._read_attributes = w100_read_answers(
+        {W100_SENSOR_MODE_ATTR: W100_SENSOR_MODE_OFF}
+    )
+
+    await w100_power_on(opple)
+    await w100_power_on(opple)
+    assert opple.bind.await_count == 1
+
+    opple._last_restore = float("-inf")  # the debounce has passed
+    await w100_power_on(opple)
+    assert opple.bind.await_count == 2
+
+
+async def test_w100_power_on_restores_what_it_can(w100_thermostat):
+    """A failing bind and a failing read do not stop the subscription."""
+    _, opple = w100_thermostat
+    opple._update_attribute(W100_HA_STEP_ATTR, 50)
+    await opple.write_attributes({"thermostat_mode": ThermostatMode.On})
+    opple._write_attributes.reset_mock()
+    opple.bind = mock.AsyncMock(side_effect=TimeoutError)
+    opple._read_attributes = mock.AsyncMock(side_effect=TimeoutError)
+
+    await w100_power_on(opple)
+
+    assert w100_written(opple, W100_HA_STEP_ATTR) == [50]
+    assert len(w100_written(opple, W100_HA_STATE_ATTR)) == 1
+
+
+async def test_w100_power_on_reads_the_mode_even_when_the_subscription_fails(
+    w100_thermostat,
+):
+    """A subscription the panel does not take must not stop the mode read."""
+    _, opple = w100_thermostat
+    opple._update_attribute(W100_HA_STEP_ATTR, 50)
+    opple._read_attributes = w100_read_answers(
+        {W100_SENSOR_MODE_ATTR: W100_SENSOR_MODE_OFF}
+    )
+    await opple.write_attributes({"thermostat_mode": ThermostatMode.On})
+    opple._write_attributes.reset_mock()
+    opple._write_attributes.side_effect = TimeoutError
+
+    await w100_power_on(opple)
+
+    opple._read_attributes.assert_awaited_once()
+
+
+@pytest.mark.parametrize(("sensor_mode", "subscribes"), [(1, True), (0, False)])
+async def test_w100_power_on_after_a_restart_falls_back_on_the_cached_mode(
+    w100_thermostat, sensor_mode, subscribes
+):
+    """Nobody chose the mode in this run: the last mode the panel reported is used."""
+    _, opple = w100_thermostat
+    opple._update_attribute(W100_HA_STEP_ATTR, 50)
+    opple._attr_cache[W100_SENSOR_MODE_ATTR] = sensor_mode  # restored at startup
+    opple._read_attributes = w100_read_answers(
+        {W100_SENSOR_MODE_ATTR: foundation.TypeValue(0x20, t.uint8_t(sensor_mode))}
+    )
+
+    await w100_power_on(opple)
+
+    opple.bind.assert_awaited_once()
+    assert bool(w100_written(opple, W100_HA_STATE_ATTR)) is subscribes

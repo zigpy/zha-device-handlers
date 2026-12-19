@@ -38,6 +38,7 @@ import asyncio
 from collections.abc import Coroutine
 import random
 import struct
+import time
 from typing import Any, Final
 
 from zigpy import types as t
@@ -129,6 +130,12 @@ HA_UNSUBSCRIBE = bytes.fromhex("001000")
 HA_FAN_AUTO = 5
 HA_NO_FAN_MODES = 0  # this thermostat has no fan: the panel hides it
 HA_DEFAULT_STEP = 50  # 0.5 °C, in °C x 100
+
+# 0xFCC0/0x00EE (firmware version) is reported when the panel powers on. It has then
+# forgotten its binding, subscription, step and limits. Reports that come in a burst,
+# as when it reconnects, restore it once.
+POWER_ON_REPORT = 0x00EE
+RESTORE_DEBOUNCE = 10  # seconds
 
 SystemMode = Thermostat.SystemMode
 ZCL_SYSTEM_MODE = Thermostat.AttributeDefs.system_mode.id
@@ -263,11 +270,15 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
         )
 
     def __init__(self, *args, **kwargs):
-        """Initialize the frame counter, the state lock and the task registry."""
+        """Initialize the frame counter, the state lock, the restore state and tasks."""
         super().__init__(*args, **kwargs)
         self._frame_counter = random.randint(0, 255)
         # Frames carry the whole state: build each on what the previous one left
         self._state_lock = asyncio.Lock()
+        # What thermostat_mode was last set to in this run (None: nobody set it yet)
+        self._wants_thermostat: bool | None = None
+        # time.monotonic() when the panel was last restored after a power-on
+        self._last_restore: float | None = None
         self._background_tasks: set[asyncio.Task] = set()
 
     # -- helpers -----------------------------------------------------------
@@ -417,27 +428,32 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
         """Subscribe or unsubscribe the W100 to the virtual thermostat."""
         if self._uses_ha_protocol:
             if mode == ThermostatMode.On:
-                await self._write_device(
-                    {self.AttributeDefs.ha_setpoint_step.id: HA_DEFAULT_STEP}
-                )
-                state_mode, setpoint = self._current_state()
-                value = self._encode_ha_state(
-                    mode=state_mode,
-                    setpoint=setpoint,
-                    fan=HA_FAN_AUTO,
-                    with_config=True,
-                )
+                await self._subscribe_ha()
             else:
                 # A PMTSD subscription survives an update to this firmware: clear it too
                 try:
                     await self._write_pmtsd_link(mode)
                 except (ZigbeeException, TimeoutError):
                     self.debug("W100: could not clear a PMTSD subscription")
-                value = HA_UNSUBSCRIBE
-            await self._write_device({self.AttributeDefs.ha_thermostat_state.id: value})
+                await self._write_device(
+                    {self.AttributeDefs.ha_thermostat_state.id: HA_UNSUBSCRIBE}
+                )
         else:
             await self._write_pmtsd_link(mode)
+        self._wants_thermostat = mode == ThermostatMode.On
         super()._update_attribute(self.AttributeDefs.thermostat_mode.id, mode)
+
+    async def _subscribe_ha(self) -> None:
+        """Subscribe the panel (HA protocol): the step, then the whole state."""
+        await self._write_device(
+            {self.AttributeDefs.ha_setpoint_step.id: HA_DEFAULT_STEP}
+        )
+        async with self._state_lock:
+            mode, setpoint = self._current_state()
+            value = self._encode_ha_state(
+                mode=mode, setpoint=setpoint, fan=HA_FAN_AUTO, with_config=True
+            )
+            await self._write_device({self.AttributeDefs.ha_thermostat_state.id: value})
 
     async def _write_pmtsd_link(self, mode: ThermostatMode) -> None:
         """Send the PMTSD frame that links the panel to the thermostat, or unlinks it."""
@@ -509,7 +525,7 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
     # -- reports from the device ---------------------------------------------
 
     def _update_attribute(self, attrid: int, value: Any) -> None:
-        """Route device reports: 0x0172 mode, 0x0174 state, 0xFFF2 frames."""
+        """Route device reports: 0x0172 mode, 0x0174 state, 0xFFF2 frames, 0x00EE."""
         super()._update_attribute(attrid, value)
         if attrid == self.AttributeDefs.sensor_mode.id and isinstance(value, int):
             mode = ThermostatMode.On if value & 1 else ThermostatMode.Off
@@ -526,6 +542,8 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
             # sends 0x72 frames: acknowledge by type, like zigbee2mqtt, not by header.
             if len(frame) > 4 and frame[0] == 0xAA:
                 self._spawn(self._handle_w100_frame(frame))
+        elif attrid == POWER_ON_REPORT:
+            self._spawn(self._restore())
 
     def _apply_ha_state(self, decoded: dict[str, int]) -> None:
         """Mirror a 0x0174 report into the virtual thermostat.
@@ -637,6 +655,44 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
             await self._send_pmtsd()
         except (ZigbeeException, TimeoutError):
             self.warning("W100: failed to send the thermostat state to the device")
+
+    async def _restore(self) -> None:
+        """Set a panel that has powered on up again: bind, subscribe, read its mode.
+
+        Each step is best effort and none stops the next: a panel that is awake for
+        a moment only takes what it can. Nothing holds the state lock here, so that
+        a slow step does not stall the writes from Home Assistant.
+        """
+        now = time.monotonic()
+        if (
+            self._last_restore is not None
+            and now - self._last_restore < RESTORE_DEBOUNCE
+        ):
+            return
+        self._last_restore = now
+
+        try:
+            await self.bind()
+        except (ZigbeeException, TimeoutError):
+            self.warning("W100: could not bind the Aqara cluster after a power-on")
+
+        wanted = self._wants_thermostat
+        if wanted is None:
+            # Nobody chose the mode in this run: use the one the panel last reported
+            wanted = (
+                self.get(self.AttributeDefs.thermostat_mode.id) == ThermostatMode.On
+            )
+        # PMTSD firmware keeps its subscription: only the HA protocol is forgotten
+        if wanted and self._uses_ha_protocol:
+            try:
+                await self._subscribe_ha()
+            except (ZigbeeException, TimeoutError):
+                self.warning("W100: could not subscribe the panel after a power-on")
+
+        try:
+            await super().read_attributes([self.AttributeDefs.sensor_mode.id])
+        except (ZigbeeException, TimeoutError):
+            self.warning("W100: could not read the thermostat mode after a power-on")
 
     # -- writes and reads of this cluster's attributes ------------------------
 
