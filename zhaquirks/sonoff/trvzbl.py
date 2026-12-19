@@ -3041,6 +3041,7 @@ class CustomSonoffCluster(CustomCluster):
                 value = _sonoff_trvzbl_editor_day(value)
 
             old_value = self._attr_cache.get(attr_def.id)
+            old_editor_value = self.get(attr_def.id)
             self._update_attribute(attr_def.id, value)
 
             if old_value != value:
@@ -3050,6 +3051,15 @@ class CustomSonoffCluster(CustomCluster):
                 _sonoff_trvzbl_load_cached_schedule(self)
             else:
                 self._sonoff_trvzbl_editor_dirty = True
+                if (
+                    old_editor_value != value
+                    and self.get(SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR)
+                    == "fetch sent"
+                ):
+                    self._update_attribute(
+                        SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR,
+                        "fetch superseded",
+                    )
 
         for attr_def in (
             defs.temporary_mode_editor_mode,

@@ -170,6 +170,57 @@ async def test_schedule_fetch_response_before_transport_returns(
     )
 
 
+async def test_schedule_fetch_superseded_by_editor_change(
+    schedule_cluster, monkeypatch
+):
+    """Preserve newer editor values while caching a superseded fetch response."""
+    cluster = schedule_cluster
+    defs = cluster.AttributeDefs
+    temperature = defs.schedule_period_1_temperature
+    status = trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR
+    monkeypatch.setattr(cluster, "schedule_group_raw", mock.AsyncMock())
+    _mark_editor_loaded(cluster)
+
+    await cluster.schedule_fetch()
+    assert cluster.get(status) == "fetch sent"
+    deadline = cluster._sonoff_trvzbl_fetch_deadline
+    fetch_revision = cluster._sonoff_trvzbl_fetch_editor_revision
+
+    await cluster.write_attributes({temperature.name: 2150})
+    assert cluster.get(status) == "fetch superseded"
+    assert cluster._sonoff_trvzbl_fetch_deadline == deadline
+    assert cluster._sonoff_trvzbl_fetch_editor_revision == fetch_revision
+
+    _dispatch_schedule_response(cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07"))
+
+    assert cluster.get(status) == "fetch superseded"
+    assert cluster.get(temperature.id) == 2150
+    assert cluster._sonoff_trvzbl_editor_dirty is True
+    assert cluster._sonoff_trvzbl_editor_loaded_key is None
+    assert cluster._sonoff_trvzbl_schedule_cache[(2, 0x02)]["editor_transitions"] == [
+        (0, 2000)
+    ]
+
+
+@pytest.mark.parametrize(
+    "status", ["not fetched", "fetch loaded", "fetch failed", "apply sent", "applied"]
+)
+async def test_schedule_editor_change_preserves_other_statuses(
+    schedule_cluster, status
+):
+    """Do not replace unrelated schedule statuses when editing a slot."""
+    cluster = schedule_cluster
+    cluster._update_attribute(
+        trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR, status
+    )
+
+    await cluster.write_attributes(
+        {cluster.AttributeDefs.schedule_period_1_temperature.name: 2150}
+    )
+
+    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == status
+
+
 @pytest.mark.parametrize(
     "response",
     [None, "01 00 01 01 02 01 00 00 d0 07", "01 00 02 01 04 01 00 00 d0 07"],
