@@ -758,17 +758,12 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
         return success, failure
 
     async def apply_custom_configuration(self, *args, **kwargs) -> None:
-        """Bind the Aqara cluster, probe the firmware protocol and sync the mode.
+        """Probe the firmware protocol and sync the thermostat mode at pairing.
 
         Newer firmware answers a read of 0x0175 (setpoint step); PMTSD-only firmware
         reports UNSUPPORTED_ATTRIBUTE. A sleeping device is retried at the next
         reconfigure, the legacy protocol is assumed until then.
         """
-        try:
-            # 0x0174 reports only arrive once 0xFCC0 is bound to the coordinator
-            await self.bind()
-        except (ZigbeeException, TimeoutError):
-            self.debug("W100: could not bind the Aqara cluster")
         step_id = self.AttributeDefs.ha_setpoint_step.id
         try:
             await super().read_attributes([step_id])

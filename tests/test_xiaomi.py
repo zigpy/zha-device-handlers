@@ -4628,8 +4628,8 @@ async def test_w100_ha_protocol_off_survives_a_failing_pmtsd_unsubscribe(
     assert opple.get("thermostat_mode") == ThermostatMode.Off
 
 
-async def test_w100_configuration_binds_the_aqara_cluster(w100_thermostat):
-    """0x0174 reports only arrive once 0xFCC0 is bound to the coordinator."""
+async def test_w100_configuration_leaves_the_binding_to_zha(w100_thermostat):
+    """ZHA binds 0xFCC0 at configuration for every Aqara device: not again here."""
     _, opple = w100_thermostat
     opple._read_attributes = w100_read_answers(
         {W100_HA_STEP_ATTR: W100_STEP_50, W100_SENSOR_MODE_ATTR: W100_SENSOR_MODE_OFF}
@@ -4637,24 +4637,7 @@ async def test_w100_configuration_binds_the_aqara_cluster(w100_thermostat):
 
     await opple.apply_custom_configuration()
 
-    opple.bind.assert_awaited_once()
-
-
-async def test_w100_configuration_survives_a_failing_bind(w100_thermostat):
-    """A bind that fails must not stop the protocol probe."""
-    thermostat, opple = w100_thermostat
-    opple.bind = mock.AsyncMock(side_effect=TimeoutError)
-    opple._read_attributes = w100_read_answers(
-        {W100_HA_STEP_ATTR: W100_STEP_50, W100_SENSOR_MODE_ATTR: W100_SENSOR_MODE_OFF}
-    )
-
-    await opple.apply_custom_configuration()
-    await thermostat.write_attributes({"occupied_heating_setpoint": 2150})
-
-    opple.bind.assert_awaited_once()  # the bind was tried
-    assert [bytes(v).hex() for v in w100_written(opple, W100_HA_STATE_ATTR)] == [
-        "02296608"
-    ]
+    opple.bind.assert_not_awaited()
 
 
 W100_POWER_ON_ATTR = 0x00EE  # firmware version, reported when the panel powers on
