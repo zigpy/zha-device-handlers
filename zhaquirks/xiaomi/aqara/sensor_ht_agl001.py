@@ -26,8 +26,10 @@ firmware developer):
     valid tags subscribes the device; invalid-only data unsubscribes it, and a PMTSD
     subscription is cleared too, as it survives a firmware update. The protocol is
     detected by reading 0x0175.
-- a panel that powers on (0xFCC0/0x00EE report) has lost its binding and, with the HA
-  protocol, its subscription, step and limits: they are restored, best effort.
+- a panel that powers on (0xFCC0/0x00EE report) has lost its 0xFCC0 binding and, with
+  the HA protocol, its subscription, step and limits: the binding is made again, the
+  subscription is restored if the thermostat mode was on, and the mode is read, all
+  best effort.
 - `thermostat_mode` (local attribute 0xFFE3, above PR #5508's 0xFFE0-0xFFE2) is
   exposed as an enum entity; the device state comes from 0xFCC0/0x0172 bit 0.
 
