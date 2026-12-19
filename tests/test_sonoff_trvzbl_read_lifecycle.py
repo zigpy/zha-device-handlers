@@ -297,6 +297,7 @@ def test_schedule_read_tracks_new_read_task(clusters, monkeypatch):
 async def test_priority_work_mode_read_preempts_startup_deadline(clusters, monkeypatch):
     """Wake the existing startup coordinator and read at the new deadline."""
     private, _ = clusters
+    await _cancel_startup_temporary_mode_read(private)
     task = private._sonoff_trvzbl_read_tasks["device work mode"]
     state = private._sonoff_trvzbl_device_work_mode_read_state
     clock = [100.0]
@@ -335,6 +336,7 @@ async def test_startup_work_mode_read_checks_liveness_after_its_delay(
 ):
     """Wait for the startup deadline before deciding whether the device is alive."""
     private, _ = clusters
+    await _cancel_startup_temporary_mode_read(private)
     state = private._sonoff_trvzbl_device_work_mode_read_state
     task = private._sonoff_trvzbl_read_tasks["device work mode"]
     clock = [100.0]
@@ -343,8 +345,10 @@ async def test_startup_work_mode_read_checks_liveness_after_its_delay(
     is_alive = mock.Mock(side_effect=lambda: alive[0])
     monkeypatch.setattr(private, "_sonoff_trvzbl_is_alive", is_alive)
     read_started = asyncio.Event()
+    reads = []
 
     async def read_attributes(attributes, *, allow_cache):
+        reads.append((tuple(attributes), allow_cache))
         read_started.set()
         return {PRIVATE.device_work_mode.name: 3}, {}
 
@@ -361,6 +365,7 @@ async def test_startup_work_mode_read_checks_liveness_after_its_delay(
     await task
 
     is_alive.assert_called_once_with()
+    assert reads == [((PRIVATE.device_work_mode.name,), False)]
     assert private._sonoff_trvzbl_device_work_mode_read_state is None
 
 
@@ -369,6 +374,7 @@ async def test_priority_work_mode_reads_are_bounded_and_follow_final_write(
 ):
     """Keep refreshing through a write burst, then read after its final write."""
     private, _ = clusters
+    await _cancel_startup_temporary_mode_read(private)
     state = private._sonoff_trvzbl_device_work_mode_read_state
     task = private._sonoff_trvzbl_read_tasks["device work mode"]
     clock = [100.0]
@@ -470,6 +476,7 @@ async def test_priority_work_mode_read_stops_after_three_controller_exceptions(
 ):
     """Clear coordinator state after its three controller-unavailable attempts."""
     private, _ = clusters
+    await _cancel_startup_temporary_mode_read(private)
     state = private._sonoff_trvzbl_device_work_mode_read_state
     task = private._sonoff_trvzbl_read_tasks["device work mode"]
     clock = [100.0]
@@ -478,7 +485,7 @@ async def test_priority_work_mode_read_stops_after_three_controller_exceptions(
     reads = []
 
     async def read_attributes(attributes, *, allow_cache):
-        reads.append((attributes, allow_cache))
+        reads.append((tuple(attributes), allow_cache))
         read_events[len(reads) - 1].set()
         raise ControllerException("controller stopped")
 
@@ -495,7 +502,7 @@ async def test_priority_work_mode_read_stops_after_three_controller_exceptions(
 
     await task
 
-    assert reads == [([PRIVATE.device_work_mode.name], False)] * 3
+    assert reads == [((PRIVATE.device_work_mode.name,), False)] * 3
     assert task.done()
     assert private._sonoff_trvzbl_device_work_mode_read_state is None
     assert "device work mode" not in private._sonoff_trvzbl_read_tasks
@@ -587,17 +594,17 @@ async def test_work_mode_coordinator_cancellation_during_read_allows_reschedule(
 ):
     """Cancel an in-flight coordinator cleanly without blocking its replacement."""
     private, _ = clusters
+    await _cancel_startup_temporary_mode_read(private)
     state = private._sonoff_trvzbl_device_work_mode_read_state
     old_task = private._sonoff_trvzbl_read_tasks["device work mode"]
     read_started = asyncio.Event()
     read_cancelled = asyncio.Event()
     replacement_read_started = asyncio.Event()
-    calls = 0
+    calls = []
 
     async def read_attributes(attributes, *, allow_cache):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
+        calls.append((tuple(attributes), allow_cache))
+        if len(calls) == 1:
             read_started.set()
             try:
                 await asyncio.Event().wait()
@@ -628,7 +635,10 @@ async def test_work_mode_coordinator_cancellation_during_read_allows_reschedule(
     await asyncio.wait_for(replacement_read_started.wait(), timeout=1)
     await replacement
 
-    assert calls == 2
+    assert calls == [
+        ((PRIVATE.device_work_mode.name,), False),
+        ((PRIVATE.device_work_mode.name,), False),
+    ]
     assert private._sonoff_trvzbl_device_work_mode_read_state is None
 
 
@@ -637,6 +647,7 @@ async def test_work_mode_coordinator_retries_ordinary_read_failures(
 ):
     """Retain startup retry count and delay in the shared coordinator."""
     private, _ = clusters
+    await _cancel_startup_temporary_mode_read(private)
     state = private._sonoff_trvzbl_device_work_mode_read_state
     task = private._sonoff_trvzbl_read_tasks["device work mode"]
     clock = [100.0]
@@ -645,7 +656,7 @@ async def test_work_mode_coordinator_retries_ordinary_read_failures(
     reads = []
 
     async def read_attributes(attributes, *, allow_cache):
-        reads.append((attributes, allow_cache))
+        reads.append((tuple(attributes), allow_cache))
         read_events[len(reads) - 1].set()
         if len(reads) < 3:
             return {}, {}
@@ -667,7 +678,7 @@ async def test_work_mode_coordinator_retries_ordinary_read_failures(
     await asyncio.wait_for(read_events[2].wait(), timeout=1)
     await task
 
-    assert reads == [([PRIVATE.device_work_mode.name], False)] * 3
+    assert reads == [((PRIVATE.device_work_mode.name,), False)] * 3
     assert private._sonoff_trvzbl_device_work_mode_read_state is None
 
 
@@ -767,6 +778,7 @@ def test_on_setpoint_written_clears_pre_temporary_state_and_schedules_refresh(
 async def test_is_boost_active_uses_recent_verified_cache(clusters, monkeypatch):
     """Use a recently verified mode without issuing another Zigbee read."""
     private, _ = clusters
+    await _cancel_startup_temporary_mode_read(private)
     attr = PRIVATE.temporary_mode
     private._update_attribute(attr.id, SonoffTemporaryMode.Boost)
     private._sonoff_trvzbl_mode_verified_at = 100.0
@@ -790,6 +802,7 @@ async def test_is_boost_active_refreshes_stale_mode(
 ):
     """Read and cache the actual mode after the verification TTL expires."""
     private, _ = clusters
+    await _cancel_startup_temporary_mode_read(private)
     attr = PRIVATE.temporary_mode
     read = mock.AsyncMock(return_value=({attr.name: mode}, {}))
     monkeypatch.setattr(private, "read_attributes", read)
@@ -807,10 +820,13 @@ async def test_is_boost_active_returns_unknown_on_read_exception(
 ):
     """Return an unknown state when the mode read itself fails."""
     private, _ = clusters
+    await _cancel_startup_temporary_mode_read(private)
+    attr = PRIVATE.temporary_mode
     read = mock.AsyncMock(side_effect=RuntimeError("radio unavailable"))
     monkeypatch.setattr(private, "read_attributes", read)
 
     assert await private.sonoff_trvzbl_is_boost_active() is None
+    read.assert_awaited_once_with([attr.name], allow_cache=False)
     assert "radio unavailable" in caplog.text
 
 
@@ -819,10 +835,13 @@ async def test_is_boost_active_returns_unknown_on_missing_read_value(
 ):
     """Return an unknown state when the device returns no value."""
     private, _ = clusters
+    await _cancel_startup_temporary_mode_read(private)
+    attr = PRIVATE.temporary_mode
     read = mock.AsyncMock(return_value=({}, {}))
     monkeypatch.setattr(private, "read_attributes", read)
 
     assert await private.sonoff_trvzbl_is_boost_active() is None
+    read.assert_awaited_once_with([attr.name], allow_cache=False)
     assert "read returned no value" in caplog.text
 
 
@@ -832,17 +851,18 @@ async def test_capture_pre_temporary_state_keeps_cached_state_on_mode_read_error
     """Continue with cached thermostat values when temporary-mode verification fails."""
     caplog.set_level(logging.DEBUG)
     private, thermostat = clusters
+    await _cancel_startup_temporary_mode_read(private)
     private._update_attribute(PRIVATE.temporary_mode.id, SonoffTemporaryMode.None_)
     thermostat._update_attribute(THERMOSTAT.occupied_heating_setpoint.id, 2050)
     thermostat._update_attribute(THERMOSTAT.system_mode.id, SonoffSystemMode.Auto)
-    monkeypatch.setattr(
-        private,
-        "read_attributes",
-        mock.AsyncMock(side_effect=RuntimeError("read timeout")),
-    )
+    read = mock.AsyncMock(side_effect=RuntimeError("read timeout"))
+    monkeypatch.setattr(private, "read_attributes", read)
 
     await private._sonoff_trvzbl_capture_pre_temporary_state()
 
+    read.assert_awaited_once_with(
+        [PRIVATE.temporary_mode.name], allow_cache=False, manufacturer=None
+    )
     assert private._sonoff_trvzbl_pre_temporary_state == {
         "occupied_heating_setpoint": 2050,
         "system_mode": SonoffSystemMode.Auto,
@@ -855,6 +875,7 @@ async def test_capture_pre_temporary_state_skips_snapshot_when_already_temporary
 ):
     """Keep the restoration snapshot when Boost or Timer is already active."""
     private, thermostat = clusters
+    await _cancel_startup_temporary_mode_read(private)
     private._sonoff_trvzbl_pre_temporary_state = {"occupied_heating_setpoint": 2000}
     read = mock.AsyncMock(
         return_value=({PRIVATE.temporary_mode.name: SonoffTemporaryMode.Boost}, {})
@@ -868,6 +889,9 @@ async def test_capture_pre_temporary_state_skips_snapshot_when_already_temporary
     assert private._sonoff_trvzbl_pre_temporary_state == {
         "occupied_heating_setpoint": 2000
     }
+    read.assert_awaited_once_with(
+        [PRIVATE.temporary_mode.name], allow_cache=False, manufacturer=None
+    )
     thermostat_read.assert_not_awaited()
 
 
@@ -876,6 +900,7 @@ async def test_capture_pre_temporary_state_returns_without_thermostat_cluster(
 ):
     """Leave the restoration snapshot untouched when Thermostat is unavailable."""
     private, _ = clusters
+    await _cancel_startup_temporary_mode_read(private)
     private.endpoint.in_clusters.pop(SonoffThermostat.cluster_id)
     private._sonoff_trvzbl_pre_temporary_state = {"existing": True}
     monkeypatch.setattr(
@@ -888,6 +913,9 @@ async def test_capture_pre_temporary_state_returns_without_thermostat_cluster(
 
     await private._sonoff_trvzbl_capture_pre_temporary_state()
 
+    private.read_attributes.assert_awaited_once_with(
+        [PRIVATE.temporary_mode.name], allow_cache=False, manufacturer=None
+    )
     assert private._sonoff_trvzbl_pre_temporary_state == {"existing": True}
 
 
@@ -896,6 +924,7 @@ async def test_capture_pre_temporary_state_reads_missing_thermostat_values(
 ):
     """Read missing setpoint and system mode before storing the restoration snapshot."""
     private, thermostat = clusters
+    await _cancel_startup_temporary_mode_read(private)
     thermostat._attr_cache.remove(THERMOSTAT.occupied_heating_setpoint)
     thermostat._attr_cache.remove(THERMOSTAT.system_mode)
     read = mock.AsyncMock(
@@ -918,6 +947,11 @@ async def test_capture_pre_temporary_state_reads_missing_thermostat_values(
 
     await private._sonoff_trvzbl_capture_pre_temporary_state(manufacturer=0x1234)
 
+    private.read_attributes.assert_awaited_once_with(
+        [PRIVATE.temporary_mode.name],
+        allow_cache=False,
+        manufacturer=0x1234,
+    )
     read.assert_awaited_once_with(
         [
             THERMOSTAT.occupied_heating_setpoint.name,
@@ -937,6 +971,7 @@ async def test_capture_pre_temporary_state_handles_thermostat_read_error(
 ):
     """Store unknown restoration values when the thermostat read fails."""
     private, thermostat = clusters
+    await _cancel_startup_temporary_mode_read(private)
     thermostat._attr_cache.remove(THERMOSTAT.occupied_heating_setpoint)
     thermostat._attr_cache.remove(THERMOSTAT.system_mode)
     monkeypatch.setattr(
@@ -954,6 +989,9 @@ async def test_capture_pre_temporary_state_handles_thermostat_read_error(
 
     await private._sonoff_trvzbl_capture_pre_temporary_state()
 
+    private.read_attributes.assert_awaited_once_with(
+        [PRIVATE.temporary_mode.name], allow_cache=False, manufacturer=None
+    )
     assert private._sonoff_trvzbl_pre_temporary_state == {
         "occupied_heating_setpoint": None,
         "system_mode": None,
