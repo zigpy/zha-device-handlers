@@ -21,15 +21,21 @@ firmware developer):
     changes arrive as *partial* strings that must be merged and echoed back, or the
     W100 blocks (E01/E02). Whole degrees only.
   - firmware >= 1643 ("HA" protocol): 0xFCC0/0x0174 TLV (tag 0x01 mode, 0x02 setpoint
-    x100, 0x03 fan — values aligned with ZCL) and 0xFCC0/0x0175 setpoint step.
-    Writing 0x0174 with valid tags subscribes the device; invalid-only data
-    unsubscribes it. The protocol is detected by reading 0x0175.
+    x100, 0x03 fan, values aligned with ZCL; 0x04-0x07 setpoint limits, 0x08 and 0x09
+    allowed modes and fan modes) and 0xFCC0/0x0175 setpoint step. Writing 0x0174 with
+    valid tags subscribes the device; invalid-only data unsubscribes it, and a PMTSD
+    subscription is cleared too, as it survives a firmware update. The protocol is
+    detected by reading 0x0175.
+- a panel that powers on (0xFCC0/0x00EE report) has lost its binding and, with the HA
+  protocol, its subscription, step and limits: they are restored, best effort.
 - `thermostat_mode` (local attribute 0xFFE3, above PR #5508's 0xFFE0-0xFFE2) is
   exposed as an enum entity; the device state comes from 0xFCC0/0x0172 bit 0.
 
 Scope of this first version: heating (Off/Heat) only. Cool/Auto, fan and the Z2M
-`system_modes`/`fan_modes`/`setpoint_step` options are follow-ups; a mode the panel
-selects that is not supported is reverted on the panel.
+`system_modes`/`fan_modes`/`setpoint_step` options are follow-ups. A mode the panel
+selects that is not supported is reverted: on PMTSD firmware by the echoed state, on
+HA firmware the panel is only offered Off and Heat, and a mode it reports anyway is
+written back.
 """
 
 from __future__ import annotations
