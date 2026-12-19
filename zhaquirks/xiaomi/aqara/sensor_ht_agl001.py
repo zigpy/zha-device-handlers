@@ -345,7 +345,10 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
         if self._uses_ha_protocol:
             await self._write_ha_state(system_mode, setpoint)
         else:
-            await self._send_pmtsd(system_mode, setpoint)
+            sent = await self._send_pmtsd(system_mode, setpoint)
+            if setpoint is not None:
+                # PMTSD carries whole degrees: cache what the panel was sent
+                setpoint = sent
 
         thermostat = self.endpoint.thermostat
         if system_mode is not None:
@@ -362,8 +365,11 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
 
     async def _send_pmtsd(
         self, system_mode: int | None = None, setpoint: int | None = None
-    ) -> None:
-        """Send the full thermostat state as a PMTSD frame (whole degrees)."""
+    ) -> int:
+        """Send the full thermostat state as a PMTSD frame (whole degrees).
+
+        Return the setpoint (x100) that was sent: the whole degree the panel shows.
+        """
         mode, current_setpoint = self._current_state()
         if system_mode is not None:
             mode = system_mode
@@ -384,6 +390,7 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
         await self._write_frame(
             build_frame(self._next_counter(), FRAME_ACTION_VALUE, payload)
         )
+        return degrees * 100
 
     # -- thermostat mode (subscribe / unsubscribe) ---------------------------
 

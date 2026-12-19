@@ -3715,24 +3715,27 @@ async def test_w100_thermostat_stays_off_the_air(w100_thermostat):
 
 
 @pytest.mark.parametrize(
-    ("setpoint", "expected"),
+    ("setpoint", "expected", "cached"),
     [
-        (2000, "P0_M1_T20_S0_D0"),
-        (2149, "P0_M1_T21_S0_D0"),
+        (2000, "P0_M1_T20_S0_D0", 2000),
+        (2149, "P0_M1_T21_S0_D0", 2100),
         # half a degree rounds up, like zigbee2mqtt (not Python's banker's rounding)
-        (2150, "P0_M1_T22_S0_D0"),
-        (2250, "P0_M1_T23_S0_D0"),
+        (2150, "P0_M1_T22_S0_D0", 2200),
+        (2250, "P0_M1_T23_S0_D0", 2300),
     ],
 )
-async def test_w100_setpoint_is_sent_as_pmtsd(w100_thermostat, setpoint, expected):
-    """A setpoint write is sent to the device as a whole-degree PMTSD frame."""
+async def test_w100_setpoint_is_sent_as_pmtsd(
+    w100_thermostat, setpoint, expected, cached
+):
+    """A setpoint write is sent as a whole-degree PMTSD frame, and cached as sent."""
     thermostat, opple = w100_thermostat
 
     await thermostat.write_attributes({"occupied_heating_setpoint": setpoint})
 
     [frame] = w100_written(opple, W100_FRAME_ATTR)
     assert w100_split_frame(frame) == (0x44, 0x11, 0x05, w100_pmtsd(expected))
-    assert thermostat.get("occupied_heating_setpoint") == setpoint
+    # the panel shows the whole degree, so that is what the thermostat reports
+    assert thermostat.get("occupied_heating_setpoint") == cached
 
 
 async def test_w100_turning_off_sends_p1(w100_thermostat):
