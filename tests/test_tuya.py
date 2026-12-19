@@ -19,6 +19,7 @@ from zigpy.zcl.clusters.general import (
     OnOff,
     PowerConfiguration,
 )
+from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
 from zigpy.zcl.clusters.hvac import Thermostat
 from zigpy.zcl.clusters.measurement import TemperatureMeasurement
 from zigpy.zcl.clusters.security import IasZone, ZoneStatus
@@ -2355,3 +2356,57 @@ async def test_zonnsmart_writes_go_to_own_device(zigpy_device_from_quirk, quirk)
         ]
         m1.assert_called_once()
         m2.assert_not_called()
+
+
+@pytest.mark.parametrize("dp", (21, 22, 23))
+async def test_ts0601_switch_ignores_measurement_datapoints(
+    zigpy_device_from_v2_quirk, dp
+):
+    """Test that the measurement DPs are acknowledged on switches without metering.
+
+    An unhandled DP makes the cluster answer UNSUPPORTED_ATTRIBUTE to every report.
+    """
+
+    switch = zigpy_device_from_v2_quirk(
+        "_TZE200_nh9m9emk", "TS0601", cluster_ids=_ts0601_switch_clusters(True)
+    )
+    tuya_cluster = switch.endpoints[1].tuya_manufacturer
+
+    # a VALUE datapoint of 2337 (0x0921), as the switches report for DP 23
+    hdr, data = tuya_cluster.deserialize(
+        b"\x09\x01\x02\x00\x01" + bytes([dp]) + b"\x02\x00\x04\x00\x00\x09\x21"
+    )
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+
+
+async def test_ts0601_switch_load_measurement(zigpy_device_from_v2_quirk):
+    """Test that DP 21-23 update the load measurement of the whole switch.
+
+    Values seen on a _TZE204_nh9m9emk with a 45 W load: 196 mA, 45.5 W, 230.4 V.
+    """
+
+    switch = zigpy_device_from_v2_quirk(
+        "_TZE204_nh9m9emk", "TS0601", cluster_ids=_ts0601_switch_clusters(True)
+    )
+    tuya_cluster = switch.endpoints[1].tuya_manufacturer
+    em = switch.endpoints[1].electrical_measurement
+
+    for dp, raw in ((21, b"\x00\xc4"), (22, b"\x01\xc7"), (23, b"\x09\x00")):
+        hdr, data = tuya_cluster.deserialize(
+            b"\x09\x01\x02\x00\x01" + bytes([dp]) + b"\x02\x00\x04\x00\x00" + raw
+        )
+        assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+
+    attrs = ElectricalMeasurement.AttributeDefs
+    assert em.get(attrs.rms_current.id) == 196
+    assert em.get(attrs.active_power.id) == 455
+    assert em.get(attrs.rms_voltage.id) == 2304
+    assert em.get(attrs.ac_current_divisor.id) == 1000
+    assert em.get(attrs.ac_power_divisor.id) == 10
+    assert em.get(attrs.ac_voltage_divisor.id) == 10
+
+    # Never reported, so ZHA must not create sensors for them
+    assert em.is_attribute_unsupported("ac_frequency")
+    assert em.is_attribute_unsupported("apparent_power")
+    assert em.is_attribute_unsupported("power_factor")
+    assert not em.is_attribute_unsupported("active_power")
