@@ -3057,8 +3057,8 @@ SONOFF_TRVZBL_QUIRK_BUILDER = (
         fallback_name="System mode",
     )
     .removes_entity(EntityFilter(entity_cls=ThermostatLocalTempCalibration))
-    # The standard Thermostat cluster handles system modes;
-    # private cluster 0xFC11 handles the TRV-ZBL advanced parameters.
+    # The custom Climate entity maps the Thermostat system_mode values
+    # to the TRV-ZBL's Off, Auto, and Manual operating modes.
     .number(
         SonoffThermostat.AttributeDefs.local_temperature_calibration.name,
         SonoffThermostat.cluster_id,
@@ -3078,7 +3078,7 @@ SONOFF_TRVZBL_QUIRK_BUILDER = (
         SonoffThermostat.cluster_id,
         min_value=5.0,
         max_value=30.0,
-        step=0.1,
+        step=0.5,
         multiplier=0.01,
         device_class=NumberDeviceClass.TEMPERATURE,
         unit=UnitOfTemperature.CELSIUS,
