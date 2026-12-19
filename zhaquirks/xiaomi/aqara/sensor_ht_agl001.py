@@ -35,6 +35,7 @@ selects that is not supported is reverted on the panel.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Coroutine
 import random
 import struct
 from typing import Any, Final
@@ -282,6 +283,12 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
         self._frame_counter = (self._frame_counter + 1) & 0xFF
         return self._frame_counter
 
+    def _spawn(self, coro: Coroutine[Any, Any, None]) -> None:
+        """Run a coroutine in the background: report handling itself is synchronous."""
+        task = asyncio.get_running_loop().create_task(coro)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
     def _current_state(self) -> tuple[int, int]:
         """Return the (system_mode, setpoint x100) held by the virtual cluster."""
         thermostat = self.endpoint.thermostat
@@ -496,21 +503,35 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
             # The second header byte is 0x71 in coordinator frames, but the panel also
             # sends 0x72 frames: acknowledge by type, like zigbee2mqtt, not by header.
             if len(frame) > 4 and frame[0] == 0xAA:
-                # Report handling is synchronous, the frame exchange is not.
-                task = asyncio.get_running_loop().create_task(
-                    self._handle_w100_frame(frame)
-                )
-                self._background_tasks.add(task)
-                task.add_done_callback(self._background_tasks.discard)
+                self._spawn(self._handle_w100_frame(frame))
 
     def _apply_ha_state(self, decoded: dict[str, int]) -> None:
-        """Mirror a 0x0174 report into the virtual thermostat."""
-        thermostat = self.endpoint.thermostat
+        """Mirror a 0x0174 report into the virtual thermostat.
+
+        A mode this thermostat does not support is put back on the panel, and the
+        setpoint that came with it (a cooling target, say) is not a heating target.
+        """
         mode = decoded.get("mode")
-        if mode is not None and mode in SUPPORTED_MODES:
+        if mode is not None and mode not in SUPPORTED_MODES:
+            self._spawn(self._revert_ha_mode())
+            return
+        thermostat = self.endpoint.thermostat
+        if mode is not None:
             thermostat.update_attribute(ZCL_SYSTEM_MODE, SystemMode(mode))
         if "setpoint" in decoded:
             thermostat.update_attribute(ZCL_OCCUPIED_SETPOINT, decoded["setpoint"])
+
+    async def _revert_ha_mode(self) -> None:
+        """Put the cached mode back on a panel that selected one we do not support.
+
+        Only the mode tag is written: the panel then reports that mode's own setpoint.
+        """
+        async with self._state_lock:
+            mode, _ = self._current_state()
+            try:
+                await self._write_ha_state(mode, None)
+            except (ZigbeeException, TimeoutError):
+                self.warning("W100: failed to put back the supported mode")
 
     async def _handle_w100_frame(self, frame: bytes) -> None:
         """Handle a frame sent by the W100: acknowledge it, then act on it."""

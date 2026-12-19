@@ -3981,8 +3981,6 @@ async def test_w100_ha_protocol_subscribes_with_state_and_limits(w100_thermostat
     [
         ("0130040229d007", Thermostat.SystemMode.Heat, 2000),
         ("0130000229f401", Thermostat.SystemMode.Off, 500),
-        # cool is not supported: the mode is kept, the setpoint still follows
-        ("01300302295a0a033005", Thermostat.SystemMode.Heat, 2650),
     ],
 )
 def test_w100_ha_protocol_reports_update_the_thermostat(
@@ -4510,3 +4508,49 @@ async def test_w100_acknowledges_a_panel_frame_while_a_write_is_in_flight(
     )  # the panel's change came last
     last = w100_written(opple, W100_FRAME_ATTR)[-1]
     assert w100_split_frame(last)[3] == w100_pmtsd("P0_M1_T21_S0_D0")
+
+
+@pytest.mark.parametrize(
+    ("report", "cached_mode", "written"),
+    [
+        ("01300302295a0a033005", Thermostat.SystemMode.Heat, "013004"),  # cool 26.5
+        ("013001033001", Thermostat.SystemMode.Heat, "013004"),  # auto, no setpoint
+        ("01300302295a0a", Thermostat.SystemMode.Off, "013000"),
+    ],
+)
+async def test_w100_ha_protocol_reverts_an_unsupported_mode(
+    w100_thermostat, report, cached_mode, written
+):
+    """Cool and Auto are put back, and their setpoint is not a heating target."""
+    thermostat, opple = w100_thermostat
+    opple._update_attribute(W100_HA_STEP_ATTR, 50)
+    thermostat.update_attribute(Thermostat.AttributeDefs.system_mode.id, cached_mode)
+
+    opple._update_attribute(W100_HA_STATE_ATTR, t.LVBytes(bytes.fromhex(report)))
+    await asyncio.gather(*opple._background_tasks)
+
+    assert [bytes(v).hex() for v in w100_written(opple, W100_HA_STATE_ATTR)] == [
+        written
+    ]
+    assert thermostat.get("system_mode") == cached_mode
+    assert thermostat.get("occupied_heating_setpoint") == 2000
+
+
+async def test_w100_ha_protocol_keeps_a_setpoint_only_report(w100_thermostat):
+    """A report without a mode tag changes the setpoint of the current mode."""
+    thermostat, opple = w100_thermostat
+
+    opple._update_attribute(W100_HA_STATE_ATTR, t.LVBytes(bytes.fromhex("02295a0a")))
+    await asyncio.gather(*opple._background_tasks)
+
+    assert thermostat.get("occupied_heating_setpoint") == 2650
+    assert not w100_written(opple, W100_HA_STATE_ATTR)
+
+
+async def test_w100_failed_mode_revert_is_not_fatal(w100_thermostat):
+    """A sleeping panel may not take the revert: nothing may raise out of the handler."""
+    _, opple = w100_thermostat
+    opple._write_attributes.side_effect = TimeoutError
+
+    opple._update_attribute(W100_HA_STATE_ATTR, t.LVBytes(bytes.fromhex("013003")))
+    await asyncio.gather(*opple._background_tasks)
