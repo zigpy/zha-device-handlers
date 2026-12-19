@@ -4767,3 +4767,77 @@ async def test_w100_power_on_after_a_restart_falls_back_on_the_cached_mode(
 
     opple.bind.assert_awaited_once()
     assert bool(w100_written(opple, W100_HA_STATE_ATTR)) is subscribes
+
+
+async def test_w100_subscribe_builds_on_the_state_of_a_write_in_flight(w100_thermostat):
+    """The subscribe frame carries the setpoint a write in flight is setting."""
+    thermostat, opple = w100_thermostat
+    opple._update_attribute(W100_HA_STEP_ATTR, 50)
+    started, release = w100_slow_first_write(opple)
+
+    write = asyncio.create_task(
+        thermostat.write_attributes({"occupied_heating_setpoint": 2200})
+    )
+    await started.wait()
+    subscribe = asyncio.create_task(
+        opple.write_attributes({"thermostat_mode": ThermostatMode.On})
+    )
+    for _ in range(3):
+        await asyncio.sleep(0)
+    release.set()
+    await asyncio.gather(write, subscribe)
+
+    _, subscription = w100_written(opple, W100_HA_STATE_ATTR)
+    assert bytes(subscription).hex().startswith("01300402299808033005")  # heat, 22 °C
+
+
+async def test_w100_revert_waits_for_a_write_in_flight(w100_thermostat):
+    """The mode put back is the one a write in flight sets, not the one before it."""
+    thermostat, opple = w100_thermostat
+    opple._update_attribute(W100_HA_STEP_ATTR, 50)
+    started, release = w100_slow_first_write(opple)
+
+    write = asyncio.create_task(
+        thermostat.write_attributes({"system_mode": Thermostat.SystemMode.Off})
+    )
+    await started.wait()
+    opple._update_attribute(
+        W100_HA_STATE_ATTR, t.LVBytes(bytes.fromhex("013003"))
+    )  # the panel selects cool
+    for _ in range(3):
+        await asyncio.sleep(0)
+    release.set()
+    await asyncio.gather(write, *opple._background_tasks)
+
+    assert [bytes(v).hex() for v in w100_written(opple, W100_HA_STATE_ATTR)] == [
+        "013000",  # the write in flight: off
+        "013000",  # the revert puts back off, not the mode from before that write
+    ]
+    assert thermostat.get("system_mode") == Thermostat.SystemMode.Off
+
+
+@pytest.mark.parametrize(
+    ("before", "failing", "restored"),
+    [
+        (None, ThermostatMode.On, False),  # never subscribed: a power-on leaves it
+        (ThermostatMode.On, ThermostatMode.Off, True),  # still wanted: subscribe again
+    ],
+)
+async def test_w100_failed_thermostat_mode_write_keeps_the_previous_intent(
+    w100_thermostat, before, failing, restored
+):
+    """The intent a power-on restores follows the last write the panel accepted."""
+    _, opple = w100_thermostat
+    opple._update_attribute(W100_HA_STEP_ATTR, 50)
+    if before is not None:
+        await opple.write_attributes({"thermostat_mode": before})
+
+    opple._write_attributes.side_effect = TimeoutError
+    with pytest.raises(TimeoutError):
+        await opple.write_attributes({"thermostat_mode": failing})
+    opple._write_attributes.side_effect = None
+    opple._write_attributes.reset_mock()
+
+    await w100_power_on(opple)
+
+    assert bool(w100_written(opple, W100_HA_STATE_ATTR)) is restored
