@@ -246,6 +246,26 @@ async def test_mfg_cluster_stale_divisor(zigpy_device_from_v2_quirk):
     assert metering_cluster.get(Metering.AttributeDefs.divisor.name) == 1000
 
 
+async def test_frient_emi_han_total_active_power():
+    """Test Frient EMI Norwegian HAN total active power is not divided by 1000."""
+    async with zha_gateway() as gateway:
+        device = await join_device_from_diagnostics(
+            gateway, "frient-a-s-emizb-132-0x00040007.json", DEVICE_REGISTRY
+        )
+        total_power = device.get_platform_entity(
+            Platform.SENSOR,
+            unique_id="ab:cd:ef:12:7d:49:54:48-2-2820-total_active_power",
+        )
+        demand = device.get_platform_entity(
+            Platform.SENSOR, unique_id="ab:cd:ef:12:7d:49:54:48-2-1794"
+        )
+
+        # The device has no AC power divisor, but a power divisor of 1000
+        # The total active power is in W, like the instantaneous demand
+        assert total_power.native_value == 1757
+        assert demand.native_value == 1757
+
+
 async def test_hmszb_120_power_config_battery_percent_from_voltage(
     zigpy_device_from_v2_quirk,
 ):
