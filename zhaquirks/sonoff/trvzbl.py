@@ -1093,7 +1093,9 @@ def _sonoff_trvzbl_build_editor_payload(cluster):
     return payload, active_num, day_of_week, transitions
 
 
-def _sonoff_trvzbl_update_editor_from_schedule(cluster, schedule, force=False):
+def _sonoff_trvzbl_update_editor_from_schedule(
+    cluster, schedule, force=False, *, publish_success_status=True
+):
     """Populate the local schedule editor from a decoded schedule."""
 
     transitions = schedule.get("editor_transitions") or []
@@ -1191,10 +1193,11 @@ def _sonoff_trvzbl_update_editor_from_schedule(cluster, schedule, force=False):
 
     cluster._sonoff_trvzbl_editor_loaded_key = (selected_group, selected_day)
     cluster._sonoff_trvzbl_editor_dirty = False
-    cluster._update_attribute(
-        SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR,
-        "loaded from cache" if force else "fetch loaded",
-    )
+    if publish_success_status:
+        cluster._update_attribute(
+            SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR,
+            "loaded from cache" if force else "fetch loaded",
+        )
     return True
 
 
@@ -1236,6 +1239,7 @@ def _sonoff_trvzbl_invalidate_group(cluster, group):
     for key in [key for key in cache if key[0] == group]:
         del cache[key]
     cluster._sonoff_trvzbl_editor_loaded_key = None
+    cluster._sonoff_trvzbl_confirmed_fetch_key = None
 
 
 def _sonoff_trvzbl_load_cached_schedule(cluster):
@@ -1668,10 +1672,12 @@ class CustomSonoffCluster(CustomCluster):
         self._sonoff_trvzbl_schedule_cache = {}
         self._sonoff_trvzbl_uncertain_schedule_groups = set()
         self._sonoff_trvzbl_editor_loaded_key = None
+        self._sonoff_trvzbl_confirmed_fetch_key = None
         self._sonoff_trvzbl_editor_dirty = False
         self._sonoff_trvzbl_editor_revision = 0
         self._sonoff_trvzbl_fetch_editor_revision = None
         self._sonoff_trvzbl_fetch_deadline = 0.0
+        self._sonoff_trvzbl_fetch_request_key = None
         self._sonoff_trvzbl_pending_fetch = None
         self._sonoff_trvzbl_pending_apply = None
 
@@ -2364,7 +2370,11 @@ class CustomSonoffCluster(CustomCluster):
                 _sonoff_trvzbl_get_attr(self, SONOFF_TRVZBL_SCHEDULE_EDITOR_DAY_ATTR),
                 "schedule_operating_day",
             )
-            if self._sonoff_trvzbl_editor_loaded_key != (group, day):
+            selected_key = (group, day)
+            if (
+                self._sonoff_trvzbl_editor_loaded_key != selected_key
+                or self._sonoff_trvzbl_confirmed_fetch_key != selected_key
+            ):
                 self._update_attribute(
                     SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR, "not fetched"
                 )
@@ -2429,12 +2439,14 @@ class CustomSonoffCluster(CustomCluster):
                     ack, SONOFF_TRVZBL_APPLY_ACK_TIMEOUT_SECONDS
                 )
             except (TimeoutError, asyncio.CancelledError):
-                self._sonoff_trvzbl_pending_apply = None
-                self._sonoff_trvzbl_uncertain_schedule_groups.add(active_num)
-                _sonoff_trvzbl_invalidate_group(self, active_num)
-                self._update_attribute(
-                    SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR, "apply unconfirmed"
-                )
+                if not ack.done() or ack.cancelled():
+                    self._sonoff_trvzbl_pending_apply = None
+                    self._sonoff_trvzbl_uncertain_schedule_groups.add(active_num)
+                    _sonoff_trvzbl_invalidate_group(self, active_num)
+                    self._update_attribute(
+                        SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR,
+                        "apply unconfirmed",
+                    )
                 raise
             if status is None:
                 raise ValueError("schedule readback does not match the requested write")
@@ -2455,6 +2467,8 @@ class CustomSonoffCluster(CustomCluster):
             )
             payload = bytes((0x01, 0x00, active_num))
             self._sonoff_trvzbl_editor_loaded_key = None
+            self._sonoff_trvzbl_confirmed_fetch_key = None
+            self._sonoff_trvzbl_fetch_request_key = (active_num, selected_day)
             self._sonoff_trvzbl_fetch_editor_revision = (
                 self._sonoff_trvzbl_editor_revision
             )
@@ -2476,6 +2490,7 @@ class CustomSonoffCluster(CustomCluster):
                 if not pending["completed"]:
                     self._sonoff_trvzbl_fetch_deadline = 0.0
                     self._sonoff_trvzbl_fetch_editor_revision = None
+                    self._sonoff_trvzbl_fetch_request_key = None
                     self._update_attribute(
                         SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR,
                         "fetch unconfirmed",
@@ -2485,6 +2500,7 @@ class CustomSonoffCluster(CustomCluster):
                 if not pending["completed"]:
                     self._sonoff_trvzbl_fetch_deadline = 0.0
                     self._sonoff_trvzbl_fetch_editor_revision = None
+                    self._sonoff_trvzbl_fetch_request_key = None
                     self._update_attribute(
                         SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR, "fetch failed"
                     )
@@ -2933,6 +2949,7 @@ class CustomSonoffCluster(CustomCluster):
                 raise ValueError("schedule_group must be 0, 1 or 2")
             active_attr = defs.weekly_schedule_active_num
             old_group = self._attr_cache.get(SONOFF_TRVZBL_SCHEDULE_EDITOR_GROUP_ATTR)
+            old_selected_group = self.get(SONOFF_TRVZBL_SCHEDULE_EDITOR_GROUP_ATTR)
             result = await super().write_attributes(
                 {active_attr.name: active_num},
                 manufacturer=manufacturer,
@@ -2948,6 +2965,9 @@ class CustomSonoffCluster(CustomCluster):
             self._update_attribute(SONOFF_TRVZBL_SCHEDULE_EDITOR_GROUP_ATTR, active_num)
             if old_group != active_num:
                 self._sonoff_trvzbl_editor_revision += 1
+            if old_selected_group != active_num:
+                self._sonoff_trvzbl_confirmed_fetch_key = None
+                self._sonoff_trvzbl_fetch_request_key = None
             _sonoff_trvzbl_load_cached_schedule(self)
             LOGGER.info("TRV-ZBL schedule group activated: active=%s", active_num)
 
@@ -3048,6 +3068,9 @@ class CustomSonoffCluster(CustomCluster):
                 self._sonoff_trvzbl_editor_revision += 1
 
             if attr_def.id == SONOFF_TRVZBL_SCHEDULE_EDITOR_DAY_ATTR:
+                if old_editor_value != value:
+                    self._sonoff_trvzbl_confirmed_fetch_key = None
+                    self._sonoff_trvzbl_fetch_request_key = None
                 _sonoff_trvzbl_load_cached_schedule(self)
             else:
                 self._sonoff_trvzbl_editor_dirty = True
@@ -3217,7 +3240,38 @@ class CustomSonoffCluster(CustomCluster):
                     if schedule["day_of_week"] & day_bit:
                         self._update_attribute(attrid, schedule["schedule"])
                 _sonoff_trvzbl_cache_schedule(self, schedule)
-                _sonoff_trvzbl_update_editor_from_schedule(self, schedule)
+                loaded = _sonoff_trvzbl_update_editor_from_schedule(
+                    self, schedule, publish_success_status=False
+                )
+                request_key = self._sonoff_trvzbl_fetch_request_key
+                if (
+                    request_key is not None
+                    and schedule["active_num"] == request_key[0]
+                    and schedule["day_of_week"] & request_key[1]
+                ):
+                    self._sonoff_trvzbl_fetch_request_key = None
+                    in_fetch_window = (
+                        time.monotonic() <= self._sonoff_trvzbl_fetch_deadline
+                    )
+                    if (
+                        in_fetch_window
+                        and loaded
+                        and self._sonoff_trvzbl_editor_loaded_key == request_key
+                    ):
+                        self._sonoff_trvzbl_confirmed_fetch_key = request_key
+                        self._update_attribute(
+                            SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR,
+                            "fetch loaded",
+                        )
+                    elif not in_fetch_window and (
+                        loaded
+                        or self.get(SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR)
+                        == "fetch sent"
+                    ):
+                        self._update_attribute(
+                            SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR,
+                            "fetch unconfirmed",
+                        )
                 LOGGER.info(
                     "TRV-ZBL schedule group %s %s: active=%s transitions=%s "
                     "mode=0x%02x schedule=%s raw=%s",
