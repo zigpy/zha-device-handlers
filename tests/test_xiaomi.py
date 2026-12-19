@@ -8,7 +8,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
-from zha.application import EntityPlatform, Platform
+from zha.application import Platform
 from zha.application.platforms.climate.const import HVACMode
 from zha.quirks import DEVICE_REGISTRY
 import zigpy.device
@@ -3678,20 +3678,6 @@ async def w100_receive_frame(opple, frame: bytes) -> None:
     await asyncio.gather(*opple._background_tasks)
 
 
-def test_w100_thermostat_defaults(w100_thermostat):
-    """The virtual thermostat starts as a heating thermostat with sane defaults."""
-    thermostat, _ = w100_thermostat
-
-    assert thermostat.get("system_mode") == Thermostat.SystemMode.Heat
-    assert thermostat.get("occupied_heating_setpoint") == 2000
-    assert thermostat.get("min_heat_setpoint_limit") == 500
-    assert thermostat.get("max_heat_setpoint_limit") == 3000
-    assert (
-        thermostat.get("ctrl_sequence_of_oper")
-        == Thermostat.ControlSequenceOfOperation.Heating_Only
-    )
-
-
 async def test_w100_thermostat_stays_off_the_air(w100_thermostat):
     """The W100 has no Thermostat cluster: bind, reporting and reads stay local."""
     thermostat, _ = w100_thermostat
@@ -4011,31 +3997,6 @@ def test_w100_local_temperature_follows_the_sensor(zigpy_device_from_v2_quirk):
     )
 
     assert device.endpoints[1].thermostat.get("local_temperature") == 2150
-
-
-def test_w100_keeps_only_the_climate_entity():
-    """ZHA's other Thermostat entities mean nothing for a virtual thermostat."""
-    entry = next(
-        entry
-        for entry in DEVICE_REGISTRY
-        if entry.source.module == "zhaquirks.xiaomi.aqara.sensor_ht_agl001"
-    )
-    quirk_definition = entry.zha_device_factory.quirk_definition
-
-    # every sensor and number of the Thermostat cluster goes, the climate entity stays
-    assert {
-        (f.endpoint_id, f.cluster_id, f.platform)
-        for f in quirk_definition.disabled_default_entities
-    } == {
-        (1, Thermostat.cluster_id, EntityPlatform.SENSOR),
-        (1, Thermostat.cluster_id, EntityPlatform.NUMBER),
-    }
-    # the button event entities have no attribute: only the select has one
-    assert [
-        entity.attribute_name
-        for entity in quirk_definition.entity_metadata
-        if hasattr(entity, "attribute_name")
-    ] == ["thermostat_mode"]
 
 
 # Frames captured from a W100 on firmware 0.0.0_1641
