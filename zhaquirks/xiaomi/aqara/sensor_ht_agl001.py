@@ -658,9 +658,12 @@ class W100TemperatureMeasurement(TemperatureMeasurementCluster):
     """TemperatureMeasurement that feeds the virtual thermostat's local temperature."""
 
     def _update_attribute(self, attrid: int, value: Any) -> None:
-        """Copy measured_value (0.01 °C, same unit as local_temperature) over."""
+        """Copy an accepted measured_value (0.01 °C, same unit as local_temperature).
+
+        The parent drops readings outside its range, so only a value it kept is copied.
+        """
         super()._update_attribute(attrid, value)
-        if attrid == self.AttributeDefs.measured_value.id:
+        if attrid == self.AttributeDefs.measured_value.id and self.get(attrid) == value:
             self.endpoint.thermostat.update_attribute(ZCL_LOCAL_TEMPERATURE, value)
 
 

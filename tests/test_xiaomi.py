@@ -4418,3 +4418,18 @@ async def test_w100_probe_survives_a_sleeping_panel(w100_thermostat):
 
     assert len(w100_written(opple, W100_FRAME_ATTR)) == 1
     assert not w100_written(opple, W100_HA_STATE_ATTR)
+
+
+def test_w100_local_temperature_ignores_rejected_readings(zigpy_device_from_v2_quirk):
+    """A reading the temperature cluster drops must not reach the thermostat either."""
+    device = zigpy_device_from_v2_quirk(
+        "Aqara", "lumi.sensor_ht.agl001", endpoint_ids=[1, 2, 3]
+    )
+    temperature = device.endpoints[1].temperature
+    measured = TemperatureMeasurement.AttributeDefs.measured_value.id
+
+    temperature._update_attribute(measured, 2150)
+    temperature._update_attribute(measured, 7000)  # outside the -60..60 °C it accepts
+
+    assert temperature.get(measured) == 2150
+    assert device.endpoints[1].thermostat.get("local_temperature") == 2150
