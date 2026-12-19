@@ -57,8 +57,10 @@ SONOFF_TRVZBL_REMOTE_TEMPERATURE_MAX_X100 = 10000
 SONOFF_TRVZBL_REMOTE_SAMPLE_MAX_AGE_SECONDS = 120
 SONOFF_TRVZBL_FETCH_WINDOW_SECONDS = 15
 SONOFF_TRVZBL_REFRESH_MIN_INTERVAL_SECONDS = 30
+SONOFF_TRVZBL_DEVICE_WORK_MODE_REFRESH_SECONDS = 5
 SONOFF_TRVZBL_MODE_VERIFY_TTL_SECONDS = 30
 SONOFF_TRVZBL_APPLY_ACK_TIMEOUT_SECONDS = 10
+_SONOFF_TRVZBL_CONTROLLER_UNAVAILABLE = object()
 
 
 def _sonoff_trvzbl_write_succeeded(
@@ -1240,6 +1242,46 @@ def _sonoff_trvzbl_load_cached_schedule(cluster):
         )
 
 
+async def _sonoff_trvzbl_read_attribute_once(cluster_ref, attr_name, label, attempt):
+    """Read one uncached attribute, returning None when the read should stop."""
+
+    cluster = cluster_ref()
+    if cluster is None or not cluster._sonoff_trvzbl_is_alive():
+        LOGGER.debug("TRV-ZBL %s read skipped: device is gone", label)
+        return None
+
+    try:
+        success, failure = await cluster.read_attributes([attr_name], allow_cache=False)
+    except ControllerException:
+        LOGGER.debug(
+            "TRV-ZBL %s read skipped: ApplicationController is not running", label
+        )
+        return _SONOFF_TRVZBL_CONTROLLER_UNAVAILABLE
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("TRV-ZBL %s read attempt %s failed: %s", label, attempt, exc)
+        return False
+
+    if attr_name in success:
+        if attr_name == cluster.AttributeDefs.temporary_mode.name:
+            cluster._sonoff_trvzbl_mode_verified_at = time.monotonic()
+        LOGGER.info(
+            "TRV-ZBL %s read success on attempt %s: %s",
+            label,
+            attempt,
+            success[attr_name],
+        )
+        return True
+
+    LOGGER.info(
+        "TRV-ZBL %s read attempt %s no value: success=%s failure=%s",
+        label,
+        attempt,
+        success,
+        failure,
+    )
+    return False
+
+
 async def _sonoff_trvzbl_read_later(
     cluster_ref, attr_name, label, delay=60, attempts=3
 ):
@@ -1247,49 +1289,145 @@ async def _sonoff_trvzbl_read_later(
 
     for attempt in range(1, attempts + 1):
         await asyncio.sleep(delay)
-        cluster = cluster_ref()
-        if cluster is None or not cluster._sonoff_trvzbl_is_alive():
-            LOGGER.debug("TRV-ZBL %s read skipped: device is gone", label)
-            return
-        try:
-            success, failure = await cluster.read_attributes(
-                [attr_name], allow_cache=False
-            )
-        except ControllerException:
-            LOGGER.debug(
-                "TRV-ZBL %s read skipped: ApplicationController is not running", label
-            )
-            return
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.warning("TRV-ZBL %s read attempt %s failed: %s", label, attempt, exc)
-            del cluster
-            continue
-
-        if attr_name in success:
-            if attr_name == cluster.AttributeDefs.temporary_mode.name:
-                cluster._sonoff_trvzbl_mode_verified_at = time.monotonic()
-            LOGGER.info(
-                "TRV-ZBL %s read success on attempt %s: %s",
-                label,
-                attempt,
-                success[attr_name],
-            )
-            return
-
-        LOGGER.info(
-            "TRV-ZBL %s read attempt %s no value: success=%s failure=%s",
-            label,
-            attempt,
-            success,
-            failure,
+        result = await _sonoff_trvzbl_read_attribute_once(
+            cluster_ref, attr_name, label, attempt
         )
-        del cluster
+        if result is None or result is _SONOFF_TRVZBL_CONTROLLER_UNAVAILABLE or result:
+            return
 
     LOGGER.warning(
         "TRV-ZBL %s read failed after %s attempts; keeping current value",
         label,
         attempts,
     )
+
+
+async def _sonoff_trvzbl_device_work_mode_read_coordinator(cluster_ref, state):
+    """Coordinate ordinary and priority device-work-mode reads without overlap."""
+
+    attempts = 0
+    label = "device work mode"
+    attr_name = CustomSonoffCluster.AttributeDefs.device_work_mode.name
+
+    try:
+        while True:
+            state["wake_event"].clear()
+            delay = state["due_at"] - time.monotonic()
+            if delay > 0:
+                try:
+                    await asyncio.wait_for(state["wake_event"].wait(), timeout=delay)
+                    continue
+                except TimeoutError:
+                    pass
+
+            if state["due_at"] > time.monotonic():
+                continue
+
+            read_started_at = time.monotonic()
+            write_generation_at_read_start = state["priority_write_generation"]
+            state["read_in_progress"] = True
+            try:
+                result = await _sonoff_trvzbl_read_attribute_once(
+                    cluster_ref,
+                    attr_name,
+                    label,
+                    attempts + 1,
+                )
+            finally:
+                state["read_in_progress"] = False
+            if result is None:
+                return
+
+            if result is _SONOFF_TRVZBL_CONTROLLER_UNAVAILABLE:
+                if not state["priority"]:
+                    return
+
+                if state["priority_write_generation"] != write_generation_at_read_start:
+                    attempts = 0
+                attempts += 1
+                if attempts >= 3:
+                    LOGGER.warning(
+                        "TRV-ZBL %s read stopped after %s attempts while "
+                        "ApplicationController was unavailable",
+                        label,
+                        attempts,
+                    )
+                    return
+
+                now = time.monotonic()
+                state["due_at"] = max(
+                    now + state["retry_delay"],
+                    state["last_priority_write_at"]
+                    + SONOFF_TRVZBL_DEVICE_WORK_MODE_REFRESH_SECONDS,
+                )
+                continue
+
+            now = time.monotonic()
+            attempts += 1
+            if result:
+                attempts = 0
+
+            if state["priority"]:
+                latest_write = state["last_priority_write_at"]
+                final_read = (
+                    latest_write is not None
+                    and read_started_at
+                    >= latest_write + SONOFF_TRVZBL_DEVICE_WORK_MODE_REFRESH_SECONDS
+                    and state["priority_write_generation"]
+                    == write_generation_at_read_start
+                )
+                if final_read and result:
+                    return
+
+                if not result and attempts >= 3:
+                    LOGGER.warning(
+                        "TRV-ZBL %s read failed after %s attempts; keeping current value",
+                        label,
+                        attempts,
+                    )
+                    if final_read:
+                        return
+                    attempts = 0
+
+                if final_read:
+                    state["due_at"] = now + state["retry_delay"]
+                    continue
+
+                state["next_bounded_read_at"] = (
+                    now + SONOFF_TRVZBL_DEVICE_WORK_MODE_REFRESH_SECONDS
+                )
+
+                trailing_deadline = (
+                    state["last_priority_write_at"]
+                    + SONOFF_TRVZBL_DEVICE_WORK_MODE_REFRESH_SECONDS
+                )
+                state["due_at"] = min(trailing_deadline, state["next_bounded_read_at"])
+                if attempts:
+                    state["due_at"] = min(
+                        state["due_at"],
+                        now + state["retry_delay"],
+                    )
+                continue
+
+            if result:
+                return
+            if attempts >= 3:
+                LOGGER.warning(
+                    "TRV-ZBL %s read failed after %s attempts; keeping current value",
+                    label,
+                    attempts,
+                )
+                return
+
+            state["due_at"] = now + state["retry_delay"]
+    finally:
+        cluster = cluster_ref()
+        if cluster is not None:
+            if cluster._sonoff_trvzbl_device_work_mode_read_state is state:
+                cluster._sonoff_trvzbl_device_work_mode_read_state = None
+            task = asyncio.current_task()
+            if cluster._sonoff_trvzbl_read_tasks.get(label) is task:
+                cluster._sonoff_trvzbl_read_tasks.pop(label, None)
 
 
 class SonoffThermostat(CustomCluster, Thermostat):
@@ -1374,8 +1512,12 @@ class SonoffThermostat(CustomCluster, Thermostat):
         """Block HA target-temperature writes while device is in Boost mode."""
 
         setpoint_attr = self.AttributeDefs.occupied_heating_setpoint
+        system_mode_attr = self.AttributeDefs.system_mode
         touches_setpoint = (
             setpoint_attr.name in attributes or setpoint_attr.id in attributes
+        )
+        touches_system_mode = (
+            system_mode_attr.name in attributes or system_mode_attr.id in attributes
         )
         if touches_setpoint:
             boost_active = await self._is_boost_mode_active()
@@ -1392,6 +1534,13 @@ class SonoffThermostat(CustomCluster, Thermostat):
             private_cluster = self._sonoff_trvzbl_private_cluster()
             if private_cluster is not None:
                 private_cluster.sonoff_trvzbl_on_setpoint_written()
+        if touches_system_mode and _sonoff_trvzbl_write_succeeded(result):
+            private_cluster = self._sonoff_trvzbl_private_cluster()
+            if private_cluster is not None:
+                private_cluster._sonoff_trvzbl_schedule_device_work_mode_read(
+                    delay=SONOFF_TRVZBL_DEVICE_WORK_MODE_REFRESH_SECONDS,
+                    priority=True,
+                )
         return result
 
 
@@ -1408,6 +1557,7 @@ class CustomSonoffCluster(CustomCluster):
         self._sonoff_trvzbl_tasks = set()
         self._sonoff_trvzbl_read_tasks = {}
         self._sonoff_trvzbl_last_read_scheduled = {}
+        self._sonoff_trvzbl_device_work_mode_read_state = None
 
         self._sonoff_trvzbl_op_lock = asyncio.Lock()
 
@@ -1540,25 +1690,69 @@ class CustomSonoffCluster(CustomCluster):
             task.cancel()
         self._sonoff_trvzbl_tasks.clear()
         self._sonoff_trvzbl_read_tasks.clear()
+        self._sonoff_trvzbl_device_work_mode_read_state = None
 
-    def _sonoff_trvzbl_schedule_read(self, kind, attr_def, delay, min_interval=0.0):
+    def _sonoff_trvzbl_schedule_read(
+        self, kind, attr_def, delay, min_interval=0.0, priority=False
+    ):
         """Schedule a delayed read of one attribute, at most one per kind."""
 
         task = self._sonoff_trvzbl_read_tasks.get(kind)
         if task is not None and not task.done():
+            state = self._sonoff_trvzbl_device_work_mode_read_state
+            if kind == "device work mode" and priority and state is not None:
+                now = time.monotonic()
+                if not state["priority"]:
+                    state["priority"] = True
+                    state["next_bounded_read_at"] = (
+                        now + SONOFF_TRVZBL_DEVICE_WORK_MODE_REFRESH_SECONDS
+                    )
+                    state["retry_delay"] = (
+                        SONOFF_TRVZBL_DEVICE_WORK_MODE_REFRESH_SECONDS
+                    )
+                state["last_priority_write_at"] = now
+                state["priority_write_generation"] += 1
+                if not state["read_in_progress"]:
+                    state["due_at"] = min(
+                        state["due_at"],
+                        state["next_bounded_read_at"],
+                        now + SONOFF_TRVZBL_DEVICE_WORK_MODE_REFRESH_SECONDS,
+                    )
+                state["wake_event"].set()
+                self._sonoff_trvzbl_last_read_scheduled[kind] = now
             return
 
         now = time.monotonic()
         last = self._sonoff_trvzbl_last_read_scheduled.get(kind)
-        if last is not None and now - last < min_interval:
+        if not priority and last is not None and now - last < min_interval:
             return
 
-        task = self._sonoff_trvzbl_start_task(
-            _sonoff_trvzbl_read_later(weakref.ref(self), attr_def.name, kind, delay)
-        )
+        if kind == "device work mode":
+            state = {
+                "wake_event": asyncio.Event(),
+                "due_at": now + delay,
+                "retry_delay": delay,
+                "priority": priority,
+                "last_priority_write_at": now if priority else None,
+                "priority_write_generation": 1 if priority else 0,
+                "next_bounded_read_at": now + delay if priority else None,
+                "read_in_progress": False,
+            }
+            coroutine = _sonoff_trvzbl_device_work_mode_read_coordinator(
+                weakref.ref(self), state
+            )
+        else:
+            state = None
+            coroutine = _sonoff_trvzbl_read_later(
+                weakref.ref(self), attr_def.name, kind, delay
+            )
+
+        task = self._sonoff_trvzbl_start_task(coroutine)
         if task is not None:
             self._sonoff_trvzbl_read_tasks[kind] = task
             self._sonoff_trvzbl_last_read_scheduled[kind] = now
+            if kind == "device work mode":
+                self._sonoff_trvzbl_device_work_mode_read_state = state
 
     def _sonoff_trvzbl_schedule_temporary_mode_read(self, delay=60, min_interval=0.0):
         """Schedule a delayed read of the current temporary mode."""
@@ -1570,7 +1764,9 @@ class CustomSonoffCluster(CustomCluster):
             min_interval,
         )
 
-    def _sonoff_trvzbl_schedule_device_work_mode_read(self, delay=60, min_interval=0.0):
+    def _sonoff_trvzbl_schedule_device_work_mode_read(
+        self, delay=60, min_interval=0.0, priority=False
+    ):
         """Schedule a delayed read of the current device work mode."""
 
         self._sonoff_trvzbl_schedule_read(
@@ -1578,6 +1774,7 @@ class CustomSonoffCluster(CustomCluster):
             self.AttributeDefs.device_work_mode,
             delay,
             min_interval,
+            priority,
         )
 
     async def sonoff_trvzbl_is_boost_active(self) -> bool | None:
@@ -2833,6 +3030,14 @@ SONOFF_TRVZBL_QUIRK_BUILDER = (
         SonoffTRVZBLClimate,
         endpoint_id=1,
         cluster_id=SonoffThermostat.cluster_id,
+    )
+    .enum(
+        SonoffThermostat.AttributeDefs.system_mode.name,
+        SonoffSystemMode,
+        SonoffThermostat.cluster_id,
+        unique_id_suffix="system_mode",
+        translation_key="system_mode",
+        fallback_name="System mode",
     )
     .removes_entity(EntityFilter(entity_cls=ThermostatLocalTempCalibration))
     # The standard Thermostat cluster handles system modes;

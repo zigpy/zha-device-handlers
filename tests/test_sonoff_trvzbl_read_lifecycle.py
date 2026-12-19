@@ -286,6 +286,446 @@ def test_schedule_read_tracks_new_read_task(clusters, monkeypatch):
     assert private._sonoff_trvzbl_last_read_scheduled["temporary mode"] == 100.0
 
 
+async def test_priority_work_mode_read_preempts_startup_deadline(clusters, monkeypatch):
+    """Wake the existing startup coordinator and read at the new deadline."""
+    private, _ = clusters
+    task = private._sonoff_trvzbl_read_tasks["device work mode"]
+    state = private._sonoff_trvzbl_device_work_mode_read_state
+    clock = [100.0]
+    monkeypatch.setattr(trvzbl.time, "monotonic", lambda: clock[0])
+    read_started = asyncio.Event()
+    reads = []
+
+    async def read_attributes(attributes, *, allow_cache):
+        reads.append((attributes, allow_cache))
+        read_started.set()
+        return {PRIVATE.device_work_mode.name: 3}, {}
+
+    monkeypatch.setattr(private, "read_attributes", read_attributes)
+
+    private._sonoff_trvzbl_schedule_device_work_mode_read(
+        delay=trvzbl.SONOFF_TRVZBL_DEVICE_WORK_MODE_REFRESH_SECONDS,
+        priority=True,
+    )
+
+    assert private._sonoff_trvzbl_read_tasks["device work mode"] is task
+    assert not task.cancelled()
+    assert state["due_at"] == 105.0
+    assert state["priority"]
+
+    clock[0] = 105.0
+    state["wake_event"].set()
+    await asyncio.wait_for(read_started.wait(), timeout=1)
+    await task
+
+    assert reads == [([PRIVATE.device_work_mode.name], False)]
+    assert private._sonoff_trvzbl_device_work_mode_read_state is None
+
+
+async def test_startup_work_mode_read_checks_liveness_after_its_delay(
+    clusters, monkeypatch
+):
+    """Wait for the startup deadline before deciding whether the device is alive."""
+    private, _ = clusters
+    state = private._sonoff_trvzbl_device_work_mode_read_state
+    task = private._sonoff_trvzbl_read_tasks["device work mode"]
+    clock = [100.0]
+    monkeypatch.setattr(trvzbl.time, "monotonic", lambda: clock[0])
+    alive = [False]
+    is_alive = mock.Mock(side_effect=lambda: alive[0])
+    monkeypatch.setattr(private, "_sonoff_trvzbl_is_alive", is_alive)
+    read_started = asyncio.Event()
+
+    async def read_attributes(attributes, *, allow_cache):
+        read_started.set()
+        return {PRIVATE.device_work_mode.name: 3}, {}
+
+    monkeypatch.setattr(private, "read_attributes", read_attributes)
+    state["due_at"] = 105.0
+    state["wake_event"].set()
+    await asyncio.sleep(0)
+    assert not is_alive.called
+
+    alive[0] = True
+    clock[0] = 105.0
+    state["wake_event"].set()
+    await asyncio.wait_for(read_started.wait(), timeout=1)
+    await task
+
+    is_alive.assert_called_once_with()
+    assert private._sonoff_trvzbl_device_work_mode_read_state is None
+
+
+async def test_priority_work_mode_reads_are_bounded_and_follow_final_write(
+    clusters, monkeypatch
+):
+    """Keep refreshing through a write burst, then read after its final write."""
+    private, _ = clusters
+    state = private._sonoff_trvzbl_device_work_mode_read_state
+    task = private._sonoff_trvzbl_read_tasks["device work mode"]
+    clock = [100.0]
+    monkeypatch.setattr(trvzbl.time, "monotonic", lambda: clock[0])
+    read_events = [asyncio.Event() for _ in range(4)]
+    reads = []
+
+    async def read_attributes(attributes, *, allow_cache):
+        reads.append((attributes, allow_cache))
+        read_events[len(reads) - 1].set()
+        return {PRIVATE.device_work_mode.name: 3}, {}
+
+    monkeypatch.setattr(private, "read_attributes", read_attributes)
+    private._sonoff_trvzbl_schedule_device_work_mode_read(delay=5, priority=True)
+    clock[0] = 104.0
+    private._sonoff_trvzbl_schedule_device_work_mode_read(delay=5, priority=True)
+
+    assert state["next_bounded_read_at"] == 105.0
+    assert state["last_priority_write_at"] == 104.0
+    assert state["due_at"] == 105.0
+
+    for read_index, (read_time, write_time, next_deadline) in enumerate(
+        [
+            (105.0, None, 109.0),
+            (109.0, 108.0, 113.0),
+            (113.0, 112.0, 117.0),
+            (117.0, None, None),
+        ]
+    ):
+        if write_time is not None:
+            clock[0] = write_time
+            private._sonoff_trvzbl_schedule_device_work_mode_read(
+                delay=5, priority=True
+            )
+        clock[0] = read_time
+        state["wake_event"].set()
+        await asyncio.wait_for(read_events[read_index].wait(), timeout=1)
+        if next_deadline is not None:
+            assert state["due_at"] == next_deadline
+
+    await task
+
+    assert reads == [([PRIVATE.device_work_mode.name], False)] * 4
+    assert private._sonoff_trvzbl_device_work_mode_read_state is None
+
+
+async def test_controller_exception_keeps_pending_priority_work_mode_read(
+    clusters, monkeypatch
+):
+    """Retry a priority read after an in-flight read loses its controller."""
+    private, _ = clusters
+    state = private._sonoff_trvzbl_device_work_mode_read_state
+    task = private._sonoff_trvzbl_read_tasks["device work mode"]
+    clock = [200.0]
+    monkeypatch.setattr(trvzbl.time, "monotonic", lambda: clock[0])
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+    retry_started = asyncio.Event()
+    calls = []
+
+    async def read_attributes(attributes, *, allow_cache):
+        calls.append((attributes, allow_cache))
+        if len(calls) == 1:
+            first_started.set()
+            await release_first.wait()
+            raise ControllerException("controller stopped")
+        retry_started.set()
+        return {PRIVATE.device_work_mode.name: 3}, {}
+
+    monkeypatch.setattr(private, "read_attributes", read_attributes)
+    state["due_at"] = clock[0]
+    state["wake_event"].set()
+    await asyncio.wait_for(first_started.wait(), timeout=1)
+
+    private._sonoff_trvzbl_schedule_device_work_mode_read(delay=5, priority=True)
+    release_first.set()
+    await asyncio.sleep(0)
+
+    assert not task.done()
+    assert private._sonoff_trvzbl_device_work_mode_read_state is state
+    assert state["due_at"] == 205.0
+    assert not state["read_in_progress"]
+
+    clock[0] = 205.0
+    state["wake_event"].set()
+    await asyncio.wait_for(retry_started.wait(), timeout=1)
+    await task
+
+    assert calls == [
+        ([PRIVATE.device_work_mode.name], False),
+        ([PRIVATE.device_work_mode.name], False),
+    ]
+    assert private._sonoff_trvzbl_device_work_mode_read_state is None
+
+
+async def test_priority_work_mode_read_stops_after_three_controller_exceptions(
+    clusters, monkeypatch
+):
+    """Clear coordinator state after its three controller-unavailable attempts."""
+    private, _ = clusters
+    state = private._sonoff_trvzbl_device_work_mode_read_state
+    task = private._sonoff_trvzbl_read_tasks["device work mode"]
+    clock = [100.0]
+    monkeypatch.setattr(trvzbl.time, "monotonic", lambda: clock[0])
+    read_events = [asyncio.Event() for _ in range(3)]
+    reads = []
+
+    async def read_attributes(attributes, *, allow_cache):
+        reads.append((attributes, allow_cache))
+        read_events[len(reads) - 1].set()
+        raise ControllerException("controller stopped")
+
+    monkeypatch.setattr(private, "read_attributes", read_attributes)
+    private._sonoff_trvzbl_schedule_device_work_mode_read(delay=5, priority=True)
+
+    for attempt, read_time in enumerate((105.0, 110.0, 115.0)):
+        clock[0] = read_time
+        state["wake_event"].set()
+        await asyncio.wait_for(read_events[attempt].wait(), timeout=1)
+        if attempt < 2:
+            assert state["due_at"] == read_time + 5.0
+            assert private._sonoff_trvzbl_device_work_mode_read_state is state
+
+    await task
+
+    assert reads == [([PRIVATE.device_work_mode.name], False)] * 3
+    assert task.done()
+    assert private._sonoff_trvzbl_device_work_mode_read_state is None
+    assert "device work mode" not in private._sonoff_trvzbl_read_tasks
+
+
+async def test_priority_work_mode_write_during_read_queues_one_followup(
+    clusters, monkeypatch
+):
+    """Do not cancel or overlap a read; coalesce writes into one follow-up."""
+    private, _ = clusters
+    state = private._sonoff_trvzbl_device_work_mode_read_state
+    task = private._sonoff_trvzbl_read_tasks["device work mode"]
+    clock = [200.0]
+    monkeypatch.setattr(trvzbl.time, "monotonic", lambda: clock[0])
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+    second_started = asyncio.Event()
+    active_reads = 0
+    max_active_reads = 0
+    reads = 0
+
+    async def read_attributes(attributes, *, allow_cache):
+        nonlocal active_reads, max_active_reads, reads
+        reads += 1
+        active_reads += 1
+        max_active_reads = max(max_active_reads, active_reads)
+        try:
+            if reads == 1:
+                first_started.set()
+                await release_first.wait()
+            else:
+                second_started.set()
+            return {PRIVATE.device_work_mode.name: 3}, {}
+        finally:
+            active_reads -= 1
+
+    monkeypatch.setattr(private, "read_attributes", read_attributes)
+    state["due_at"] = clock[0]
+    state["wake_event"].set()
+    await asyncio.wait_for(first_started.wait(), timeout=1)
+
+    private._sonoff_trvzbl_schedule_device_work_mode_read(delay=5, priority=True)
+    private._sonoff_trvzbl_schedule_device_work_mode_read(delay=5, priority=True)
+
+    assert reads == 1
+    assert state["read_in_progress"]
+    release_first.set()
+    clock[0] = 205.0
+    await asyncio.wait_for(second_started.wait(), timeout=1)
+    await task
+
+    assert reads == 2
+    assert max_active_reads == 1
+    assert not state["read_in_progress"]
+    assert private._sonoff_trvzbl_device_work_mode_read_state is None
+
+
+async def test_work_mode_coordinator_cancellation_while_waiting_allows_reschedule(
+    clusters,
+):
+    """Clear coordinator state on cancellation and safely schedule it again."""
+    private, _ = clusters
+    old_task = private._sonoff_trvzbl_read_tasks["device work mode"]
+
+    private.sonoff_trvzbl_cancel_tasks()
+    private._sonoff_trvzbl_schedule_device_work_mode_read(delay=3600)
+    new_coordinator = private._sonoff_trvzbl_read_tasks["device work mode"]
+    new_state = private._sonoff_trvzbl_device_work_mode_read_state
+    await asyncio.gather(old_task, return_exceptions=True)
+    await asyncio.sleep(0)
+
+    assert new_coordinator is not old_task
+    assert private._sonoff_trvzbl_device_work_mode_read_state is new_state
+
+    private.sonoff_trvzbl_cancel_tasks()
+    await asyncio.gather(new_coordinator, return_exceptions=True)
+    await asyncio.sleep(0)
+    assert private._sonoff_trvzbl_device_work_mode_read_state is None
+    assert private._sonoff_trvzbl_read_tasks == {}
+    assert private._sonoff_trvzbl_tasks == set()
+
+
+async def test_work_mode_coordinator_cancellation_during_read_allows_reschedule(
+    clusters, monkeypatch
+):
+    """Cancel an in-flight coordinator cleanly without blocking its replacement."""
+    private, _ = clusters
+    state = private._sonoff_trvzbl_device_work_mode_read_state
+    old_task = private._sonoff_trvzbl_read_tasks["device work mode"]
+    read_started = asyncio.Event()
+    read_cancelled = asyncio.Event()
+    replacement_read_started = asyncio.Event()
+    calls = 0
+
+    async def read_attributes(attributes, *, allow_cache):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            read_started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                read_cancelled.set()
+        replacement_read_started.set()
+        return {PRIVATE.device_work_mode.name: 3}, {}
+
+    monkeypatch.setattr(private, "read_attributes", read_attributes)
+    state["due_at"] = trvzbl.time.monotonic()
+    state["wake_event"].set()
+    await asyncio.wait_for(read_started.wait(), timeout=1)
+
+    private.sonoff_trvzbl_cancel_tasks()
+    await asyncio.gather(old_task, return_exceptions=True)
+    await asyncio.sleep(0)
+
+    assert read_cancelled.is_set()
+    assert private._sonoff_trvzbl_device_work_mode_read_state is None
+    assert private._sonoff_trvzbl_read_tasks == {}
+    assert private._sonoff_trvzbl_tasks == set()
+
+    private._sonoff_trvzbl_schedule_device_work_mode_read(delay=3600)
+    replacement = private._sonoff_trvzbl_read_tasks["device work mode"]
+    replacement_state = private._sonoff_trvzbl_device_work_mode_read_state
+    replacement_state["due_at"] = trvzbl.time.monotonic()
+    replacement_state["wake_event"].set()
+    await asyncio.wait_for(replacement_read_started.wait(), timeout=1)
+    await replacement
+
+    assert calls == 2
+    assert private._sonoff_trvzbl_device_work_mode_read_state is None
+
+
+async def test_work_mode_coordinator_retries_ordinary_read_failures(
+    clusters, monkeypatch
+):
+    """Retain startup retry count and delay in the shared coordinator."""
+    private, _ = clusters
+    state = private._sonoff_trvzbl_device_work_mode_read_state
+    task = private._sonoff_trvzbl_read_tasks["device work mode"]
+    clock = [100.0]
+    monkeypatch.setattr(trvzbl.time, "monotonic", lambda: clock[0])
+    read_events = [asyncio.Event() for _ in range(3)]
+    reads = []
+
+    async def read_attributes(attributes, *, allow_cache):
+        reads.append((attributes, allow_cache))
+        read_events[len(reads) - 1].set()
+        if len(reads) < 3:
+            return {}, {}
+        return {PRIVATE.device_work_mode.name: 3}, {}
+
+    monkeypatch.setattr(private, "read_attributes", read_attributes)
+    state["due_at"] = clock[0]
+    state["wake_event"].set()
+    await asyncio.wait_for(read_events[0].wait(), timeout=1)
+    assert state["due_at"] == 160.0
+
+    clock[0] = 160.0
+    state["wake_event"].set()
+    await asyncio.wait_for(read_events[1].wait(), timeout=1)
+    assert state["due_at"] == 220.0
+
+    clock[0] = 220.0
+    state["wake_event"].set()
+    await asyncio.wait_for(read_events[2].wait(), timeout=1)
+    await task
+
+    assert reads == [([PRIVATE.device_work_mode.name], False)] * 3
+    assert private._sonoff_trvzbl_device_work_mode_read_state is None
+
+
+async def test_priority_work_mode_read_bypasses_throttle_but_ordinary_read_does_not(
+    clusters, monkeypatch
+):
+    """Only a successful-write priority request bypasses the refresh throttle."""
+    private, _ = clusters
+    private.sonoff_trvzbl_cancel_tasks()
+    private._sonoff_trvzbl_last_read_scheduled["device work mode"] = 99.0
+    monkeypatch.setattr(trvzbl.time, "monotonic", mock.Mock(return_value=100.0))
+
+    private._sonoff_trvzbl_schedule_device_work_mode_read(delay=5, min_interval=30)
+    assert "device work mode" not in private._sonoff_trvzbl_read_tasks
+
+    private._sonoff_trvzbl_schedule_device_work_mode_read(
+        delay=5, min_interval=30, priority=True
+    )
+    task = private._sonoff_trvzbl_read_tasks["device work mode"]
+    assert not task.done()
+    assert private._sonoff_trvzbl_device_work_mode_read_state["due_at"] == 105.0
+
+
+async def test_system_mode_write_schedules_priority_read_only_on_success(
+    clusters, monkeypatch
+):
+    """Schedule the device-confirmed refresh only after a successful ZCL write."""
+    private, thermostat = clusters
+    attr = THERMOSTAT.system_mode
+    refresh = mock.Mock()
+    monkeypatch.setattr(
+        private, "_sonoff_trvzbl_schedule_device_work_mode_read", refresh
+    )
+
+    with mock.patch.object(
+        zigpy.zcl.Cluster,
+        "write_attributes",
+        autospec=True,
+        return_value=_write_result(),
+    ):
+        result = await thermostat.write_attributes({attr.name: SonoffSystemMode.Auto})
+
+    assert result[0][0].status == foundation.Status.SUCCESS
+    refresh.assert_called_once_with(delay=5, priority=True)
+
+    refresh.reset_mock()
+    with mock.patch.object(
+        zigpy.zcl.Cluster,
+        "write_attributes",
+        autospec=True,
+        return_value=_write_result(foundation.Status.FAILURE),
+    ):
+        result = await thermostat.write_attributes({attr.id: SonoffSystemMode.Manual})
+
+    assert result[0][0].status == foundation.Status.FAILURE
+    refresh.assert_not_called()
+
+    with (
+        mock.patch.object(
+            zigpy.zcl.Cluster,
+            "write_attributes",
+            autospec=True,
+            side_effect=RuntimeError("write failed"),
+        ),
+        pytest.raises(RuntimeError, match="write failed"),
+    ):
+        await thermostat.write_attributes({attr.name: SonoffSystemMode.Off})
+
+    refresh.assert_not_called()
+
+
 def test_on_setpoint_written_clears_pre_temporary_state_and_schedules_refresh(
     clusters, monkeypatch
 ):
