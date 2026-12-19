@@ -2625,12 +2625,16 @@ class CustomSonoffCluster(CustomCluster):
         await asyncio.sleep(0.2)
 
         async with self._sonoff_trvzbl_op_lock:
+            exit_requested = (
+                self.get(SONOFF_TRVZBL_TEMPORARY_MODE_EDITOR_MODE_ATTR)
+                == SonoffTemporaryModeEditor.None_
+            )
             try:
                 await self._sonoff_trvzbl_temporary_mode_apply_locked(expect_reply)
             except Exception:
                 self._update_attribute(
                     SONOFF_TRVZBL_TEMPORARY_MODE_EDITOR_APPLY_STATUS_ATTR,
-                    "apply failed",
+                    "exit failed" if exit_requested else "apply failed",
                 )
                 raise
             else:
@@ -2805,6 +2809,11 @@ class CustomSonoffCluster(CustomCluster):
                     restore_system_mode,
                     exc,
                 )
+                self._sonoff_trvzbl_schedule_temporary_mode_read(delay=5, priority=True)
+                self._sonoff_trvzbl_schedule_device_work_mode_read(
+                    delay=5, priority=True
+                )
+                raise
         self._sonoff_trvzbl_temporary_mode_editor_dirty = False
         self._update_attribute(
             self.AttributeDefs.temporary_mode.id, SonoffTemporaryMode.None_

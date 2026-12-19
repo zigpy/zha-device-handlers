@@ -246,25 +246,73 @@ async def test_exit_reports_a_rejected_setpoint(clusters, valve):
     assert _status(private) == "exit failed"
 
 
-async def test_exit_retries_a_rejected_system_mode(clusters, valve):
-    """Keep the captured state so the next exit can restore the system mode."""
-    private, _ = clusters
+@pytest.mark.parametrize("entry", ["button", "editor"])
+@pytest.mark.parametrize("failure", ["rejected", "exception"])
+async def test_exit_retries_a_failed_system_mode_restore(
+    clusters, valve, entry, failure
+):
+    """Report partial failure and retain the captured state for a retry."""
+    private, thermostat = clusters
     await _select(private, SonoffTemporaryModeEditor.Timer)
     await private.temporary_mode_apply()
-    valve.rejected.add(THERMOSTAT.system_mode.name)
+    await _select(private, SonoffTemporaryModeEditor.None_)
+    assert private._sonoff_trvzbl_temporary_mode_editor_dirty
 
-    await private.temporary_mode_exit()
+    exit_action = (
+        private.temporary_mode_exit
+        if entry == "button"
+        else private.temporary_mode_apply
+    )
+    if failure == "rejected":
+        valve.rejected.add(THERMOSTAT.system_mode.name)
+    with (
+        mock.patch.object(
+            thermostat,
+            "write_attributes",
+            wraps=thermostat.write_attributes,
+            side_effect=RuntimeError("transport failed")
+            if failure == "exception"
+            else None,
+        ),
+        mock.patch.object(
+            private,
+            "_sonoff_trvzbl_schedule_temporary_mode_read",
+            wraps=private._sonoff_trvzbl_schedule_temporary_mode_read,
+        ) as refresh_mode,
+        mock.patch.object(
+            private,
+            "_sonoff_trvzbl_schedule_device_work_mode_read",
+            wraps=private._sonoff_trvzbl_schedule_device_work_mode_read,
+        ) as refresh_work_mode,
+        pytest.raises(
+            ValueError if failure == "rejected" else RuntimeError,
+            match="rejected" if failure == "rejected" else "transport failed",
+        ),
+    ):
+        await exit_action()
+
+    refresh_mode.assert_called_once_with(delay=5, priority=True)
+    refresh_work_mode.assert_called_once_with(delay=5, priority=True)
+    assert _status(private) == "exit failed"
     assert private._sonoff_trvzbl_pre_temporary_state == {
         "occupied_heating_setpoint": 2100,
         "system_mode": SonoffSystemMode.Auto,
     }
+    assert private.get(SONOFF.temporary_mode.name) == SonoffTemporaryMode.Timer
+    assert private.get(SONOFF.temporary_mode_duration.name) == 3600
+    assert private.get(SONOFF.temporary_mode_editor_mode.name) == (
+        SonoffTemporaryModeEditor.None_
+    )
+    assert private._sonoff_trvzbl_temporary_mode_editor_dirty
 
     valve.rejected.clear()
     valve.writes.clear()
-    await private.temporary_mode_exit()
+    await exit_action()
 
     assert valve.writes[1] == {THERMOSTAT.system_mode.name: SonoffSystemMode.Auto}
     assert private._sonoff_trvzbl_pre_temporary_state is None
+    assert _status(private) == "exit sent"
+    assert not private._sonoff_trvzbl_temporary_mode_editor_dirty
 
 
 async def test_combined_write_reports_failure_before_success(clusters, valve):
