@@ -67,6 +67,7 @@ class AqaraThermostatW500Cluster(XiaomiAqaraE1Cluster):
         window_detection = ZCLAttributeDef(
             id=0x0273,
             type=t.Bool,
+            zcl_type=DataTypeId.uint8,
             access="rwp",
             manufacturer_code=XIAOMI_MFG_CODE,
         )
@@ -74,6 +75,7 @@ class AqaraThermostatW500Cluster(XiaomiAqaraE1Cluster):
         child_lock = ZCLAttributeDef(
             id=0x0277,
             type=t.Bool,
+            zcl_type=DataTypeId.uint8,
             access="rwp",
             manufacturer_code=XIAOMI_MFG_CODE,
         )
@@ -108,6 +110,16 @@ class AqaraThermostatW500Cluster(XiaomiAqaraE1Cluster):
             access="rwp",
             manufacturer_code=XIAOMI_MFG_CODE,
         )
+
+    def _update_attribute(self, attrid, value):
+        if attrid == self.AttributeDefs.ntc_sensor_type.id and value >= 1000:
+            # The resistance is written in kOhm, but the device reports it in Ohm
+            # after a power cycle.
+            value = AqaraNTCType(value // 1000)
+        elif attrid == self.AttributeDefs.preset.id and value == 0xFF:
+            # Some firmware versions report the manual preset as 0xFF.
+            value = AqaraThermostatPreset.Manual
+        super()._update_attribute(attrid, value)
 
 
 (

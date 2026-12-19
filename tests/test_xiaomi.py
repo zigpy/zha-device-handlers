@@ -124,7 +124,11 @@ import zhaquirks.xiaomi.aqara.sensor_ht_agl02
 from zhaquirks.xiaomi.aqara.sensor_switch_aq3 import SwitchAQ3B2
 import zhaquirks.xiaomi.aqara.smoke
 import zhaquirks.xiaomi.aqara.switch_t1
-from zhaquirks.xiaomi.aqara.thermostat_aeu001 import AqaraThermostatW500Cluster
+from zhaquirks.xiaomi.aqara.thermostat_aeu001 import (
+    AqaraNTCType,
+    AqaraThermostatPreset,
+    AqaraThermostatW500Cluster,
+)
 from zhaquirks.xiaomi.aqara.thermostat_agl001 import ScheduleEvent, ScheduleSettings
 import zhaquirks.xiaomi.aqara.weather
 import zhaquirks.xiaomi.mija.motion
@@ -3430,6 +3434,43 @@ def test_aqara_w500_thermostat(zigpy_device_from_v2_quirk):
     assert hysteresis.max == 3
     assert hysteresis.step == 0.5
     assert hysteresis.multiplier == 0.1
+
+    # Sent as uint8, like the other Aqara thermostats, not as ZCL booleans.
+    attrs = AqaraThermostatW500Cluster.AttributeDefs
+    assert attrs.window_detection.zcl_type == DataTypeId.uint8
+    assert attrs.child_lock.zcl_type == DataTypeId.uint8
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        (10, AqaraNTCType.NTC_10k),
+        (50, AqaraNTCType.NTC_50k),
+        (100, AqaraNTCType.NTC_100k),
+        (10000, AqaraNTCType.NTC_10k),
+        (50000, AqaraNTCType.NTC_50k),
+        (100000, AqaraNTCType.NTC_100k),
+    ],
+)
+def test_aqara_w500_ntc_sensor_type_units(zigpy_device_from_v2_quirk, raw, expected):
+    """The W500 reports the NTC resistance in Ohm after a power cycle."""
+    device = zigpy_device_from_v2_quirk("Aqara", "lumi.airrtc.aeu001")
+    opple_cluster = device.endpoints[1].opple_cluster
+    attr = AqaraThermostatW500Cluster.AttributeDefs.ntc_sensor_type
+
+    opple_cluster.update_attribute(attr.id, raw)
+    assert opple_cluster.get(attr.name) == expected
+
+
+@pytest.mark.parametrize("raw", [0x08, 0xFF])
+def test_aqara_w500_manual_preset(zigpy_device_from_v2_quirk, raw):
+    """Some W500 firmware versions report the manual preset as 0xFF."""
+    device = zigpy_device_from_v2_quirk("Aqara", "lumi.airrtc.aeu001")
+    opple_cluster = device.endpoints[1].opple_cluster
+    attr = AqaraThermostatW500Cluster.AttributeDefs.preset
+
+    opple_cluster.update_attribute(attr.id, raw)
+    assert opple_cluster.get(attr.name) == AqaraThermostatPreset.Manual
 
 
 def test_w100_signature_and_clusters(zigpy_device_from_v2_quirk):
