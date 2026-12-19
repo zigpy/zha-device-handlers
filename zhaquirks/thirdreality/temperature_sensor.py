@@ -77,8 +77,8 @@ base_quirk = (
     .number(
         attribute_name=ThirdRealityCluster.AttributeDefs.temperature_offset_celsius.name,
         cluster_id=ThirdRealityCluster.cluster_id,
-        min_value=-10000,
-        max_value=10000,
+        min_value=-200,
+        max_value=200,
         multiplier=0.01,
         step=0.1,
         device_class=NumberDeviceClass.TEMPERATURE_DELTA,
@@ -89,8 +89,8 @@ base_quirk = (
     .number(
         attribute_name=ThirdRealityCluster.AttributeDefs.humidity_offset.name,
         cluster_id=ThirdRealityCluster.cluster_id,
-        min_value=-10000,
-        max_value=10000,
+        min_value=-100,
+        max_value=100,
         multiplier=0.01,
         step=0.1,
         device_class=NumberDeviceClass.HUMIDITY,
@@ -106,8 +106,8 @@ base_quirk_gen2 = (
     .number(
         attribute_name=ThirdRealityClusterGen2.AttributeDefs.temperature_offset_celsius.name,
         cluster_id=ThirdRealityClusterGen2.cluster_id,
-        min_value=-10000,
-        max_value=10000,
+        min_value=-200,
+        max_value=200,
         multiplier=0.01,
         step=0.1,
         device_class=NumberDeviceClass.TEMPERATURE_DELTA,
@@ -118,8 +118,8 @@ base_quirk_gen2 = (
     .number(
         attribute_name=ThirdRealityClusterGen2.AttributeDefs.humidity_offset.name,
         cluster_id=ThirdRealityClusterGen2.cluster_id,
-        min_value=-10000,
-        max_value=10000,
+        min_value=-100,
+        max_value=100,
         multiplier=0.01,
         step=0.1,
         device_class=NumberDeviceClass.HUMIDITY,

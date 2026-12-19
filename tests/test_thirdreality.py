@@ -3,6 +3,7 @@
 from unittest import mock
 
 import pytest
+from zha.quirks import DEVICE_REGISTRY
 from zigpy.zcl import ClusterType
 from zigpy.zcl.clusters.general import MultistateInput
 from zigpy.zcl.clusters.measurement import RelativeHumidity, SoilMoisture
@@ -10,6 +11,7 @@ from zigpy.zcl.clusters.security import IasZone
 
 from tests.common import ClusterListener
 import zhaquirks
+from zhaquirks.builder.metadata import NumberMetadata
 from zhaquirks.thirdreality.button import MultistateInputCluster
 import zhaquirks.thirdreality.night_light
 from zhaquirks.thirdreality.soil_moisture_sensor import has_soil_moisture_cluster
@@ -156,3 +158,33 @@ def test_third_reality_soil_moisture_duplicate_filter(
     )
 
     assert has_soil_moisture_cluster(entity) is has_soil_moisture
+
+
+@pytest.mark.parametrize(
+    "model", ["3RTHS24BZ", "3RTHS0224Z", "3RTHS0324Z", "3RSM0147Z", "3RSM0347Z"]
+)
+def test_third_reality_offset_range_fits_attribute(zigpy_device_from_v2_quirk, model):
+    """Test every value the offset numbers allow can be written to the device."""
+    device = zigpy_device_from_v2_quirk(
+        "Third Reality, Inc", model, cluster_ids={1: {0xFF01: ClusterType.Server}}
+    )
+    entry = DEVICE_REGISTRY.match_entry(device)
+    numbers = [
+        metadata
+        for metadata in entry.zha_device_factory.quirk_definition.entity_metadata
+        if isinstance(metadata, NumberMetadata)
+    ]
+    assert len(numbers) == 2
+
+    for metadata in numbers:
+        cluster = device.endpoints[metadata.endpoint_id].in_clusters[
+            metadata.cluster_id
+        ]
+        attr_type = cluster.find_attribute(metadata.attribute_name).type
+        assert metadata.multiplier is not None
+        assert metadata.min is not None
+        assert metadata.max is not None
+        for value in (metadata.min, metadata.max):
+            # ZHA's number entity writes round(value / multiplier)
+            raw = round(value / metadata.multiplier)
+            assert attr_type.min_value <= raw <= attr_type.max_value
