@@ -63,6 +63,7 @@ SONOFF_TRVZBL_DEVICE_WORK_MODE_REFRESH_SECONDS = 5
 SONOFF_TRVZBL_ACTIVE_GROUP_REFRESH_SECONDS = 5
 SONOFF_TRVZBL_MODE_VERIFY_TTL_SECONDS = 30
 SONOFF_TRVZBL_APPLY_ACK_TIMEOUT_SECONDS = 10
+SONOFF_TRVZBL_APPLY_TRANSPORT_TIMEOUT_SECONDS = 10
 _SONOFF_TRVZBL_CONTROLLER_UNAVAILABLE = object()
 _SONOFF_TRVZBL_READ_STATE_ATTRS = {
     "device work mode": "_sonoff_trvzbl_device_work_mode_read_state",
@@ -2491,13 +2492,22 @@ class CustomSonoffCluster(CustomCluster):
             self._update_attribute(
                 SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR, "apply sent"
             )
+            deadline = time.monotonic() + SONOFF_TRVZBL_APPLY_TRANSPORT_TIMEOUT_SECONDS
+            transport_timeout = asyncio.timeout(max(0, deadline - time.monotonic()))
             try:
-                await self.schedule_group_raw(data=payload, expect_reply=expect_reply)
-                if pending["verify"]:
-                    pending["readback_requested"] = True
+                async with transport_timeout:
                     await self.schedule_group_raw(
-                        data=bytes((0x01, 0x00, active_num)), expect_reply=False
+                        data=payload, expect_reply=expect_reply
                     )
+                    if transport_timeout.expired() or time.monotonic() >= deadline:
+                        raise TimeoutError("schedule apply transport timed out")
+                    if pending["verify"]:
+                        pending["readback_requested"] = True
+                        await self.schedule_group_raw(
+                            data=bytes((0x01, 0x00, active_num)), expect_reply=False
+                        )
+                if transport_timeout.expired() or time.monotonic() >= deadline:
+                    raise TimeoutError("schedule apply transport timed out")
             except asyncio.CancelledError:
                 if not ack.done():
                     self._sonoff_trvzbl_pending_apply = None
@@ -2515,7 +2525,13 @@ class CustomSonoffCluster(CustomCluster):
                     _sonoff_trvzbl_invalidate_group(self, active_num)
                     self._update_attribute(
                         SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR,
-                        "apply unconfirmed" if pending["verify"] else "apply failed",
+                        "apply unconfirmed"
+                        if (
+                            pending["verify"]
+                            or transport_timeout.expired()
+                            or time.monotonic() >= deadline
+                        )
+                        else "apply failed",
                     )
                 raise
             LOGGER.info(

@@ -1239,6 +1239,167 @@ async def test_schedule_apply_marks_timeout_as_unconfirmed(
     assert 2 in cluster._sonoff_trvzbl_uncertain_schedule_groups
 
 
+@pytest.mark.parametrize("timeout_phase", ["transport", "ack"])
+@pytest.mark.parametrize("status", [0, 1])
+async def test_schedule_apply_ignores_ack_after_timeout(
+    schedule_cluster, monkeypatch, timeout_phase, status
+):
+    """A late write response cannot confirm an expired apply."""
+    cluster = schedule_cluster
+    _mark_editor_loaded(cluster)
+    temperature = cluster.AttributeDefs.schedule_period_1_temperature
+    cluster._update_attribute(temperature.id, 2150)
+    cluster._sonoff_trvzbl_editor_dirty = True
+
+    async def send(**kwargs):
+        if timeout_phase == "transport":
+            await asyncio.Event().wait()
+
+    send_mock = mock.AsyncMock(side_effect=send)
+    monkeypatch.setattr(cluster, "schedule_group_raw", send_mock)
+    monkeypatch.setattr(trvzbl, "SONOFF_TRVZBL_APPLY_TRANSPORT_TIMEOUT_SECONDS", 0.02)
+    monkeypatch.setattr(trvzbl, "SONOFF_TRVZBL_APPLY_ACK_TIMEOUT_SECONDS", 0.02)
+
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(cluster.schedule_apply(), timeout=1)
+
+    _dispatch_schedule_response(cluster, bytes((1, 1, 2, status)))
+
+    assert cluster._sonoff_trvzbl_pending_apply is None
+    assert cluster._sonoff_trvzbl_editor_loaded_key is None
+    assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+    assert cluster._sonoff_trvzbl_editor_dirty
+    assert cluster.get(temperature.id) == 2150
+    assert (2, 0x02) not in cluster._sonoff_trvzbl_schedule_cache
+    assert 2 in cluster._sonoff_trvzbl_uncertain_schedule_groups
+    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+        "apply unconfirmed"
+    )
+    with pytest.raises(ZHAException, match="Schedule fetch cannot be confirmed"):
+        await cluster.schedule_apply()
+    send_mock.assert_awaited_once()
+
+
+@pytest.mark.parametrize("stalled_call", [1, 2])
+@pytest.mark.parametrize("suppress_cancellation", [False, True])
+async def test_schedule_apply_transport_deadline(
+    schedule_cluster, monkeypatch, stalled_call, suppress_cancellation
+):
+    """A stalled write or readback is unconfirmed and releases the operation lock."""
+    cluster = schedule_cluster
+    _mark_editor_loaded(cluster)
+    cluster._sonoff_trvzbl_editor_dirty = True
+    if stalled_call == 2:
+        cluster._sonoff_trvzbl_uncertain_schedule_groups.add(2)
+    calls = 0
+
+    async def send(**kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == stalled_call:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                if not suppress_cancellation:
+                    raise
+
+    monkeypatch.setattr(cluster, "schedule_group_raw", send)
+    monkeypatch.setattr(trvzbl, "SONOFF_TRVZBL_APPLY_TRANSPORT_TIMEOUT_SECONDS", 0.02)
+
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(cluster.schedule_apply(), timeout=1)
+
+    assert calls == stalled_call
+    assert not cluster._sonoff_trvzbl_op_lock.locked()
+    assert cluster._sonoff_trvzbl_pending_apply is None
+    assert cluster._sonoff_trvzbl_editor_loaded_key is None
+    assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+    assert cluster._sonoff_trvzbl_editor_dirty
+    assert 2 in cluster._sonoff_trvzbl_uncertain_schedule_groups
+    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+        "apply unconfirmed"
+    )
+    await asyncio.wait_for(cluster.schedule_fetch(), timeout=1)
+    assert calls == stalled_call + 1
+
+
+@pytest.mark.parametrize("status", [0, 1])
+async def test_schedule_apply_transport_timeout_after_ack(
+    schedule_cluster, monkeypatch, status
+):
+    """A transport deadline does not overwrite an already received ACK."""
+    cluster = schedule_cluster
+    _mark_editor_loaded(cluster)
+
+    async def send(**kwargs):
+        _dispatch_schedule_response(cluster, bytes((1, 1, 2, status)))
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(cluster, "schedule_group_raw", send)
+    monkeypatch.setattr(trvzbl, "SONOFF_TRVZBL_APPLY_TRANSPORT_TIMEOUT_SECONDS", 0.02)
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(cluster.schedule_apply(), timeout=1)
+
+    assert cluster._sonoff_trvzbl_pending_apply is None
+    assert cluster._sonoff_trvzbl_confirmed_fetch_key == (2, 0x02)
+    assert 2 not in cluster._sonoff_trvzbl_uncertain_schedule_groups
+    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+        "apply failed" if status else "applied"
+    )
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure"])
+@pytest.mark.parametrize("uncertain", [False, True])
+async def test_schedule_apply_transport_deadline_when_event_loop_blocked(
+    schedule_cluster, monkeypatch, outcome, uncertain
+):
+    """A late write does not start readback or become a confirmed apply."""
+    cluster = schedule_cluster
+    _mark_editor_loaded(cluster)
+    if uncertain:
+        cluster._sonoff_trvzbl_uncertain_schedule_groups.add(2)
+    calls = 0
+
+    async def send(**kwargs):
+        nonlocal calls
+        calls += 1
+        time.sleep(0.02)
+        if outcome == "failure":
+            raise RuntimeError("transport failed")
+
+    monkeypatch.setattr(cluster, "schedule_group_raw", send)
+    monkeypatch.setattr(trvzbl, "SONOFF_TRVZBL_APPLY_TRANSPORT_TIMEOUT_SECONDS", 0.005)
+    with pytest.raises(RuntimeError if outcome == "failure" else TimeoutError):
+        await cluster.schedule_apply()
+
+    assert calls == 1
+    assert cluster._sonoff_trvzbl_pending_apply is None
+    assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+        "apply unconfirmed"
+    )
+
+
+async def test_schedule_apply_transport_timeout_before_deadline(
+    schedule_cluster, monkeypatch
+):
+    """An early transport timeout remains a send failure."""
+    cluster = schedule_cluster
+    _mark_editor_loaded(cluster)
+    monkeypatch.setattr(
+        cluster,
+        "schedule_group_raw",
+        mock.AsyncMock(side_effect=TimeoutError("transport timed out")),
+    )
+    with pytest.raises(TimeoutError, match="transport timed out"):
+        await cluster.schedule_apply()
+
+    assert cluster._sonoff_trvzbl_pending_apply is None
+    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+        "apply failed"
+    )
+
+
 @pytest.mark.parametrize("old_status", [0, 1])
 @pytest.mark.parametrize("readback", ["matching", "mismatch", "missing"])
 @pytest.mark.parametrize("days", [0x04, 0x06])
