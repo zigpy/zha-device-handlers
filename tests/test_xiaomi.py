@@ -4276,6 +4276,8 @@ async def test_w100_thermostat_ignores_unknown_attributes(w100_thermostat):
     ("report", "expected"),
     [
         ("0130040229d007033005", {"mode": 4, "setpoint": 2000, "fan": 5}),
+        # the example frame in Aqara's notes: cool, 26.5 °C, fan 5
+        ("01300302295a0a033005", {"mode": 3, "setpoint": 2650, "fan": 5}),
         # an unknown data type stops the decoding: the length of the rest is unknown
         ("013003024205033005", {"mode": 3}),
         # a truncated value is not decoded
@@ -4286,6 +4288,25 @@ async def test_w100_thermostat_ignores_unknown_attributes(w100_thermostat):
 def test_w100_decodes_ha_state_reports(report, expected):
     """Aqara's TLV reports decode up to the first unknown or truncated entry."""
     assert W100AqaraCluster._decode_ha_state(bytes.fromhex(report)) == expected
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        # frames zigbee2mqtt builds, the vectors in #5508's tests
+        "aa713244125d02412f670000001554ef44100000000100158d00019d1b98"
+        "00020055150a0100000106e6b9bfe5baa6000000000001020865",
+        "aa713244135c02412f670000001454ef44100000000100158d00019d1b98"
+        "00010055150a0100000106e6b8a9e5baa6000000000001020763",
+        W100_CAPTURED_ACK.hex(),  # an acknowledgement captured from a real panel
+    ],
+    ids=["z2m-humidity-link", "z2m-temperature-link", "captured-ack"],
+)
+def test_w100_frame_builder_reproduces_known_frames(frame):
+    """The frame builder is byte for byte what other implementations send."""
+    raw = bytes.fromhex(frame)
+
+    assert build_frame(raw[4], raw[6], raw[9:], frame_type=raw[3]) == raw
 
 
 def test_w100_applies_what_a_truncated_ha_report_still_holds(w100_thermostat):
