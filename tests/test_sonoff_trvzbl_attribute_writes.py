@@ -1,16 +1,20 @@
 """Tests for Sonoff TRV-ZBL virtual and device-backed attribute writes."""
 
+import asyncio
+from dataclasses import replace
 import time
 from unittest import mock
 
 import pytest
 import zigpy.zcl
 from zigpy.zcl import ClusterType, foundation
+from zigpy.zcl.clusters.hvac import Thermostat
 
 from zhaquirks.sonoff import trvzbl
 from zhaquirks.sonoff.trvzbl import (
     CustomSonoffCluster,
     SonoffScheduleDay,
+    SonoffSystemMode,
     SonoffTemporaryMode,
     SonoffThermostat,
 )
@@ -108,6 +112,426 @@ async def test_temporary_mode_duration_validation(
         )
 
     assert valve.writes == []
+
+
+async def test_definition_keyed_temporary_mode_duration_is_validated(clusters, valve):
+    """Validate definition-keyed device writes before contacting the valve."""
+    private, _ = clusters
+    with pytest.raises(ValueError, match="whole number of minutes"):
+        await private.write_attributes(
+            {
+                SONOFF.temporary_mode: SonoffTemporaryMode.Timer,
+                SONOFF.temporary_mode_duration: 61,
+            }
+        )
+    assert valve.writes == []
+
+    await private.write_attributes(
+        {
+            SONOFF.temporary_mode: SonoffTemporaryMode.Timer,
+            SONOFF.temporary_mode_duration: 120,
+        }
+    )
+    assert len(valve.writes) == 1
+    assert valve.writes[0][1][SONOFF.temporary_mode_duration] == 120
+
+
+async def test_definition_keyed_schedule_editor_write_is_local(clusters, valve):
+    """Consume definition-keyed virtual attributes and update editor state."""
+    private, _ = clusters
+    await private.write_attributes({SONOFF.schedule_period_2_time: 360})
+    assert private.get(SONOFF.schedule_period_2_time.id) == 360
+    assert private._sonoff_trvzbl_editor_revision == 1
+    assert private._sonoff_trvzbl_editor_dirty
+    assert valve.writes == []
+
+
+@pytest.mark.parametrize("manufacturer", [None, 0x1234])
+@pytest.mark.parametrize("key_form", ["id", "equivalent"])
+async def test_virtual_key_normalization_in_mixed_write(
+    clusters, valve, manufacturer, key_form
+):
+    """Consume virtual IDs and equivalent definitions without forwarding them."""
+    private, _ = clusters
+    attr = SONOFF.schedule_period_2_time
+    key = attr.id if key_form == "id" else replace(attr, id=SONOFF.child_lock.id)
+    attributes = {key: 360, SONOFF.child_lock.name: True}
+
+    await private.write_attributes(attributes, manufacturer=manufacturer)
+
+    assert private.get(attr.id) == 360
+    assert private._sonoff_trvzbl_editor_revision == 1
+    assert private._sonoff_trvzbl_editor_dirty
+    assert valve.writes == [
+        (
+            CustomSonoffCluster.cluster_id,
+            {SONOFF.child_lock.name: True},
+            {"manufacturer": manufacturer},
+        )
+    ]
+
+
+async def test_numeric_physical_key_respects_manufacturer_before_local_updates(
+    zigpy_device_from_v2_quirk,
+):
+    """Keep zigpy's numeric manufacturer filtering before mixed-write effects."""
+    device = zigpy_device_from_v2_quirk(
+        "SONOFF",
+        "TRV-ZBL",
+        cluster_ids={1: {CustomSonoffCluster.cluster_id: ClusterType.Server}},
+    )
+    private = device.endpoints[1].in_clusters[CustomSonoffCluster.cluster_id]
+    tasks = tuple(private._sonoff_trvzbl_tasks)
+    original = private.get(SONOFF.schedule_period_2_time.id)
+    try:
+        with pytest.raises(KeyError):
+            await private.write_attributes(
+                {
+                    SONOFF.schedule_period_2_time.id: 360,
+                    SONOFF.child_lock.id: True,
+                },
+                manufacturer=0x1234,
+            )
+        assert private.get(SONOFF.schedule_period_2_time.id) == original
+        assert private._sonoff_trvzbl_editor_revision == 0
+        assert not private._sonoff_trvzbl_editor_dirty
+    finally:
+        private.sonoff_trvzbl_cancel_tasks()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def test_equivalent_physical_definition_uses_zigpy_resolution(
+    zigpy_device_from_v2_quirk,
+):
+    """Zigpy sends the canonical physical attribute, never the virtual key."""
+    device = zigpy_device_from_v2_quirk(
+        "SONOFF",
+        "TRV-ZBL",
+        cluster_ids={1: {CustomSonoffCluster.cluster_id: ClusterType.Server}},
+    )
+    private = device.endpoints[1].in_clusters[CustomSonoffCluster.cluster_id]
+    tasks = tuple(private._sonoff_trvzbl_tasks)
+    virtual = replace(SONOFF.schedule_period_2_time, id=0x1001)
+    physical = replace(SONOFF.child_lock, id=0x1002, manufacturer_code=0x1234)
+    raw_write = mock.AsyncMock(
+        return_value=[
+            [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]
+        ]
+    )
+    try:
+        with mock.patch.object(private, "write_attributes_raw", raw_write):
+            await private.write_attributes(
+                {virtual: 360, physical: True}, manufacturer=0x1234
+            )
+
+        raw_write.assert_awaited_once()
+        assert [attr.attrid for attr in raw_write.await_args.args[0]] == [
+            SONOFF.child_lock.id
+        ]
+        assert raw_write.await_args.kwargs["manufacturer_code"] is None
+        assert private.get(SONOFF.schedule_period_2_time.id) == 360
+    finally:
+        private.sonoff_trvzbl_cancel_tasks()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def test_numeric_none_mode_with_manufacturer_remains_local(clusters, valve):
+    """Keep the local-only None mode working with an explicit manufacturer."""
+    private, _ = clusters
+
+    await private.write_attributes(
+        {SONOFF.temporary_mode.id: SonoffTemporaryMode.None_}, manufacturer=0x1234
+    )
+
+    assert private.get(SONOFF.temporary_mode.id) == SonoffTemporaryMode.None_
+    assert valve.writes == []
+
+
+async def test_unknown_key_fails_before_mixed_write_side_effects(clusters, valve):
+    """Resolve the whole write before updating local state or contacting the valve."""
+    private, _ = clusters
+    original = private.get(SONOFF.schedule_period_2_time.id)
+
+    with pytest.raises(KeyError):
+        await private.write_attributes(
+            {SONOFF.schedule_period_2_time.name: 360, "unknown_attribute": True}
+        )
+
+    assert private.get(SONOFF.schedule_period_2_time.id) == original
+    assert private._sonoff_trvzbl_editor_revision == 0
+    assert not private._sonoff_trvzbl_editor_dirty
+    assert valve.writes == []
+
+
+async def test_equivalent_editor_definitions_validate_before_mixed_write(
+    clusters, valve
+):
+    """Reject invalid staged editor values before cache or device writes."""
+    private, _ = clusters
+    private._update_attribute(SONOFF.schedule_period_2_time.id, 360)
+    private._update_attribute(SONOFF.schedule_period_3_time.id, 720)
+    period_2 = replace(SONOFF.schedule_period_2_time, id=0x1001)
+    period_3 = replace(SONOFF.schedule_period_3_time, id=0x1002)
+    events = []
+    unsubscribe = private.on_event(
+        zigpy.zcl.AttributeUpdatedEvent.event_type, events.append
+    )
+    try:
+        with pytest.raises(ValueError, match="must be at least"):
+            await private.write_attributes(
+                {period_2: 480, period_3: 300, SONOFF.child_lock.name: True}
+            )
+    finally:
+        unsubscribe()
+
+    assert private.get(SONOFF.schedule_period_2_time.id) == 360
+    assert private.get(SONOFF.schedule_period_3_time.id) == 720
+    assert private._sonoff_trvzbl_editor_revision == 0
+    assert not private._sonoff_trvzbl_editor_dirty
+    assert events == []
+    assert valve.writes == []
+
+
+@pytest.mark.parametrize("manufacturer", [None, 0x1234])
+async def test_equivalent_temporary_mode_definitions_validate_and_forward(
+    clusters, valve, manufacturer
+):
+    """Resolve equivalent definitions for validation and preserve forwarding keys."""
+    private, _ = clusters
+    mode = replace(SONOFF.temporary_mode, id=0x1001)
+    duration = replace(SONOFF.temporary_mode_duration, id=0x1002)
+    attributes = {mode: SonoffTemporaryMode.Timer, duration: 61}
+
+    with pytest.raises(ValueError, match="whole number of minutes"):
+        await private.write_attributes(attributes, manufacturer=manufacturer)
+    assert valve.writes == []
+
+    attributes[duration] = 120
+    await private.write_attributes(attributes, manufacturer=manufacturer)
+    assert valve.writes == [
+        (CustomSonoffCluster.cluster_id, attributes, {"manufacturer": manufacturer})
+    ]
+
+
+@pytest.mark.parametrize("other_form", ["name", "id", "canonical", "equivalent"])
+@pytest.mark.parametrize("manufacturer", [None, 0x1234])
+async def test_equivalent_definition_duplicate_rejected_before_side_effects(
+    clusters, valve, other_form, manufacturer
+):
+    """Reject aliases that zigpy resolves to the same virtual attribute."""
+    private, _ = clusters
+    attr = SONOFF.schedule_period_2_time
+    equivalent = replace(attr, id=0x1001)
+    other = {
+        "name": attr.name,
+        "id": attr.id,
+        "canonical": attr,
+        "equivalent": replace(attr, id=0x1002),
+    }[other_form]
+
+    with pytest.raises(ValueError, match="same attribute twice"):
+        await private.write_attributes(
+            {
+                SONOFF.schedule_editor_group.name: 1,
+                equivalent: 360,
+                other: 720,
+                SONOFF.child_lock.name: True,
+            },
+            manufacturer=manufacturer,
+        )
+
+    assert private._sonoff_trvzbl_editor_revision == 0
+    assert not private._sonoff_trvzbl_editor_dirty
+    assert valve.writes == []
+
+
+async def test_equivalent_linkage_definition_is_consumed_locally(clusters, valve):
+    """Encode an equivalent panel target instead of forwarding its virtual key."""
+    private, _ = clusters
+    target = replace(SONOFF.panel_linkage_target_temperature, id=0x1001)
+
+    await private.write_attributes({target: 2200})
+
+    assert trvzbl._sonoff_trvzbl_decode_panel_linkage(_linkage_value(valve)) == (
+        True,
+        2200,
+    )
+    assert private.get(SONOFF.panel_linkage_target_temperature.id) == 2200
+
+
+@pytest.mark.parametrize(
+    "attr",
+    [
+        SONOFF.weekly_schedule_sunday,
+        SONOFF.weekly_schedule_monday,
+        SONOFF.weekly_schedule_tuesday,
+        SONOFF.weekly_schedule_wednesday,
+        SONOFF.weekly_schedule_thursday,
+        SONOFF.weekly_schedule_friday,
+        SONOFF.weekly_schedule_saturday,
+        SONOFF.weekly_schedule_status,
+        SONOFF.schedule_editor_apply_status,
+        SONOFF.temporary_mode_editor_apply_status,
+    ],
+)
+@pytest.mark.parametrize("key_form", ["name", "id", "definition", "equivalent"])
+async def test_read_only_virtual_attributes_are_not_forwarded(
+    clusters, valve, attr, key_form
+):
+    """Reject writes to read-only local attributes before any mixed-write effects."""
+    private, _ = clusters
+    key = {
+        "name": attr.name,
+        "id": attr.id,
+        "definition": attr,
+        "equivalent": replace(attr, id=0x1001),
+    }[key_form]
+
+    with pytest.raises(ValueError, match="read-only local attribute"):
+        await private.write_attributes(
+            {
+                SONOFF.schedule_editor_group.name: 1,
+                key: "unexpected",
+                SONOFF.child_lock.name: True,
+            },
+            manufacturer=0x1234,
+        )
+
+    assert private._sonoff_trvzbl_editor_revision == 0
+    assert not private._sonoff_trvzbl_editor_dirty
+    assert valve.writes == []
+
+
+async def test_equivalent_raw_linkage_definition_is_forwarded_and_mirrored(
+    clusters, valve
+):
+    """Preserve a real caller key while mirroring its decoded linkage state."""
+    private, _ = clusters
+    attr = replace(SONOFF.remote_attribute_linkage, id=0x1001)
+    payload = trvzbl.Uint8ArrayPayload(bytes.fromhex("01 01 00 01 03 01 d0 07"))
+
+    await private.write_attributes({attr: payload}, manufacturer=0x1234)
+
+    assert valve.writes == [
+        (CustomSonoffCluster.cluster_id, {attr: payload}, {"manufacturer": 0x1234})
+    ]
+    assert private.get(SONOFF.external_temperature_sensor.id) is True
+    assert private.get(SONOFF.external_temperature_input.id) == 2000
+
+
+async def test_equivalent_setpoint_definition_obeys_boost_guard(
+    clusters, valve, monkeypatch
+):
+    """Block an equivalent setpoint key before any mixed thermostat write."""
+    _, thermostat = clusters
+    attr = replace(THERMOSTAT.occupied_heating_setpoint, id=0x1001)
+    boost = mock.AsyncMock(return_value=True)
+    monkeypatch.setattr(thermostat, "_is_boost_mode_active", boost)
+
+    with pytest.raises(
+        ValueError, match="cannot be changed while Boost mode is active"
+    ):
+        await thermostat.write_attributes(
+            {attr: 2100, Thermostat.AttributeDefs.system_mode: SonoffSystemMode.Auto}
+        )
+
+    boost.assert_awaited_once()
+    assert valve.writes == []
+
+
+@pytest.mark.parametrize(
+    "status", [foundation.Status.SUCCESS, foundation.Status.FAILURE]
+)
+async def test_equivalent_thermostat_definitions_trigger_successful_refreshes(
+    clusters, valve, monkeypatch, status
+):
+    """Handle equivalent setpoints and inherited mode definitions consistently."""
+    private, thermostat = clusters
+    setpoint = replace(THERMOSTAT.occupied_heating_setpoint, id=0x1001)
+    system_mode = Thermostat.AttributeDefs.system_mode
+    attributes = {setpoint: 2100, system_mode: SonoffSystemMode.Auto}
+    monkeypatch.setattr(
+        thermostat, "_is_boost_mode_active", mock.AsyncMock(return_value=False)
+    )
+    setpoint_refresh = mock.Mock()
+    mode_refresh = mock.Mock()
+    monkeypatch.setattr(private, "sonoff_trvzbl_on_setpoint_written", setpoint_refresh)
+    monkeypatch.setattr(
+        private, "_sonoff_trvzbl_schedule_device_work_mode_read", mode_refresh
+    )
+    if status != foundation.Status.SUCCESS:
+        valve.rejected.add(setpoint)
+
+    await thermostat.write_attributes(attributes, manufacturer=0x1234)
+
+    assert valve.writes == [
+        (SonoffThermostat.cluster_id, attributes, {"manufacturer": 0x1234})
+    ]
+    assert setpoint_refresh.call_count == (status == foundation.Status.SUCCESS)
+    assert mode_refresh.call_count == (status == foundation.Status.SUCCESS)
+    if status == foundation.Status.SUCCESS:
+        mode_refresh.assert_called_once_with(delay=5, priority=True)
+
+
+async def test_thermostat_duplicate_aliases_fail_before_boost_read(
+    clusters, valve, monkeypatch
+):
+    """Reject aliases before the Boost check can perform a device read."""
+    _, thermostat = clusters
+    attr = THERMOSTAT.occupied_heating_setpoint
+    boost = mock.AsyncMock()
+    monkeypatch.setattr(thermostat, "_is_boost_mode_active", boost)
+
+    with pytest.raises(ValueError, match="same attribute twice"):
+        await thermostat.write_attributes(
+            {replace(attr, id=0x1001): 2100, attr.name: 2200}
+        )
+
+    boost.assert_not_awaited()
+    assert valve.writes == []
+
+
+async def test_thermostat_manufacturer_mismatch_fails_before_boost_read(
+    clusters, valve, monkeypatch
+):
+    """Reject an invalid numeric manufacturer lookup before any Boost read."""
+    _, thermostat = clusters
+    boost = mock.AsyncMock()
+    monkeypatch.setattr(thermostat, "_is_boost_mode_active", boost)
+
+    with pytest.raises(KeyError):
+        await thermostat.write_attributes(
+            {THERMOSTAT.occupied_heating_setpoint.id: 2100}, manufacturer=0x1234
+        )
+
+    boost.assert_not_awaited()
+    assert valve.writes == []
+
+
+@pytest.mark.parametrize(
+    "aliases",
+    [
+        ("name", "id"),
+        ("name", "definition"),
+        ("id", "definition"),
+    ],
+)
+@pytest.mark.parametrize("manufacturer", [None, 0x1234])
+async def test_duplicate_write_aliases_are_rejected_before_side_effects(
+    clusters, valve, aliases, manufacturer
+):
+    """Reject duplicate virtual and device-backed attribute keys atomically."""
+    private, _ = clusters
+    attr = SONOFF.schedule_period_2_time
+    keys = {"name": attr.name, "id": attr.id, "definition": attr}
+    with pytest.raises(ValueError, match="same attribute twice"):
+        await private.write_attributes(
+            {keys[aliases[0]]: 360, keys[aliases[1]]: 720, SONOFF.child_lock: True},
+            manufacturer=manufacturer,
+        )
+    assert valve.writes == []
+    assert private._sonoff_trvzbl_editor_revision == 0
+    assert not private._sonoff_trvzbl_editor_dirty
 
 
 @pytest.mark.parametrize(
@@ -589,6 +1013,17 @@ async def test_local_read_preserves_requested_key(clusters, key_form):
     key = {"id": attr.id, "name": attr.name, "definition": attr}[key_form]
 
     success, failure = await private.read_attributes([key])
+
+    assert success == {key: 1}
+    assert not failure
+
+
+async def test_local_read_preserves_equivalent_definition_key(clusters):
+    """Keep the caller's exact equivalent definition in local read results."""
+    private, _ = clusters
+    key = replace(SONOFF.schedule_editor_period_count, id=0x1001)
+
+    success, failure = await private.read_attributes([key], manufacturer=0x1234)
 
     assert success == {key: 1}
     assert not failure

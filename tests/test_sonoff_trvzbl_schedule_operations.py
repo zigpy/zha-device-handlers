@@ -347,6 +347,7 @@ async def test_schedule_apply_raises_when_device_rejects_write(
     assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
         "apply failed"
     )
+    assert 2 not in cluster._sonoff_trvzbl_uncertain_schedule_groups
 
 
 async def test_schedule_apply_clears_pending_state_when_send_fails(
@@ -369,6 +370,7 @@ async def test_schedule_apply_clears_pending_state_when_send_fails(
     assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
         "apply failed"
     )
+    assert 2 in cluster._sonoff_trvzbl_uncertain_schedule_groups
 
 
 async def test_schedule_apply_marks_timeout_as_unconfirmed(
@@ -388,6 +390,103 @@ async def test_schedule_apply_marks_timeout_as_unconfirmed(
     assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
         "apply unconfirmed"
     )
+    assert 2 in cluster._sonoff_trvzbl_uncertain_schedule_groups
+
+
+@pytest.mark.parametrize("old_status", [0, 1])
+@pytest.mark.parametrize("readback", ["matching", "mismatch", "missing"])
+async def test_uncertain_schedule_apply_requires_matching_readback(
+    schedule_cluster, monkeypatch, old_status, readback
+):
+    """A delayed ACK cannot confirm a later write after an unconfirmed apply."""
+    cluster = schedule_cluster
+    _mark_editor_loaded(cluster)
+    monkeypatch.setattr(cluster, "schedule_group_raw", mock.AsyncMock())
+    monkeypatch.setattr(trvzbl, "SONOFF_TRVZBL_APPLY_ACK_TIMEOUT_SECONDS", 0)
+    with pytest.raises(TimeoutError):
+        await cluster.schedule_apply()
+    assert 2 in cluster._sonoff_trvzbl_uncertain_schedule_groups
+
+    cluster._update_attribute(cluster.AttributeDefs.schedule_editor_day.id, 0x04)
+    cluster._update_attribute(
+        cluster.AttributeDefs.schedule_period_1_temperature.id, 2100
+    )
+    cluster._sonoff_trvzbl_editor_loaded_key = (2, 0x04)
+    cluster._sonoff_trvzbl_editor_dirty = True
+    monkeypatch.setattr(
+        trvzbl,
+        "SONOFF_TRVZBL_APPLY_ACK_TIMEOUT_SECONDS",
+        0 if readback == "missing" else 10,
+    )
+    write_started = asyncio.Event()
+    release_write = asyncio.Event()
+    read_started = asyncio.Event()
+    release_read = asyncio.Event()
+
+    async def send(*, data, expect_reply):
+        if data[1] == 1:
+            write_started.set()
+            await release_write.wait()
+        else:
+            assert data == bytes.fromhex("01 00 02")
+            read_started.set()
+            await release_read.wait()
+
+    monkeypatch.setattr(cluster, "schedule_group_raw", send)
+    task = asyncio.create_task(cluster.schedule_apply())
+    try:
+        await asyncio.wait_for(write_started.wait(), timeout=1)
+        _dispatch_schedule_response(cluster, bytes((1, 1, 2, old_status)))
+        _dispatch_schedule_response(
+            cluster, bytes.fromhex("01 00 02 01 04 01 00 00 34 08")
+        )
+        assert cluster._sonoff_trvzbl_editor_dirty
+        assert (2, 0x04) not in cluster._sonoff_trvzbl_schedule_cache
+        assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+            "apply sent"
+        )
+
+        release_write.set()
+        await asyncio.wait_for(read_started.wait(), timeout=1)
+        _dispatch_schedule_response(
+            cluster, bytes.fromhex("01 00 02 01 02 01 00 00 34 08")
+        )
+        _dispatch_schedule_response(
+            cluster, bytes.fromhex("01 00 01 01 04 01 00 00 34 08")
+        )
+        assert not cluster._sonoff_trvzbl_pending_apply["future"].done()
+        if readback != "missing":
+            temperature = "34 08" if readback == "matching" else "d0 07"
+            padding = " 00 00 34 08" if readback == "matching" else ""
+            count = "02" if readback == "matching" else "01"
+            _dispatch_schedule_response(
+                cluster,
+                bytes.fromhex(f"01 00 02 {count} 04 01 00 00 {temperature}{padding}"),
+            )
+        release_read.set()
+
+        if readback == "matching":
+            await task
+            assert 2 not in cluster._sonoff_trvzbl_uncertain_schedule_groups
+            assert not cluster._sonoff_trvzbl_editor_dirty
+            assert (
+                cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR)
+                == "applied"
+            )
+            assert (2, 0x04) in cluster._sonoff_trvzbl_schedule_cache
+        else:
+            with pytest.raises(TimeoutError if readback == "missing" else ValueError):
+                await task
+            assert 2 in cluster._sonoff_trvzbl_uncertain_schedule_groups
+            assert cluster._sonoff_trvzbl_editor_dirty
+            assert (
+                cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR)
+                == "apply unconfirmed"
+            )
+            assert (2, 0x04) not in cluster._sonoff_trvzbl_schedule_cache
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 async def test_schedule_apply_marks_cancellation_as_unconfirmed(
@@ -411,6 +510,7 @@ async def test_schedule_apply_marks_cancellation_as_unconfirmed(
     assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
         "apply unconfirmed"
     )
+    assert 2 in cluster._sonoff_trvzbl_uncertain_schedule_groups
 
 
 async def test_schedule_fetch_sends_selected_group_and_tracks_editor_revision(

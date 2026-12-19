@@ -74,6 +74,21 @@ def test_linkage_decoders(decoder, item_type, other_type):
     included = f"02 01 00 {other_type} 01 aa {item_type} 03 01 d0 07"
     assert decoder(bytes.fromhex(included)) == (True, 2000)
 
+    for frame, expected in (
+        (f"02 01 00 {item_type} 03 01 d0 07 {other_type}", (True, 2000)),
+        (
+            f"02 01 00 {item_type} 03 01 d0 07 {item_type} 03 01 f4 01",
+            (True, 2000),
+        ),
+        (
+            f"02 01 00 {item_type} 03 04 d0 07 {item_type} 03 01 f4 01",
+            (None, None),
+        ),
+        (f"02 01 00 {item_type} 01 aa {item_type} 03 01 f4 01", (True, 500)),
+        (f"02 01 00 {other_type} ff 00 {item_type} 03 01 f4 01", (None, None)),
+    ):
+        assert decoder(bytes.fromhex(frame)) == expected, frame
+
     for frame in (
         "",
         "00 01 00",

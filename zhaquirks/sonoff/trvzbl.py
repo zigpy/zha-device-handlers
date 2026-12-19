@@ -103,22 +103,47 @@ def _sonoff_trvzbl_merge_write_results(*result_groups):
     ]
 
 
-def _sonoff_trvzbl_pop(attributes, attr_def):
-    """Pop an attribute given by name or id; return (found, value)."""
+def _sonoff_trvzbl_normalize_write_attributes(cluster, attributes, manufacturer):
+    """Resolve keys for local handling while retaining the original write keys."""
 
-    for key in (attr_def.name, attr_def.id):
+    normalized = {}
+    original_keys = {}
+    manufacturer_mismatches = {}
+    for key, value in attributes.items():
+        try:
+            attr_def = cluster.find_attribute(key, manufacturer_code=manufacturer)
+        except KeyError as exc:
+            # Local attributes are also handled when a numeric ID does not match
+            # the supplied manufacturer; physical keys are still forwarded unchanged.
+            attr_def = cluster.find_attribute(key)
+            manufacturer_mismatches[attr_def] = exc
+        if attr_def in normalized:
+            raise ValueError(f"Cannot write the same attribute twice: {attr_def}")
+        normalized[attr_def] = value
+        original_keys[attr_def] = key
+    return normalized, original_keys, manufacturer_mismatches
+
+
+def _sonoff_trvzbl_pop(attributes, attr_def):
+    """Pop a normalized attribute given by name, id or definition."""
+
+    found, value = _sonoff_trvzbl_peek(attributes, attr_def)
+    if not found:
+        return False, None
+    for key in (attr_def.name, attr_def.id, attr_def):
         if key in attributes:
-            return True, attributes.pop(key)
-    return False, None
+            attributes.pop(key)
+            break
+    return True, value
 
 
 def _sonoff_trvzbl_peek(attributes, attr_def):
-    """Look up an attribute given by name or id without removing it."""
+    """Look up a normalized attribute given by name, id or definition."""
 
-    for key in (attr_def.name, attr_def.id):
-        if key in attributes:
-            return True, attributes[key]
-    return False, None
+    keys = [key for key in (attr_def.name, attr_def.id, attr_def) if key in attributes]
+    if len(keys) > 1:
+        raise ValueError(f"Cannot write the same attribute twice: {attr_def}")
+    return (True, attributes[keys[0]]) if keys else (False, None)
 
 
 def _sonoff_trvzbl_mode_in(value, modes) -> bool:
@@ -182,10 +207,10 @@ class Uint8ArrayPayload(bytes):
         )
 
 
-def _sonoff_trvzbl_decode_panel_linkage(
-    value: Any,
+def _sonoff_trvzbl_decode_linkage(
+    value: Any, item_type: int
 ) -> tuple[bool | None, int | None]:
-    """Decode the optional `0x601E:T=0x02` target-temperature linkage TLV."""
+    """Decode a temperature linkage item from a `0x601E` TLV."""
 
     raw = bytes(Uint8ArrayPayload(value))
     if len(raw) < 3 or raw[0] == 0 or raw[1] == 0 or raw[2] >= raw[1]:
@@ -202,20 +227,28 @@ def _sonoff_trvzbl_decode_panel_linkage(
         if len(raw) - offset < value_len:
             return None, None
 
-        if linkage_type == 0x02 and value_len == 3:
+        if linkage_type == item_type and value_len == 3:
             bind_state = raw[offset]
             if bind_state > 0x03:
                 return None, None
-            target_x100 = int.from_bytes(
+            temperature_x100 = int.from_bytes(
                 raw[offset + 1 : offset + 3], "little", signed=True
             )
             return bind_state != 0x00, (
-                target_x100 if bind_state in (0x01, 0x03) else None
+                temperature_x100 if bind_state in (0x01, 0x03) else None
             )
 
         offset += value_len
 
     return None, None
+
+
+def _sonoff_trvzbl_decode_panel_linkage(
+    value: Any,
+) -> tuple[bool | None, int | None]:
+    """Decode the optional `0x601E:T=0x02` target-temperature linkage TLV."""
+
+    return _sonoff_trvzbl_decode_linkage(value, 0x02)
 
 
 def _sonoff_trvzbl_encode_panel_linkage(
@@ -267,34 +300,7 @@ def _sonoff_trvzbl_decode_remote_temperature(
 ) -> tuple[bool | None, int | None]:
     """Decode the optional `0x601E:T=0x01` remote-temperature TLV."""
 
-    raw = bytes(Uint8ArrayPayload(value))
-    if len(raw) < 3 or raw[0] == 0 or raw[1] == 0 or raw[2] >= raw[1]:
-        return None, None
-
-    offset = 3
-    for _ in range(raw[0]):
-        if len(raw) - offset < 2:
-            return None, None
-        linkage_type = raw[offset]
-        value_len = raw[offset + 1]
-        offset += 2
-        if len(raw) - offset < value_len:
-            return None, None
-
-        if linkage_type == 0x01 and value_len == 3:
-            bind_state = raw[offset]
-            if bind_state > 0x03:
-                return None, None
-            temperature_x100 = int.from_bytes(
-                raw[offset + 1 : offset + 3], "little", signed=True
-            )
-            return bind_state != 0x00, (
-                temperature_x100 if bind_state in (0x01, 0x03) else None
-            )
-
-        offset += value_len
-
-    return None, None
+    return _sonoff_trvzbl_decode_linkage(value, 0x01)
 
 
 class SonoffScreenDirection(t.enum8):
@@ -596,6 +602,26 @@ SONOFF_TRVZBL_SCHEDULE_EDITOR_PERIOD_TEMP_ATTRS = {
     index: 0xF030 + index - 1
     for index in range(1, SONOFF_TRVZBL_SCHEDULE_EDITOR_MAX_PERIODS + 1)
 }
+_SONOFF_TRVZBL_LOCAL_ATTRIBUTE_IDS = frozenset(
+    {
+        SONOFF_TRVZBL_PANEL_LINKAGE_ENABLED_ATTR,
+        SONOFF_TRVZBL_PANEL_LINKAGE_TARGET_TEMPERATURE_ATTR,
+        SONOFF_TRVZBL_EXTERNAL_TEMPERATURE_INPUT_ATTR,
+        SONOFF_TRVZBL_EXTERNAL_TEMPERATURE_SENSOR_ATTR,
+        SONOFF_TRVZBL_SCHEDULE_STATUS_ATTR,
+        SONOFF_TRVZBL_SCHEDULE_EDITOR_GROUP_ATTR,
+        SONOFF_TRVZBL_SCHEDULE_EDITOR_DAY_ATTR,
+        SONOFF_TRVZBL_SCHEDULE_EDITOR_PERIOD_COUNT_ATTR,
+        SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR,
+        SONOFF_TRVZBL_TEMPORARY_MODE_EDITOR_MODE_ATTR,
+        SONOFF_TRVZBL_TEMPORARY_MODE_EDITOR_DURATION_ATTR,
+        SONOFF_TRVZBL_TEMPORARY_MODE_EDITOR_TARGET_TEMPERATURE_ATTR,
+        SONOFF_TRVZBL_TEMPORARY_MODE_EDITOR_APPLY_STATUS_ATTR,
+        *SONOFF_TRVZBL_SCHEDULE_ATTR_BY_DAY.values(),
+        *SONOFF_TRVZBL_SCHEDULE_EDITOR_PERIOD_TIME_ATTRS.values(),
+        *SONOFF_TRVZBL_SCHEDULE_EDITOR_PERIOD_TEMP_ATTRS.values(),
+    }
+)
 
 
 SONOFF_TRVZBL_SCHEDULE_EDITOR_DEFAULTS = {
@@ -1350,33 +1376,13 @@ async def _sonoff_trvzbl_read_attribute_once(cluster_ref, attr_name, label, atte
     return False
 
 
-async def _sonoff_trvzbl_read_later(
-    cluster_ref, attr_name, label, delay=60, attempts=3
-):
-    """Read an attribute after join/startup because the device may not report it."""
-
-    for attempt in range(1, attempts + 1):
-        await asyncio.sleep(delay)
-        result = await _sonoff_trvzbl_read_attribute_once(
-            cluster_ref, attr_name, label, attempt
-        )
-        if result is None or result is _SONOFF_TRVZBL_CONTROLLER_UNAVAILABLE or result:
-            return
-
-    LOGGER.warning(
-        "TRV-ZBL %s read failed after %s attempts; keeping current value",
-        label,
-        attempts,
-    )
-
-
-async def _sonoff_trvzbl_device_work_mode_read_coordinator(cluster_ref, state):
-    """Coordinate ordinary and priority device-work-mode reads without overlap."""
+async def _sonoff_trvzbl_read_coordinator(cluster_ref, state):
+    """Coordinate delayed and priority reads without overlap."""
 
     attempts = 0
     attempts_write_generation = state["priority_write_generation"]
-    label = "device work mode"
-    attr_name = CustomSonoffCluster.AttributeDefs.device_work_mode.name
+    label = state["label"]
+    attr_name = state["attr_name"]
 
     try:
         while True:
@@ -1476,6 +1482,7 @@ async def _sonoff_trvzbl_device_work_mode_read_coordinator(cluster_ref, state):
 
                 if final_read:
                     state["due_at"] = now + state["retry_delay"]
+                    state["next_bounded_read_at"] = state["due_at"]
                     continue
 
                 state["next_bounded_read_at"] = (
@@ -1508,8 +1515,13 @@ async def _sonoff_trvzbl_device_work_mode_read_coordinator(cluster_ref, state):
     finally:
         cluster = cluster_ref()
         if cluster is not None:
-            if cluster._sonoff_trvzbl_device_work_mode_read_state is state:
-                cluster._sonoff_trvzbl_device_work_mode_read_state = None
+            state_attr = (
+                "_sonoff_trvzbl_device_work_mode_read_state"
+                if label == "device work mode"
+                else "_sonoff_trvzbl_temporary_mode_read_state"
+            )
+            if getattr(cluster, state_attr) is state:
+                setattr(cluster, state_attr, None)
             task = asyncio.current_task()
             if cluster._sonoff_trvzbl_read_tasks.get(label) is task:
                 cluster._sonoff_trvzbl_read_tasks.pop(label, None)
@@ -1596,14 +1608,15 @@ class SonoffThermostat(CustomCluster, Thermostat):
     async def write_attributes(self, attributes, manufacturer=None, **kwargs):
         """Block HA target-temperature writes while device is in Boost mode."""
 
+        normalized, _, manufacturer_mismatches = (
+            _sonoff_trvzbl_normalize_write_attributes(self, attributes, manufacturer)
+        )
+        if manufacturer_mismatches:
+            raise next(iter(manufacturer_mismatches.values()))
         setpoint_attr = self.AttributeDefs.occupied_heating_setpoint
         system_mode_attr = self.AttributeDefs.system_mode
-        touches_setpoint = (
-            setpoint_attr.name in attributes or setpoint_attr.id in attributes
-        )
-        touches_system_mode = (
-            system_mode_attr.name in attributes or system_mode_attr.id in attributes
-        )
+        touches_setpoint, _ = _sonoff_trvzbl_peek(normalized, setpoint_attr)
+        touches_system_mode, _ = _sonoff_trvzbl_peek(normalized, system_mode_attr)
         if touches_setpoint:
             boost_active = await self._is_boost_mode_active()
             if boost_active is True:
@@ -1643,6 +1656,7 @@ class CustomSonoffCluster(CustomCluster):
         self._sonoff_trvzbl_read_tasks = {}
         self._sonoff_trvzbl_last_read_scheduled = {}
         self._sonoff_trvzbl_device_work_mode_read_state = None
+        self._sonoff_trvzbl_temporary_mode_read_state = None
 
         self._sonoff_trvzbl_op_lock = asyncio.Lock()
 
@@ -1652,6 +1666,7 @@ class CustomSonoffCluster(CustomCluster):
         self._sonoff_trvzbl_temporary_mode_editor_dirty = False
 
         self._sonoff_trvzbl_schedule_cache = {}
+        self._sonoff_trvzbl_uncertain_schedule_groups = set()
         self._sonoff_trvzbl_editor_loaded_key = None
         self._sonoff_trvzbl_editor_dirty = False
         self._sonoff_trvzbl_editor_revision = 0
@@ -1783,6 +1798,7 @@ class CustomSonoffCluster(CustomCluster):
         self._sonoff_trvzbl_tasks.clear()
         self._sonoff_trvzbl_read_tasks.clear()
         self._sonoff_trvzbl_device_work_mode_read_state = None
+        self._sonoff_trvzbl_temporary_mode_read_state = None
 
     def _sonoff_trvzbl_schedule_read(
         self, kind, attr_def, delay, min_interval=0.0, priority=False
@@ -1791,8 +1807,12 @@ class CustomSonoffCluster(CustomCluster):
 
         task = self._sonoff_trvzbl_read_tasks.get(kind)
         if task is not None and not task.done():
-            state = self._sonoff_trvzbl_device_work_mode_read_state
-            if kind == "device work mode" and priority and state is not None:
+            state = (
+                self._sonoff_trvzbl_device_work_mode_read_state
+                if kind == "device work mode"
+                else self._sonoff_trvzbl_temporary_mode_read_state
+            )
+            if priority and state is not None:
                 now = time.monotonic()
                 if not state["priority"]:
                     state["priority"] = True
@@ -1805,6 +1825,8 @@ class CustomSonoffCluster(CustomCluster):
                 state["last_priority_write_at"] = now
                 state["priority_write_generation"] += 1
                 if not state["read_in_progress"]:
+                    if state["next_bounded_read_at"] < now and state["due_at"] > now:
+                        state["next_bounded_read_at"] = state["due_at"]
                     state["due_at"] = min(
                         state["due_at"],
                         state["next_bounded_read_at"],
@@ -1819,25 +1841,19 @@ class CustomSonoffCluster(CustomCluster):
         if not priority and last is not None and now - last < min_interval:
             return
 
-        if kind == "device work mode":
-            state = {
-                "wake_event": asyncio.Event(),
-                "due_at": now + delay,
-                "retry_delay": delay,
-                "priority": priority,
-                "last_priority_write_at": now if priority else None,
-                "priority_write_generation": 1 if priority else 0,
-                "next_bounded_read_at": now + delay if priority else None,
-                "read_in_progress": False,
-            }
-            coroutine = _sonoff_trvzbl_device_work_mode_read_coordinator(
-                weakref.ref(self), state
-            )
-        else:
-            state = None
-            coroutine = _sonoff_trvzbl_read_later(
-                weakref.ref(self), attr_def.name, kind, delay
-            )
+        state = {
+            "label": kind,
+            "attr_name": attr_def.name,
+            "wake_event": asyncio.Event(),
+            "due_at": now + delay,
+            "retry_delay": delay,
+            "priority": priority,
+            "last_priority_write_at": now if priority else None,
+            "priority_write_generation": 1 if priority else 0,
+            "next_bounded_read_at": now + delay if priority else None,
+            "read_in_progress": False,
+        }
+        coroutine = _sonoff_trvzbl_read_coordinator(weakref.ref(self), state)
 
         task = self._sonoff_trvzbl_start_task(coroutine)
         if task is not None:
@@ -1845,8 +1861,12 @@ class CustomSonoffCluster(CustomCluster):
             self._sonoff_trvzbl_last_read_scheduled[kind] = now
             if kind == "device work mode":
                 self._sonoff_trvzbl_device_work_mode_read_state = state
+            else:
+                self._sonoff_trvzbl_temporary_mode_read_state = state
 
-    def _sonoff_trvzbl_schedule_temporary_mode_read(self, delay=60, min_interval=0.0):
+    def _sonoff_trvzbl_schedule_temporary_mode_read(
+        self, delay=60, min_interval=0.0, priority=False
+    ):
         """Schedule a delayed read of the current temporary mode."""
 
         self._sonoff_trvzbl_schedule_read(
@@ -1854,6 +1874,7 @@ class CustomSonoffCluster(CustomCluster):
             self.AttributeDefs.temporary_mode,
             delay,
             min_interval,
+            priority,
         )
 
     def _sonoff_trvzbl_schedule_device_work_mode_read(
@@ -1912,8 +1933,8 @@ class CustomSonoffCluster(CustomCluster):
         """End temporary mode after a standard setpoint write outside Boost."""
 
         self._sonoff_trvzbl_pre_temporary_state = None
-        self._sonoff_trvzbl_schedule_temporary_mode_read(delay=5)
-        self._sonoff_trvzbl_schedule_device_work_mode_read(delay=5)
+        self._sonoff_trvzbl_schedule_temporary_mode_read(delay=5, priority=True)
+        self._sonoff_trvzbl_schedule_device_work_mode_read(delay=5, priority=True)
 
     async def _sonoff_trvzbl_raw_write(
         self, attributes, what, manufacturer=None, **kwargs
@@ -2356,20 +2377,29 @@ class CustomSonoffCluster(CustomCluster):
                 _sonoff_trvzbl_build_editor_payload(self)
             )
             ack = asyncio.get_running_loop().create_future()
-            self._sonoff_trvzbl_pending_apply = {
+            pending = {
                 "active_num": active_num,
                 "day_of_week": day_of_week,
                 "transitions": transitions,
                 "future": ack,
+                "verify": active_num in self._sonoff_trvzbl_uncertain_schedule_groups,
+                "readback_requested": False,
             }
+            self._sonoff_trvzbl_pending_apply = pending
             self._update_attribute(
                 SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR, "apply sent"
             )
             try:
                 await self.schedule_group_raw(data=payload, expect_reply=expect_reply)
+                if pending["verify"]:
+                    pending["readback_requested"] = True
+                    await self.schedule_group_raw(
+                        data=bytes((0x01, 0x00, active_num)), expect_reply=False
+                    )
             except asyncio.CancelledError:
                 if not ack.done():
                     self._sonoff_trvzbl_pending_apply = None
+                    self._sonoff_trvzbl_uncertain_schedule_groups.add(active_num)
                     _sonoff_trvzbl_invalidate_group(self, active_num)
                     self._update_attribute(
                         SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR,
@@ -2379,9 +2409,11 @@ class CustomSonoffCluster(CustomCluster):
             except Exception:
                 if not ack.done():
                     self._sonoff_trvzbl_pending_apply = None
+                    self._sonoff_trvzbl_uncertain_schedule_groups.add(active_num)
                     _sonoff_trvzbl_invalidate_group(self, active_num)
                     self._update_attribute(
-                        SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR, "apply failed"
+                        SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR,
+                        "apply unconfirmed" if pending["verify"] else "apply failed",
                     )
                 raise
             LOGGER.info(
@@ -2398,11 +2430,14 @@ class CustomSonoffCluster(CustomCluster):
                 )
             except (TimeoutError, asyncio.CancelledError):
                 self._sonoff_trvzbl_pending_apply = None
+                self._sonoff_trvzbl_uncertain_schedule_groups.add(active_num)
                 _sonoff_trvzbl_invalidate_group(self, active_num)
                 self._update_attribute(
                     SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR, "apply unconfirmed"
                 )
                 raise
+            if status is None:
+                raise ValueError("schedule readback does not match the requested write")
             if status != 0x00:
                 raise ValueError("the device rejected the weekly schedule write")
 
@@ -2748,25 +2783,6 @@ class CustomSonoffCluster(CustomCluster):
     ):
         """Return local virtual attributes from cache instead of reading the device."""
 
-        local_attr_ids = {
-            SONOFF_TRVZBL_PANEL_LINKAGE_ENABLED_ATTR,
-            SONOFF_TRVZBL_PANEL_LINKAGE_TARGET_TEMPERATURE_ATTR,
-            SONOFF_TRVZBL_EXTERNAL_TEMPERATURE_INPUT_ATTR,
-            SONOFF_TRVZBL_EXTERNAL_TEMPERATURE_SENSOR_ATTR,
-            SONOFF_TRVZBL_SCHEDULE_STATUS_ATTR,
-            SONOFF_TRVZBL_SCHEDULE_EDITOR_GROUP_ATTR,
-            SONOFF_TRVZBL_SCHEDULE_EDITOR_DAY_ATTR,
-            SONOFF_TRVZBL_SCHEDULE_EDITOR_PERIOD_COUNT_ATTR,
-            SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR,
-            SONOFF_TRVZBL_TEMPORARY_MODE_EDITOR_MODE_ATTR,
-            SONOFF_TRVZBL_TEMPORARY_MODE_EDITOR_DURATION_ATTR,
-            SONOFF_TRVZBL_TEMPORARY_MODE_EDITOR_TARGET_TEMPERATURE_ATTR,
-            SONOFF_TRVZBL_TEMPORARY_MODE_EDITOR_APPLY_STATUS_ATTR,
-            *SONOFF_TRVZBL_SCHEDULE_ATTR_BY_DAY.values(),
-            *SONOFF_TRVZBL_SCHEDULE_EDITOR_PERIOD_TIME_ATTRS.values(),
-            *SONOFF_TRVZBL_SCHEDULE_EDITOR_PERIOD_TEMP_ATTRS.values(),
-        }
-
         success = {}
         failure = {}
         remaining = []
@@ -2783,7 +2799,7 @@ class CustomSonoffCluster(CustomCluster):
                 )
             seen.add(attr_def)
             attrid = attr_def.id
-            if attrid in local_attr_ids:
+            if attrid in _SONOFF_TRVZBL_LOCAL_ATTRIBUTE_IDS:
                 default = (
                     False
                     if attrid
@@ -2836,7 +2852,25 @@ class CustomSonoffCluster(CustomCluster):
     ):
         """Apply virtual editor writes and forward device-backed attributes."""
         defs = self.AttributeDefs
-        remaining_attributes = dict(attributes)
+        (
+            remaining_attributes,
+            original_keys,
+            manufacturer_mismatches,
+        ) = _sonoff_trvzbl_normalize_write_attributes(self, attributes, manufacturer)
+        for attr_def, error in manufacturer_mismatches.items():
+            if attr_def.id in _SONOFF_TRVZBL_LOCAL_ATTRIBUTE_IDS:
+                continue
+            if attr_def == defs.temporary_mode and int(
+                remaining_attributes[attr_def]
+            ) == int(SonoffTemporaryMode.None_):
+                continue
+            raise error
+        for attr_def in remaining_attributes:
+            if (
+                attr_def.id in _SONOFF_TRVZBL_LOCAL_ATTRIBUTE_IDS
+                and not attr_def.access & foundation.ZCLAttributeAccess.Write
+            ):
+                raise ValueError(f"{attr_def.name} is a read-only local attribute")
         results = []
 
         found_mode, written_temporary_mode = _sonoff_trvzbl_peek(
@@ -3044,12 +3078,20 @@ class CustomSonoffCluster(CustomCluster):
             self._update_attribute(defs.temporary_mode.id, SonoffTemporaryMode.None_)
 
         if remaining_attributes:
+            for attr_def in remaining_attributes:
+                if attr_def.id in _SONOFF_TRVZBL_LOCAL_ATTRIBUTE_IDS:
+                    raise ValueError(f"Unhandled local attribute: {attr_def.name}")
             found_raw, raw_linkage_value = _sonoff_trvzbl_peek(
                 remaining_attributes, defs.remote_attribute_linkage
             )
 
             write_result = await super().write_attributes(
-                remaining_attributes, manufacturer=manufacturer, **kwargs
+                {
+                    original_keys[attr_def]: value
+                    for attr_def, value in remaining_attributes.items()
+                },
+                manufacturer=manufacturer,
+                **kwargs,
             )
             if found_raw and _sonoff_trvzbl_write_succeeded(write_result):
                 self._update_attribute(
@@ -3077,6 +3119,8 @@ class CustomSonoffCluster(CustomCluster):
                 pending = self._sonoff_trvzbl_pending_apply
                 if pending is None or pending["active_num"] != schedule["active_num"]:
                     LOGGER.debug("TRV-ZBL unmatched schedule write response ignored")
+                elif pending["verify"]:
+                    LOGGER.debug("TRV-ZBL ambiguous schedule write response ignored")
                 else:
                     self._sonoff_trvzbl_pending_apply = None
                     if schedule["status"] == 0x00:
@@ -3112,6 +3156,46 @@ class CustomSonoffCluster(CustomCluster):
                     schedule["raw"],
                 )
             else:
+                apply = self._sonoff_trvzbl_pending_apply
+                if (
+                    apply is not None
+                    and apply["verify"]
+                    and schedule["active_num"] == apply["active_num"]
+                    and schedule["day_of_week"] & apply["day_of_week"]
+                ):
+                    if not apply["readback_requested"]:
+                        return None
+                    transitions = list(schedule["editor_transitions"])
+                    while (
+                        len(transitions) > len(apply["transitions"])
+                        and len(transitions) > 1
+                        and transitions[-1] == transitions[-2]
+                    ):
+                        transitions.pop()
+                    matched = transitions == apply["transitions"]
+                    self._sonoff_trvzbl_pending_apply = None
+                    if matched:
+                        _sonoff_trvzbl_cache_schedule(self, schedule)
+                        for (
+                            day_bit,
+                            attrid,
+                        ) in SONOFF_TRVZBL_SCHEDULE_ATTR_BY_DAY.items():
+                            if schedule["day_of_week"] & day_bit:
+                                self._update_attribute(attrid, schedule["schedule"])
+                        self._sonoff_trvzbl_editor_dirty = False
+                        self._sonoff_trvzbl_uncertain_schedule_groups.discard(
+                            apply["active_num"]
+                        )
+                    else:
+                        _sonoff_trvzbl_invalidate_group(self, apply["active_num"])
+                    self._update_attribute(
+                        SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR,
+                        "applied" if matched else "apply unconfirmed",
+                    )
+                    future = apply["future"]
+                    if not future.done():
+                        future.set_result(0 if matched else None)
+                    return None
                 pending = self._sonoff_trvzbl_pending_fetch
                 if (
                     pending is not None
