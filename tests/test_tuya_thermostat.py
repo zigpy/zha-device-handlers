@@ -174,6 +174,18 @@ async def test_tuya_no_mcu_version(zigpy_device_from_v2_quirk):
             19,
             -99,
         ),  # Local temp calibration to -9.9, dp 19
+        (
+            "_TZE204_lzriup1j",
+            b"\t\x13\x02\x00\x06\x69\x01\x00\x01\x01",
+            105,
+            True,
+        ),  # Sound enabled on, dp 105
+        (
+            "_TZE204_lzriup1j",
+            b"\t\x13\x02\x00\x06\x69\x01\x00\x01\x00",
+            105,
+            False,
+        ),  # Sound enabled off, dp 105
     ],
 )
 async def test_handle_get_data_tmcu(
