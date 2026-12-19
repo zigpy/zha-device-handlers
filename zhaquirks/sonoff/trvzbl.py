@@ -1689,13 +1689,13 @@ class CustomSonoffCluster(CustomCluster):
         """Create a tracked task, or return None when no loop is running."""
 
         try:
-            loop = asyncio.get_running_loop()
+            asyncio.get_running_loop()
         except RuntimeError:
             coro.close()
             LOGGER.debug("TRV-ZBL background read not scheduled: no running loop")
             return None
 
-        task = loop.create_task(coro)
+        task = self.endpoint.device.create_task(coro)
         self._sonoff_trvzbl_tasks.add(task)
         task.add_done_callback(self._sonoff_trvzbl_tasks.discard)
         return task

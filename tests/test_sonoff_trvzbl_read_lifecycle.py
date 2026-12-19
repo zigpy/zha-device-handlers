@@ -222,6 +222,37 @@ def test_start_task_closes_coroutine_without_running_loop(monkeypatch):
     assert coroutine.cr_frame is None
 
 
+async def test_device_removal_cancels_both_startup_reads(zigpy_device_from_v2_quirk):
+    """Cancel both delayed startup reads when the zigpy device is removed."""
+    device = zigpy_device_from_v2_quirk(
+        "SONOFF",
+        "TRV-ZBL",
+        cluster_ids={1: {CustomSonoffCluster.cluster_id: ClusterType.Server}},
+    )
+    private = device.endpoints[1].in_clusters[CustomSonoffCluster.cluster_id]
+    tasks = tuple(private._sonoff_trvzbl_tasks)
+
+    try:
+        assert set(private._sonoff_trvzbl_read_tasks) == {
+            "temporary mode",
+            "device work mode",
+        }
+        startup_tasks = tuple(private._sonoff_trvzbl_read_tasks.values())
+        assert len(startup_tasks) == 2
+        await asyncio.sleep(0)
+        assert all(not task.done() for task in startup_tasks)
+
+        device.on_remove()
+
+        assert all(task.cancelling() for task in startup_tasks)
+        await asyncio.gather(*startup_tasks, return_exceptions=True)
+        assert all(task.cancelled() for task in startup_tasks)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
 async def test_start_task_tracks_and_cancels_pending_task(clusters):
     """Track a background task and cancel it during cluster cleanup."""
     private, _ = clusters
