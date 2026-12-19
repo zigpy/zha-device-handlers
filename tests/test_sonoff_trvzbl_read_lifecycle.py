@@ -301,7 +301,8 @@ async def test_priority_work_mode_read_preempts_startup_deadline(clusters, monke
     task = private._sonoff_trvzbl_read_tasks["device work mode"]
     state = private._sonoff_trvzbl_device_work_mode_read_state
     clock = [100.0]
-    monkeypatch.setattr(trvzbl.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(trvzbl, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    state["due_at"] = clock[0] + 60
     read_started = asyncio.Event()
     reads = []
 
@@ -378,7 +379,8 @@ async def test_priority_work_mode_reads_are_bounded_and_follow_final_write(
     state = private._sonoff_trvzbl_device_work_mode_read_state
     task = private._sonoff_trvzbl_read_tasks["device work mode"]
     clock = [100.0]
-    monkeypatch.setattr(trvzbl.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(trvzbl, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    state["due_at"] = clock[0] + 60
     read_events = [asyncio.Event() for _ in range(4)]
     reads = []
 
@@ -468,6 +470,72 @@ async def test_controller_exception_keeps_pending_priority_work_mode_read(
         ((PRIVATE.device_work_mode.name,), False),
         ((PRIVATE.device_work_mode.name,), False),
     ]
+    assert private._sonoff_trvzbl_device_work_mode_read_state is None
+
+
+async def test_controller_retry_resets_after_new_system_mode_write(
+    clusters, monkeypatch
+):
+    """A new successful mode write gets a fresh delayed retry cycle."""
+    private, thermostat = clusters
+    await _cancel_startup_temporary_mode_read(private)
+    state = private._sonoff_trvzbl_device_work_mode_read_state
+    task = private._sonoff_trvzbl_read_tasks["device work mode"]
+    clock = [100.0]
+    monkeypatch.setattr(trvzbl, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    read_events = [asyncio.Event() for _ in range(4)]
+    read_times = []
+
+    async def read_attributes(attributes, *, allow_cache):
+        read_times.append(clock[0])
+        read_events[len(read_times) - 1].set()
+        raise ControllerException("controller stopped")
+
+    monkeypatch.setattr(private, "read_attributes", read_attributes)
+    state["due_at"] = clock[0] + 60
+    private._sonoff_trvzbl_schedule_device_work_mode_read(delay=5, priority=True)
+
+    clock[0] = 105.0
+    state["wake_event"].set()
+    await asyncio.wait_for(read_events[0].wait(), timeout=1)
+    await asyncio.sleep(0)
+
+    assert state["due_at"] == 110.0
+    assert state["next_bounded_read_at"] == 110.0
+
+    with mock.patch.object(
+        zigpy.zcl.Cluster,
+        "write_attributes",
+        autospec=True,
+        return_value=_write_result(),
+    ):
+        result = await thermostat.write_attributes(
+            {THERMOSTAT.system_mode.name: SonoffSystemMode.Auto}
+        )
+
+    assert result[0][0].status == foundation.Status.SUCCESS
+    assert state["due_at"] == 110.0
+    await asyncio.sleep(0)
+    assert read_times == [105.0]
+    assert not task.done()
+
+    for read_index, read_time, next_deadline in (
+        (1, 110.0, 115.0),
+        (2, 115.0, 120.0),
+    ):
+        clock[0] = read_time
+        state["wake_event"].set()
+        await asyncio.wait_for(read_events[read_index].wait(), timeout=1)
+        await asyncio.sleep(0)
+        assert state["due_at"] == next_deadline
+        assert not task.done()
+
+    clock[0] = 120.0
+    state["wake_event"].set()
+    await asyncio.wait_for(read_events[3].wait(), timeout=1)
+    await task
+
+    assert read_times == [105.0, 110.0, 115.0, 120.0]
     assert private._sonoff_trvzbl_device_work_mode_read_state is None
 
 

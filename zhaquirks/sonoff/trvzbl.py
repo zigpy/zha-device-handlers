@@ -1306,11 +1306,19 @@ async def _sonoff_trvzbl_device_work_mode_read_coordinator(cluster_ref, state):
     """Coordinate ordinary and priority device-work-mode reads without overlap."""
 
     attempts = 0
+    attempts_write_generation = state["priority_write_generation"]
     label = "device work mode"
     attr_name = CustomSonoffCluster.AttributeDefs.device_work_mode.name
 
     try:
         while True:
+            if (
+                state["priority"]
+                and state["priority_write_generation"] != attempts_write_generation
+            ):
+                attempts = 0
+                attempts_write_generation = state["priority_write_generation"]
+
             state["wake_event"].clear()
             delay = state["due_at"] - time.monotonic()
             if delay > 0:
@@ -1338,12 +1346,17 @@ async def _sonoff_trvzbl_device_work_mode_read_coordinator(cluster_ref, state):
             if result is None:
                 return
 
+            if (
+                state["priority"]
+                and state["priority_write_generation"] != write_generation_at_read_start
+            ):
+                attempts = 0
+                attempts_write_generation = state["priority_write_generation"]
+
             if result is _SONOFF_TRVZBL_CONTROLLER_UNAVAILABLE:
                 if not state["priority"]:
                     return
 
-                if state["priority_write_generation"] != write_generation_at_read_start:
-                    attempts = 0
                 attempts += 1
                 if attempts >= 3:
                     LOGGER.warning(
@@ -1355,10 +1368,14 @@ async def _sonoff_trvzbl_device_work_mode_read_coordinator(cluster_ref, state):
                     return
 
                 now = time.monotonic()
-                state["due_at"] = max(
+                retry_deadline = max(
                     now + state["retry_delay"],
                     state["last_priority_write_at"]
                     + SONOFF_TRVZBL_DEVICE_WORK_MODE_REFRESH_SECONDS,
+                )
+                state["due_at"] = retry_deadline
+                state["next_bounded_read_at"] = max(
+                    state["next_bounded_read_at"], retry_deadline
                 )
                 continue
 
