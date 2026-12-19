@@ -1242,6 +1242,74 @@ def _sonoff_trvzbl_load_cached_schedule(cluster):
         )
 
 
+class _SonoffScheduleEditorPreview:
+    """Stage schedule editor updates without emitting attribute events."""
+
+    def __init__(self, cluster):
+        self._attr_cache = {
+            attrid: cluster._attr_cache.get(attrid, default)
+            for attrid, default in SONOFF_TRVZBL_SCHEDULE_EDITOR_DEFAULTS.items()
+        }
+        self._attr_cache[SONOFF_TRVZBL_SCHEDULE_EDITOR_DAY_ATTR] = (
+            cluster._attr_cache.get(SONOFF_TRVZBL_SCHEDULE_EDITOR_DAY_ATTR)
+        )
+        self._sonoff_trvzbl_schedule_cache = cluster._sonoff_trvzbl_schedule_cache
+        self._sonoff_trvzbl_editor_loaded_key = cluster._sonoff_trvzbl_editor_loaded_key
+        self._sonoff_trvzbl_editor_dirty = cluster._sonoff_trvzbl_editor_dirty
+        self._sonoff_trvzbl_editor_revision = cluster._sonoff_trvzbl_editor_revision
+        self._sonoff_trvzbl_fetch_deadline = cluster._sonoff_trvzbl_fetch_deadline
+        self._sonoff_trvzbl_fetch_editor_revision = (
+            cluster._sonoff_trvzbl_fetch_editor_revision
+        )
+
+    def _update_attribute(self, attrid, value):
+        self._attr_cache[attrid] = value
+
+
+def _sonoff_trvzbl_editor_day(value):
+    """Normalize an editor day in the same way as an ordinary editor write."""
+    default_day = _sonoff_trvzbl_today_schedule_day()
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        return default_day
+    return value if value in SONOFF_TRVZBL_SCHEDULE_DAY_LOOKUP else default_day
+
+
+def _sonoff_trvzbl_validate_editor_write(cluster, attributes, editor_defs):
+    """Validate the final editor state before publishing any part of a write."""
+    defs = cluster.AttributeDefs
+    found_group, group = _sonoff_trvzbl_peek(attributes, defs.schedule_editor_group)
+    changes = [
+        (attr_def, value)
+        for attr_def in editor_defs
+        for found, value in [_sonoff_trvzbl_peek(attributes, attr_def)]
+        if found
+    ]
+    if not any(
+        attr_def.id != SONOFF_TRVZBL_SCHEDULE_EDITOR_DAY_ATTR for attr_def, _ in changes
+    ):
+        return
+
+    preview = _SonoffScheduleEditorPreview(cluster)
+    if found_group:
+        group = _sonoff_trvzbl_uint8(group, "schedule_group")
+        if group not in SONOFF_TRVZBL_SCHEDULE_GROUP_VALUES:
+            raise ValueError("schedule_group must be 0, 1 or 2")
+        preview._update_attribute(SONOFF_TRVZBL_SCHEDULE_EDITOR_GROUP_ATTR, group)
+        _sonoff_trvzbl_load_cached_schedule(preview)
+
+    for attr_def, value in changes:
+        if attr_def.id == SONOFF_TRVZBL_SCHEDULE_EDITOR_DAY_ATTR:
+            value = _sonoff_trvzbl_editor_day(value)
+            preview._update_attribute(attr_def.id, value)
+            _sonoff_trvzbl_load_cached_schedule(preview)
+        else:
+            preview._update_attribute(attr_def.id, value)
+
+    _sonoff_trvzbl_validate_schedule_times(preview)
+
+
 async def _sonoff_trvzbl_read_attribute_once(cluster_ref, attr_name, label, attempt):
     """Read one uncached attribute, returning None when the read should stop."""
 
@@ -1589,6 +1657,7 @@ class CustomSonoffCluster(CustomCluster):
         self._sonoff_trvzbl_editor_revision = 0
         self._sonoff_trvzbl_fetch_editor_revision = None
         self._sonoff_trvzbl_fetch_deadline = 0.0
+        self._sonoff_trvzbl_pending_fetch = None
         self._sonoff_trvzbl_pending_apply = None
 
         for attrid, value in SONOFF_TRVZBL_SCHEDULE_EDITOR_DEFAULTS.items():
@@ -1638,6 +1707,12 @@ class CustomSonoffCluster(CustomCluster):
             elif mode == int(SonoffTemporaryMode.None_):
                 editor_mode = SonoffTemporaryModeEditor.None_
 
+            if (
+                editor_mode is not None
+                and self._attr_cache.get(SONOFF_TRVZBL_TEMPORARY_MODE_EDITOR_MODE_ATTR)
+                == editor_mode
+            ):
+                self._sonoff_trvzbl_temporary_mode_editor_dirty = False
             if (
                 editor_mode is not None
                 and not self._sonoff_trvzbl_temporary_mode_editor_dirty
@@ -2287,25 +2362,28 @@ class CustomSonoffCluster(CustomCluster):
                 "transitions": transitions,
                 "future": ack,
             }
-            try:
-                await self.schedule_group_raw(data=payload, expect_reply=expect_reply)
-            except asyncio.CancelledError:
-                self._sonoff_trvzbl_pending_apply = None
-                _sonoff_trvzbl_invalidate_group(self, active_num)
-                self._update_attribute(
-                    SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR, "apply unconfirmed"
-                )
-                raise
-            except Exception:
-                self._sonoff_trvzbl_pending_apply = None
-                _sonoff_trvzbl_invalidate_group(self, active_num)
-                self._update_attribute(
-                    SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR, "apply failed"
-                )
-                raise
             self._update_attribute(
                 SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR, "apply sent"
             )
+            try:
+                await self.schedule_group_raw(data=payload, expect_reply=expect_reply)
+            except asyncio.CancelledError:
+                if not ack.done():
+                    self._sonoff_trvzbl_pending_apply = None
+                    _sonoff_trvzbl_invalidate_group(self, active_num)
+                    self._update_attribute(
+                        SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR,
+                        "apply unconfirmed",
+                    )
+                raise
+            except Exception:
+                if not ack.done():
+                    self._sonoff_trvzbl_pending_apply = None
+                    _sonoff_trvzbl_invalidate_group(self, active_num)
+                    self._update_attribute(
+                        SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR, "apply failed"
+                    )
+                raise
             LOGGER.info(
                 "TRV-ZBL schedule editor apply: active=%s day=0x%02x "
                 "transitions=%s payload=%s",
@@ -2348,15 +2426,36 @@ class CustomSonoffCluster(CustomCluster):
             self._sonoff_trvzbl_fetch_deadline = (
                 time.monotonic() + SONOFF_TRVZBL_FETCH_WINDOW_SECONDS
             )
-            try:
-                await self.schedule_group_raw(data=payload, expect_reply=expect_reply)
-            except Exception:
-                self._sonoff_trvzbl_fetch_deadline = 0.0
-                self._sonoff_trvzbl_fetch_editor_revision = None
-                raise
+            pending = {
+                "active_num": active_num,
+                "day": selected_day,
+                "completed": False,
+            }
+            self._sonoff_trvzbl_pending_fetch = pending
             self._update_attribute(
                 SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR, "fetch sent"
             )
+            try:
+                await self.schedule_group_raw(data=payload, expect_reply=expect_reply)
+            except asyncio.CancelledError:
+                if not pending["completed"]:
+                    self._sonoff_trvzbl_fetch_deadline = 0.0
+                    self._sonoff_trvzbl_fetch_editor_revision = None
+                    self._update_attribute(
+                        SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR,
+                        "fetch unconfirmed",
+                    )
+                raise
+            except Exception:
+                if not pending["completed"]:
+                    self._sonoff_trvzbl_fetch_deadline = 0.0
+                    self._sonoff_trvzbl_fetch_editor_revision = None
+                    self._update_attribute(
+                        SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR, "fetch failed"
+                    )
+                raise
+            finally:
+                self._sonoff_trvzbl_pending_fetch = None
             LOGGER.info(
                 "TRV-ZBL schedule editor fetch: active=%s selected_day=0x%02x payload=%s",
                 active_num,
@@ -2671,12 +2770,19 @@ class CustomSonoffCluster(CustomCluster):
         success = {}
         failure = {}
         remaining = []
+        seen = set()
         for attr in attributes:
             try:
-                attr_def = self.find_attribute(attr)
+                attr_def = self.find_attribute(attr, manufacturer_code=manufacturer)
             except KeyError:
-                attr_def = None
-            attrid = attr_def.id if attr_def is not None else attr
+                remaining.append(attr)
+                continue
+            if attr_def in seen:
+                raise ValueError(
+                    f"Cannot read the same attribute twice in the same call: {attr_def}"
+                )
+            seen.add(attr_def)
+            attrid = attr_def.id
             if attrid in local_attr_ids:
                 default = (
                     False
@@ -2700,7 +2806,7 @@ class CustomSonoffCluster(CustomCluster):
                     if value not in SONOFF_TRVZBL_SCHEDULE_DAY_LOOKUP:
                         value = default
                     self._update_attribute(attrid, value)
-                success[attr_def.name if attr_def is not None else attrid] = value
+                success[attr] = value
             else:
                 remaining.append(attr)
 
@@ -2778,6 +2884,12 @@ class CustomSonoffCluster(CustomCluster):
                         "while Timer mode is active"
                     )
 
+        editor_defs = [defs.schedule_editor_day, defs.schedule_editor_period_count]
+        for period in range(1, SONOFF_TRVZBL_SCHEDULE_EDITOR_MAX_PERIODS + 1):
+            editor_defs.append(getattr(defs, f"schedule_period_{period}_time"))
+            editor_defs.append(getattr(defs, f"schedule_period_{period}_temperature"))
+        _sonoff_trvzbl_validate_editor_write(self, remaining_attributes, editor_defs)
+
         found, value = _sonoff_trvzbl_pop(
             remaining_attributes, defs.schedule_editor_group
         )
@@ -2818,7 +2930,13 @@ class CustomSonoffCluster(CustomCluster):
             remaining_attributes, defs.external_temperature_sensor
         )
 
-        if found_panel_target:
+        if found_panel_enabled and not bool(written_panel_enabled):
+            results.extend(
+                await self._sonoff_trvzbl_write_panel_linkage(
+                    0x00, manufacturer=manufacturer, **kwargs
+                )
+            )
+        elif found_panel_target:
             results.extend(
                 await self._sonoff_trvzbl_write_panel_linkage(
                     0x01,
@@ -2838,12 +2956,6 @@ class CustomSonoffCluster(CustomCluster):
                         int(target_x100 or 0),
                         manufacturer=manufacturer,
                         **kwargs,
-                    )
-                )
-            else:
-                results.extend(
-                    await self._sonoff_trvzbl_write_panel_linkage(
-                        0x00, manufacturer=manufacturer, **kwargs
                     )
                 )
 
@@ -2886,34 +2998,16 @@ class CustomSonoffCluster(CustomCluster):
                 )
                 self._sonoff_trvzbl_remote_sample_time = time.monotonic()
 
-        editor_defs = [defs.schedule_editor_day, defs.schedule_editor_period_count]
-        for period in range(1, SONOFF_TRVZBL_SCHEDULE_EDITOR_MAX_PERIODS + 1):
-            editor_defs.append(getattr(defs, f"schedule_period_{period}_time"))
-            editor_defs.append(getattr(defs, f"schedule_period_{period}_temperature"))
-
-        time_attr_ids = set(SONOFF_TRVZBL_SCHEDULE_EDITOR_PERIOD_TIME_ATTRS.values())
         for attr_def in editor_defs:
             found, value = _sonoff_trvzbl_pop(remaining_attributes, attr_def)
             if not found:
                 continue
 
             if attr_def.id == SONOFF_TRVZBL_SCHEDULE_EDITOR_DAY_ATTR:
-                default_day = _sonoff_trvzbl_today_schedule_day()
-                try:
-                    value = int(value)
-                except (TypeError, ValueError):
-                    value = default_day
-                if value not in SONOFF_TRVZBL_SCHEDULE_DAY_LOOKUP:
-                    value = default_day
+                value = _sonoff_trvzbl_editor_day(value)
 
             old_value = self._attr_cache.get(attr_def.id)
             self._update_attribute(attr_def.id, value)
-            if attr_def.id in time_attr_ids:
-                try:
-                    _sonoff_trvzbl_validate_schedule_times(self)
-                except ValueError:
-                    self._update_attribute(attr_def.id, old_value)
-                    raise
 
             if old_value != value:
                 self._sonoff_trvzbl_editor_revision += 1
@@ -2931,7 +3025,15 @@ class CustomSonoffCluster(CustomCluster):
             found, value = _sonoff_trvzbl_pop(remaining_attributes, attr_def)
             if found:
                 if attr_def == defs.temporary_mode_editor_mode:
-                    self._sonoff_trvzbl_temporary_mode_editor_dirty = True
+                    device_mode = self._attr_cache.get(defs.temporary_mode.id)
+                    editor_mode = {
+                        SonoffTemporaryMode.Boost: SonoffTemporaryModeEditor.Boost,
+                        SonoffTemporaryMode.Timer: SonoffTemporaryModeEditor.Timer,
+                        SonoffTemporaryMode.None_: SonoffTemporaryModeEditor.None_,
+                    }.get(device_mode)
+                    self._sonoff_trvzbl_temporary_mode_editor_dirty = (
+                        editor_mode is None or value != editor_mode
+                    )
                 self._update_attribute(attr_def.id, value)
 
         found, value = _sonoff_trvzbl_peek(remaining_attributes, defs.temporary_mode)
@@ -3010,6 +3112,13 @@ class CustomSonoffCluster(CustomCluster):
                     schedule["raw"],
                 )
             else:
+                pending = self._sonoff_trvzbl_pending_fetch
+                if (
+                    pending is not None
+                    and schedule["active_num"] == pending["active_num"]
+                    and schedule["day_of_week"] & pending["day"]
+                ):
+                    pending["completed"] = True
                 for day_bit, attrid in SONOFF_TRVZBL_SCHEDULE_ATTR_BY_DAY.items():
                     if schedule["day_of_week"] & day_bit:
                         self._update_attribute(attrid, schedule["schedule"])

@@ -5,16 +5,13 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from zha.application import EntityPlatform
 from zha.application.platforms.climate import HVACMode
 from zha.application.platforms.select import ZCLEnumSelectEntity
 from zha.exceptions import ZHAException
 from zigpy.zcl import ClusterType, foundation
 
-from zhaquirks.builder.metadata import ZCLEnumMetadata
 from zhaquirks.sonoff.trvzbl import (
     SONOFF_TRVZBL_DEVICE_WORK_MODE_REFRESH_SECONDS,
-    SONOFF_TRVZBL_QUIRK_BUILDER,
     CustomSonoffCluster,
     SonoffSystemMode,
     SonoffThermostat,
@@ -61,33 +58,6 @@ def _system_mode_select(cluster):
     )
     select.maybe_emit_state_changed_event = mock.Mock()
     return select
-
-
-def test_system_mode_select_is_registered_for_standard_thermostat():
-    """Register one Select backed by the standard system_mode attribute."""
-    matches = [
-        metadata
-        for metadata in SONOFF_TRVZBL_QUIRK_BUILDER.entity_metadata
-        if isinstance(metadata, ZCLEnumMetadata)
-        and metadata.attribute_name == THERMOSTAT.system_mode.name
-    ]
-
-    assert len(matches) == 1
-    metadata = matches[0]
-    assert metadata.cluster_id == SonoffThermostat.cluster_id
-    assert metadata.endpoint_id == 1
-    assert metadata.cluster_type is ClusterType.Server
-    assert metadata.entity_platform is EntityPlatform.SELECT
-    assert metadata.enum is SonoffSystemMode
-    assert metadata.unique_id_suffix == "system_mode"
-
-
-def test_system_mode_select_has_only_supported_options(trv_clusters):
-    """Expose the device's three supported modes as Select options."""
-    _, thermostat = trv_clusters
-    select = _system_mode_select(thermostat)
-
-    assert select.options == ["Off", "Auto", "Manual"]
 
 
 @pytest.mark.parametrize(

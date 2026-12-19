@@ -49,6 +49,244 @@ def _dispatch_schedule_response(cluster, payload):
     cluster.handle_message(hdr, args)
 
 
+@pytest.fixture
+async def schedule_cluster(zigpy_device_from_v2_quirk):
+    """Create a schedule cluster and tear down its device tasks."""
+    cluster = _make_schedule_cluster(zigpy_device_from_v2_quirk)
+    yield cluster
+    tasks = tuple(cluster._sonoff_trvzbl_tasks)
+    cluster.endpoint.device.on_remove()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.parametrize(("status", "expected"), [(0, "applied"), (1, "apply failed")])
+async def test_schedule_apply_ack_before_transport_returns(
+    schedule_cluster, monkeypatch, status, expected
+):
+    """Preserve a matching ACK received during the transport await."""
+    cluster = schedule_cluster
+    _mark_editor_loaded(cluster)
+
+    async def send(**kwargs):
+        assert (
+            cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR)
+            == "apply sent"
+        )
+        _dispatch_schedule_response(cluster, bytes((1, 1, 2, status)))
+
+    monkeypatch.setattr(cluster, "schedule_group_raw", send)
+    if status:
+        with pytest.raises(ValueError, match="device rejected"):
+            await cluster.schedule_apply()
+    else:
+        await cluster.schedule_apply()
+    assert (
+        cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == expected
+    )
+
+
+@pytest.mark.parametrize(("status", "expected"), [(0, "applied"), (1, "apply failed")])
+async def test_schedule_apply_transport_error_after_ack(
+    schedule_cluster, monkeypatch, status, expected
+):
+    """Do not invalidate a confirmed device response when transport later fails."""
+    cluster = schedule_cluster
+    _mark_editor_loaded(cluster)
+
+    async def send(**kwargs):
+        _dispatch_schedule_response(cluster, bytes((1, 1, 2, status)))
+        raise RuntimeError("transport failed")
+
+    monkeypatch.setattr(cluster, "schedule_group_raw", send)
+    with pytest.raises(RuntimeError, match="transport failed"):
+        await cluster.schedule_apply()
+    assert (
+        cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == expected
+    )
+    assert cluster._sonoff_trvzbl_editor_loaded_key == (2, 0x02)
+
+
+@pytest.mark.parametrize("acknowledged", [False, True])
+async def test_schedule_apply_cancellation_during_transport(
+    schedule_cluster, monkeypatch, acknowledged
+):
+    """Keep a confirmed ACK; otherwise mark an interrupted send unconfirmed."""
+    cluster = schedule_cluster
+    _mark_editor_loaded(cluster)
+    started = asyncio.Event()
+
+    async def send(**kwargs):
+        if acknowledged:
+            _dispatch_schedule_response(cluster, bytes.fromhex("01 01 02 00"))
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(cluster, "schedule_group_raw", send)
+    task = asyncio.create_task(cluster.schedule_apply())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+        "applied" if acknowledged else "apply unconfirmed"
+    )
+    assert cluster._sonoff_trvzbl_editor_loaded_key == (
+        (2, 0x02) if acknowledged else None
+    )
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ("01 00 02 02 02 01 00 00 d0 07 68 01 66 08", "fetch loaded"),
+        (
+            "01 00 02 02 02 01 00 00 d0 07 2d 00 66 08",
+            "unsupported times (not 30 min steps)",
+        ),
+    ],
+)
+async def test_schedule_fetch_response_before_transport_returns(
+    schedule_cluster, monkeypatch, payload, expected
+):
+    """Keep the received status when the response precedes transport completion."""
+    cluster = schedule_cluster
+
+    async def send(**kwargs):
+        assert (
+            cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR)
+            == "fetch sent"
+        )
+        _dispatch_schedule_response(cluster, bytes.fromhex(payload))
+
+    monkeypatch.setattr(cluster, "schedule_group_raw", send)
+    await cluster.schedule_fetch()
+    assert (
+        cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == expected
+    )
+
+
+@pytest.mark.parametrize(
+    "response",
+    [None, "01 00 01 01 02 01 00 00 d0 07", "01 00 02 01 04 01 00 00 d0 07"],
+)
+async def test_schedule_fetch_cancellation_before_matching_response(
+    schedule_cluster, monkeypatch, response
+):
+    """Clear fetch tracking when an interrupted send has no matching response."""
+    cluster = schedule_cluster
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def send(**kwargs):
+        if response is not None:
+            _dispatch_schedule_response(cluster, bytes.fromhex(response))
+        started.set()
+        await release.wait()
+
+    monkeypatch.setattr(cluster, "schedule_group_raw", send)
+    task = asyncio.create_task(cluster.schedule_fetch())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        assert cluster._sonoff_trvzbl_pending_fetch["completed"] is False
+        assert cluster._sonoff_trvzbl_fetch_deadline > 0
+        assert cluster._sonoff_trvzbl_fetch_editor_revision == 0
+
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert cluster._sonoff_trvzbl_fetch_deadline == 0.0
+        assert cluster._sonoff_trvzbl_fetch_editor_revision is None
+        assert cluster._sonoff_trvzbl_pending_fetch is None
+        assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+            "fetch unconfirmed"
+        )
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_schedule_fetch_cancellation_after_matching_response(
+    schedule_cluster, monkeypatch
+):
+    """Preserve the received schedule and tracking when a send is interrupted."""
+    cluster = schedule_cluster
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def send(**kwargs):
+        _dispatch_schedule_response(
+            cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07")
+        )
+        started.set()
+        await release.wait()
+
+    monkeypatch.setattr(cluster, "schedule_group_raw", send)
+    task = asyncio.create_task(cluster.schedule_fetch())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        assert cluster._sonoff_trvzbl_pending_fetch["completed"] is True
+        deadline = cluster._sonoff_trvzbl_fetch_deadline
+        revision = cluster._sonoff_trvzbl_fetch_editor_revision
+        assert deadline > 0
+        assert revision == 0
+
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert cluster._sonoff_trvzbl_fetch_deadline == deadline
+        assert cluster._sonoff_trvzbl_fetch_editor_revision == revision
+        assert cluster._sonoff_trvzbl_pending_fetch is None
+        assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+            "fetch loaded"
+        )
+        assert cluster._sonoff_trvzbl_editor_loaded_key == (2, 0x02)
+        assert cluster.get(cluster.AttributeDefs.schedule_period_1_temperature.id) == (
+            2000
+        )
+        assert (2, 0x02) in cluster._sonoff_trvzbl_schedule_cache
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("response", ["matching", "other_group", "other_day", "none"])
+async def test_schedule_fetch_transport_error_respects_matching_response(
+    schedule_cluster, monkeypatch, response
+):
+    """Only a matching response prevents transport failure from replacing its status."""
+    cluster = schedule_cluster
+    payloads = {
+        "matching": "01 00 02 01 02 01 00 00 d0 07",
+        "other_group": "01 00 01 01 02 01 00 00 d0 07",
+        "other_day": "01 00 02 01 04 01 00 00 d0 07",
+    }
+
+    async def send(**kwargs):
+        if response != "none":
+            _dispatch_schedule_response(cluster, bytes.fromhex(payloads[response]))
+        raise RuntimeError("transport failed")
+
+    monkeypatch.setattr(cluster, "schedule_group_raw", send)
+    with pytest.raises(RuntimeError, match="transport failed"):
+        await cluster.schedule_fetch()
+
+    status = cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR)
+    assert status == ("fetch loaded" if response == "matching" else "fetch failed")
+    if response == "matching":
+        assert cluster._sonoff_trvzbl_fetch_deadline > 0
+        assert cluster._sonoff_trvzbl_fetch_editor_revision == 0
+    else:
+        assert cluster._sonoff_trvzbl_fetch_deadline == 0
+        assert cluster._sonoff_trvzbl_fetch_editor_revision is None
+
+
 async def test_schedule_apply_sends_payload_and_waits_for_matching_ack(
     zigpy_device_from_v2_quirk,
     monkeypatch,

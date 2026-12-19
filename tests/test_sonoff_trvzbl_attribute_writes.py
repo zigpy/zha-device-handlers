@@ -265,6 +265,32 @@ async def test_panel_linkage_rejection_does_not_update_cache(clusters, valve):
     assert private.get(SONOFF.panel_linkage_enabled.id) is None
 
 
+@pytest.mark.parametrize("rejected", [False, True])
+async def test_panel_disable_takes_precedence_over_target(clusters, valve, rejected):
+    """Do not enable or change the cached target when disabling in the same write."""
+    private, _ = clusters
+    old_payload = trvzbl._sonoff_trvzbl_encode_panel_linkage(1, 2150)
+    private._update_attribute(SONOFF.remote_attribute_linkage.id, old_payload)
+    if rejected:
+        valve.rejected.add(SONOFF.remote_attribute_linkage.name)
+
+    result = await private.write_attributes(
+        {
+            SONOFF.panel_linkage_enabled.name: False,
+            SONOFF.panel_linkage_target_temperature.name: 2200,
+        }
+    )
+
+    payload = _linkage_value(valve)
+    assert trvzbl._sonoff_trvzbl_decode_panel_linkage(payload) == (False, None)
+    assert private.get(SONOFF.panel_linkage_target_temperature.id) == 2150
+    assert private.get(SONOFF.panel_linkage_enabled.id) is rejected
+    assert private.get(SONOFF.remote_attribute_linkage.id) == (
+        old_payload if rejected else payload
+    )
+    assert trvzbl._sonoff_trvzbl_write_succeeded(result) is not rejected
+
+
 @pytest.mark.parametrize(
     ("enabled", "temperature", "cached_temperature", "sample_age", "expected"),
     [
@@ -435,6 +461,183 @@ async def test_schedule_editor_invalid_period_time_restores_old_value(clusters, 
     assert private._sonoff_trvzbl_editor_revision == 0
     assert private._sonoff_trvzbl_editor_dirty is False
     assert valve.writes == []
+
+
+async def test_schedule_editor_validates_final_multi_slot_state(clusters, valve):
+    """Accept an ordered final schedule even if an intermediate state is invalid."""
+    private, _ = clusters
+    private._update_attribute(SONOFF.schedule_period_2_time.id, 360)
+    private._update_attribute(SONOFF.schedule_period_3_time.id, 720)
+
+    await private.write_attributes(
+        {
+            SONOFF.schedule_period_2_time.name: 720,
+            SONOFF.schedule_period_3_time.name: 1080,
+        }
+    )
+
+    assert private.get(SONOFF.schedule_period_2_time.id) == 720
+    assert private.get(SONOFF.schedule_period_3_time.id) == 1080
+    assert private._sonoff_trvzbl_editor_revision == 2
+    assert private._sonoff_trvzbl_editor_dirty
+    assert valve.writes == []
+
+
+async def test_invalid_multi_slot_write_has_no_updates_or_radio_writes(clusters, valve):
+    """Reject the entire batch before changing cache, events, or device attributes."""
+    private, _ = clusters
+    private._update_attribute(SONOFF.schedule_period_2_time.id, 360)
+    private._update_attribute(SONOFF.schedule_period_3_time.id, 720)
+    private._sonoff_trvzbl_editor_revision = 11
+    private._sonoff_trvzbl_editor_dirty = True
+    events = []
+    unsubscribe = private.on_event(
+        zigpy.zcl.AttributeUpdatedEvent.event_type, events.append
+    )
+    try:
+        with pytest.raises(ValueError, match="must be at least"):
+            await private.write_attributes(
+                {
+                    SONOFF.schedule_period_2_time.name: 480,
+                    SONOFF.schedule_period_3_time.name: 300,
+                    SONOFF.panel_linkage_enabled.name: True,
+                    SONOFF.child_lock.name: True,
+                }
+            )
+    finally:
+        unsubscribe()
+
+    assert private.get(SONOFF.schedule_period_2_time.id) == 360
+    assert private.get(SONOFF.schedule_period_3_time.id) == 720
+    assert private._sonoff_trvzbl_editor_revision == 11
+    assert private._sonoff_trvzbl_editor_dirty
+    assert events == []
+    assert valve.writes == []
+
+
+async def test_schedule_day_change_stages_edits_on_new_day_cache(clusters, valve):
+    """Load the selected day's schedule before applying and validating slot edits."""
+    private, _ = clusters
+    monday = int(SonoffScheduleDay.Monday)
+    tuesday = int(SonoffScheduleDay.Tuesday)
+    private._update_attribute(SONOFF.schedule_editor_day.id, monday)
+    private._update_attribute(SONOFF.schedule_period_2_time.id, 120)
+    schedule = trvzbl._sonoff_trvzbl_make_schedule(
+        0, tuesday, [(0, 2000), (360, 2100), (720, 2200)], "read"
+    )
+    trvzbl._sonoff_trvzbl_cache_schedule(private, schedule)
+
+    await private.write_attributes(
+        {
+            SONOFF.schedule_editor_day.name: tuesday,
+            SONOFF.schedule_period_2_time.name: 720,
+            SONOFF.schedule_period_3_time.name: 1080,
+        }
+    )
+
+    assert private.get(SONOFF.schedule_editor_day.id) == tuesday
+    assert private.get(SONOFF.schedule_period_2_time.id) == 720
+    assert private.get(SONOFF.schedule_period_3_time.id) == 1080
+    assert private.get(SONOFF.schedule_period_3_temperature.id) == 2200
+    assert private._sonoff_trvzbl_editor_loaded_key == (0, tuesday)
+    assert private._sonoff_trvzbl_editor_revision == 3
+    assert private._sonoff_trvzbl_editor_dirty
+    assert valve.writes == []
+
+
+async def test_invalid_day_and_slot_batch_leaves_editor_unchanged(clusters, valve):
+    """Do not publish a day change or load its schedule when staged edits are invalid."""
+    private, _ = clusters
+    monday = int(SonoffScheduleDay.Monday)
+    tuesday = int(SonoffScheduleDay.Tuesday)
+    private._update_attribute(SONOFF.schedule_editor_day.id, monday)
+    private._update_attribute(SONOFF.schedule_period_2_time.id, 120)
+    trvzbl._sonoff_trvzbl_cache_schedule(
+        private,
+        trvzbl._sonoff_trvzbl_make_schedule(
+            0, tuesday, [(0, 2000), (360, 2100), (720, 2200)], "read"
+        ),
+    )
+    events = []
+    unsubscribe = private.on_event(
+        zigpy.zcl.AttributeUpdatedEvent.event_type, events.append
+    )
+    try:
+        with pytest.raises(ValueError, match="must be at least"):
+            await private.write_attributes(
+                {
+                    SONOFF.schedule_editor_day.name: tuesday,
+                    SONOFF.schedule_period_2_time.name: 720,
+                }
+            )
+    finally:
+        unsubscribe()
+
+    assert private.get(SONOFF.schedule_editor_day.id) == monday
+    assert private.get(SONOFF.schedule_period_2_time.id) == 120
+    assert private._sonoff_trvzbl_editor_revision == 0
+    assert not private._sonoff_trvzbl_editor_dirty
+    assert events == []
+    assert valve.writes == []
+
+
+@pytest.mark.parametrize("key_form", ["id", "name", "definition"])
+async def test_local_read_preserves_requested_key(clusters, key_form):
+    """Return local values under the caller's exact attribute key."""
+    private, _ = clusters
+    attr = SONOFF.schedule_editor_period_count
+    key = {"id": attr.id, "name": attr.name, "definition": attr}[key_form]
+
+    success, failure = await private.read_attributes([key])
+
+    assert success == {key: 1}
+    assert not failure
+
+
+async def test_mixed_local_and_device_reads_preserve_keys(clusters):
+    """Merge local and device-backed results without changing caller keys."""
+    private, _ = clusters
+    local = SONOFF.schedule_editor_period_count.id
+    remote = SONOFF.child_lock
+    failed = SONOFF.open_window.name
+    with mock.patch.object(
+        zigpy.zcl.Cluster,
+        "read_attributes",
+        autospec=True,
+        return_value=({remote: True}, {failed: foundation.Status.FAILURE}),
+    ) as read:
+        success, failure = await private.read_attributes([local, remote, failed])
+
+    assert success == {local: 1, remote: True}
+    assert failure == {failed: foundation.Status.FAILURE}
+    assert read.await_args.args[1] == [remote, failed]
+
+
+async def test_local_read_respects_manufacturer_lookup(clusters):
+    """Delegate a numeric ID that does not match the requested manufacturer."""
+    private, _ = clusters
+    attr_id = SONOFF.schedule_editor_period_count.id
+    with mock.patch.object(
+        zigpy.zcl.Cluster,
+        "read_attributes",
+        autospec=True,
+        return_value=({}, {attr_id: foundation.Status.FAILURE}),
+    ) as read:
+        success, failure = await private.read_attributes([attr_id], manufacturer=0x1234)
+
+    assert success == {}
+    assert failure == {attr_id: foundation.Status.FAILURE}
+    assert read.await_args.kwargs["manufacturer"] == 0x1234
+
+
+@pytest.mark.parametrize(
+    "attr", [SONOFF.schedule_editor_period_count, SONOFF.child_lock]
+)
+async def test_read_rejects_duplicate_attribute_forms(clusters, attr):
+    """Match zigpy's duplicate detection for local and device-backed attributes."""
+    private, _ = clusters
+    with pytest.raises(ValueError, match="Cannot read the same attribute twice"):
+        await private.read_attributes([attr.name, attr.id])
 
 
 async def test_schedule_editor_period_count_and_temperature_are_local(clusters, valve):

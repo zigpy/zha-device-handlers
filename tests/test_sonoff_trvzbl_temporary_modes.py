@@ -350,6 +350,65 @@ async def test_pending_timer_selection_survives_setpoint_mode_read(clusters, val
     assert not private._sonoff_trvzbl_temporary_mode_editor_dirty
 
 
+@pytest.mark.parametrize(
+    ("device_mode", "matching", "different"),
+    [
+        (
+            SonoffTemporaryMode.Boost,
+            SonoffTemporaryModeEditor.Boost,
+            SonoffTemporaryModeEditor.Timer,
+        ),
+        (
+            SonoffTemporaryMode.Timer,
+            SonoffTemporaryModeEditor.Timer,
+            SonoffTemporaryModeEditor.None_,
+        ),
+        (
+            SonoffTemporaryMode.None_,
+            SonoffTemporaryModeEditor.None_,
+            SonoffTemporaryModeEditor.Boost,
+        ),
+    ],
+)
+async def test_editor_selection_matching_device_clears_dirty(
+    clusters, device_mode, matching, different
+):
+    """Compare device and editor modes semantically when selecting a mode."""
+    private, _ = clusters
+    private._update_attribute(SONOFF.temporary_mode.id, device_mode)
+    await _select(private, different)
+    assert private._sonoff_trvzbl_temporary_mode_editor_dirty
+
+    await _select(private, matching)
+
+    assert not private._sonoff_trvzbl_temporary_mode_editor_dirty
+    private._update_attribute(SONOFF.temporary_mode.id, SonoffTemporaryMode.Timer)
+    assert private.get(SONOFF.temporary_mode_editor_mode.id) == (
+        SonoffTemporaryModeEditor.Timer
+    )
+
+
+async def test_matching_report_clears_dirty_and_resumes_editor_synchronization(
+    clusters,
+):
+    """A pending selection remains until a matching device report arrives."""
+    private, _ = clusters
+    await _select(private, SonoffTemporaryModeEditor.Timer)
+
+    private._update_attribute(SONOFF.temporary_mode.id, SonoffTemporaryMode.Boost)
+    assert private._sonoff_trvzbl_temporary_mode_editor_dirty
+    assert private.get(SONOFF.temporary_mode_editor_mode.id) == (
+        SonoffTemporaryModeEditor.Timer
+    )
+
+    private._update_attribute(SONOFF.temporary_mode.id, SonoffTemporaryMode.Timer)
+    assert not private._sonoff_trvzbl_temporary_mode_editor_dirty
+    private._update_attribute(SONOFF.temporary_mode.id, SonoffTemporaryMode.None_)
+    assert private.get(SONOFF.temporary_mode_editor_mode.id) == (
+        SonoffTemporaryModeEditor.None_
+    )
+
+
 async def test_failed_temporary_mode_apply_keeps_editor_draft(clusters, valve):
     """Keep the pending editor selection after a device rejects Apply."""
     private, _ = clusters
