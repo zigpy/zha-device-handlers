@@ -254,7 +254,8 @@ async def test_schedule_entities_follow_unverified_reports_and_group_selection(
         active_group = device.get_platform_entity(
             Platform.SELECT, unique_id=f"{base_id}-weekly_schedule_active_num"
         )
-        assert monday.native_value is None
+        initial_monday_value = monday.native_value
+        assert initial_monday_value is None
         assert status.native_value == "not fetched"
         assert weekly_status.native_value is None
         assert temporary_status.native_value == "not applied"
@@ -277,7 +278,8 @@ async def test_schedule_entities_follow_unverified_reports_and_group_selection(
         ) as state_changed:
             await editor_group.async_select_option("Schedule_2")
             state_changed.assert_called()
-        assert monday.native_value is None
+        cleared_monday_value = monday.native_value
+        assert cleared_monday_value is None
         assert cluster.get(defs.weekly_schedule_active_num.id) == 0
 
         await cluster.write_attributes({defs.schedule_editor_day.name: 0x02})
