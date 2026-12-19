@@ -4558,3 +4558,49 @@ async def test_w100_failed_mode_revert_is_not_fatal(w100_thermostat):
 
     opple._update_attribute(W100_HA_STATE_ATTR, t.LVBytes(bytes.fromhex("013003")))
     await asyncio.gather(*opple._background_tasks)
+
+
+async def test_w100_ha_protocol_off_also_clears_a_pmtsd_subscription(w100_thermostat):
+    """A subscription made with the old protocol survives a firmware update."""
+    _, opple = w100_thermostat
+    opple._update_attribute(W100_HA_STEP_ATTR, 50)
+
+    await opple.write_attributes({"thermostat_mode": ThermostatMode.Off})
+
+    [frame] = w100_written(opple, W100_FRAME_ATTR)
+    frame_type, _, action, payload = w100_split_frame(frame)
+    assert (frame_type, action) == (0x44, 0x04)
+    assert payload[13:] == bytes(12)
+    assert [bytes(v).hex() for v in w100_written(opple, W100_HA_STATE_ATTR)] == [
+        "001000"
+    ]
+    assert [  # the old protocol first, then the new one
+        record.attrid
+        for call in opple._write_attributes.mock_calls
+        for record in call.args[0]
+    ] == [W100_FRAME_ATTR, W100_HA_STATE_ATTR]
+
+
+async def test_w100_ha_protocol_off_survives_a_failing_pmtsd_unsubscribe(
+    w100_thermostat,
+):
+    """The legacy unlink is best effort: the HA unsubscribe still goes out."""
+    _, opple = w100_thermostat
+    opple._update_attribute(W100_HA_STEP_ATTR, 50)
+    refused = []
+
+    async def fail_on_frames(records, **kwargs):
+        if any(record.attrid == W100_FRAME_ATTR for record in records):
+            refused.append(records)
+            raise TimeoutError
+        return [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
+
+    opple._write_attributes.side_effect = fail_on_frames
+
+    await opple.write_attributes({"thermostat_mode": ThermostatMode.Off})
+
+    assert len(refused) == 1  # the unlink was tried
+    assert [bytes(v).hex() for v in w100_written(opple, W100_HA_STATE_ATTR)] == [
+        "001000"
+    ]
+    assert opple.get("thermostat_mode") == ThermostatMode.Off

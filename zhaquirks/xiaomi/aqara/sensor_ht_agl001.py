@@ -428,19 +428,28 @@ class W100AqaraCluster(XiaomiAqaraE1Cluster):
                     with_config=True,
                 )
             else:
+                # A PMTSD subscription survives an update to this firmware: clear it too
+                try:
+                    await self._write_pmtsd_link(mode)
+                except (ZigbeeException, TimeoutError):
+                    self.debug("W100: could not clear a PMTSD subscription")
                 value = HA_UNSUBSCRIBE
             await self._write_device({self.AttributeDefs.ha_thermostat_state.id: value})
         else:
-            device_ieee = self.endpoint.device.ieee.serialize()[::-1]  # big-endian
-            prefix = b"\x68\x91" + random.randbytes(2) + b"\x18" + device_ieee
-            if mode == ThermostatMode.On:
-                payload = prefix + b"\x00\x00" + HUB_IEEE + SUBSCRIBE_TAIL
-                action = FRAME_ACTION_LINK
-            else:
-                payload = prefix + UNSUBSCRIBE_PAD
-                action = FRAME_ACTION_UNLINK
-            await self._write_frame(build_frame(self._next_counter(), action, payload))
+            await self._write_pmtsd_link(mode)
         super()._update_attribute(self.AttributeDefs.thermostat_mode.id, mode)
+
+    async def _write_pmtsd_link(self, mode: ThermostatMode) -> None:
+        """Send the PMTSD frame that links the panel to the thermostat, or unlinks it."""
+        device_ieee = self.endpoint.device.ieee.serialize()[::-1]  # big-endian
+        prefix = b"\x68\x91" + random.randbytes(2) + b"\x18" + device_ieee
+        if mode == ThermostatMode.On:
+            payload = prefix + b"\x00\x00" + HUB_IEEE + SUBSCRIBE_TAIL
+            action = FRAME_ACTION_LINK
+        else:
+            payload = prefix + UNSUBSCRIBE_PAD
+            action = FRAME_ACTION_UNLINK
+        await self._write_frame(build_frame(self._next_counter(), action, payload))
 
     @staticmethod
     def _encode_ha_state(
