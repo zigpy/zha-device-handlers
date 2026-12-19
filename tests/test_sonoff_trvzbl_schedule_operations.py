@@ -1,6 +1,7 @@
 """Tests for the Sonoff TRV-ZBL schedule transport operations."""
 
 import asyncio
+import time
 from unittest import mock
 
 import pytest
@@ -43,7 +44,7 @@ def _dispatch_schedule_response(cluster, payload):
     frame = (
         foundation.ZCLHeader.cluster(
             tsn=1,
-            command_id=0x13,
+            command_id=CustomSonoffCluster.ClientCommandDefs.schedule_group_response.id,
             direction=foundation.Direction.Server_to_Client,
         ).serialize()
         + payload
@@ -86,6 +87,37 @@ async def test_schedule_apply_ack_before_transport_returns(
     assert (
         cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == expected
     )
+
+
+async def test_apply_ack_caches_untrusted_schedule(schedule_cluster, monkeypatch):
+    """An ACK preserves apply behavior but does not make cached data trustworthy."""
+    cluster = schedule_cluster
+    _mark_editor_loaded(cluster)
+    temperature = cluster.AttributeDefs.schedule_period_1_temperature
+    cluster._update_attribute(temperature.id, 2150)
+    cluster._sonoff_trvzbl_editor_dirty = True
+
+    async def send(**kwargs):
+        _dispatch_schedule_response(cluster, bytes.fromhex("01 01 02 00"))
+
+    monkeypatch.setattr(cluster, "schedule_group_raw", send)
+    await cluster.schedule_apply()
+
+    cached = cluster._sonoff_trvzbl_schedule_cache[(2, 0x02)]
+    assert cached["editor_transitions"] == [(0, 2150)]
+    assert cached["_editor_trusted"] is False
+    assert cluster.get(temperature.id) == 2150
+    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+        "applied"
+    )
+    day = cluster.AttributeDefs.schedule_editor_day
+    await cluster.write_attributes({day.name: 0x04})
+    await cluster.write_attributes({day.name: 0x02})
+    assert cluster.get(temperature.id) == 500
+    assert cluster._sonoff_trvzbl_editor_loaded_key is None
+    assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+    with pytest.raises(ZHAException, match="Schedule fetch cannot be confirmed"):
+        await cluster.schedule_apply()
 
 
 @pytest.mark.parametrize(("status", "expected"), [(0, "applied"), (1, "apply failed")])
@@ -170,25 +202,27 @@ async def test_schedule_apply_cancellation_after_ack_before_wait_resumes(
         assert cluster._sonoff_trvzbl_confirmed_fetch_key == (2, 0x02)
         assert 2 not in cluster._sonoff_trvzbl_uncertain_schedule_groups
         assert ((2, 0x02) in cluster._sonoff_trvzbl_schedule_cache) == (status == 0)
+        if status == 0:
+            assert (
+                cluster._sonoff_trvzbl_schedule_cache[(2, 0x02)]["_editor_trusted"]
+                is False
+            )
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
 
 @pytest.mark.parametrize(
-    ("payload", "expected"),
+    "payload",
     [
-        ("01 00 02 02 02 01 00 00 d0 07 68 01 66 08", "fetch loaded"),
-        (
-            "01 00 02 02 02 01 00 00 d0 07 2d 00 66 08",
-            "unsupported times (not 30 min steps)",
-        ),
+        "01 00 02 02 02 01 00 00 d0 07 68 01 66 08",
+        "01 00 02 02 02 01 00 00 d0 07 2d 00 66 08",
     ],
 )
 async def test_schedule_fetch_response_before_transport_returns(
-    schedule_cluster, monkeypatch, payload, expected
+    schedule_cluster, monkeypatch, payload
 ):
-    """Keep the received status when the response precedes transport completion."""
+    """Uncorrelated responses during transport remain unconfirmed and cached."""
     cluster = schedule_cluster
 
     async def send(**kwargs):
@@ -200,19 +234,20 @@ async def test_schedule_fetch_response_before_transport_returns(
 
     monkeypatch.setattr(cluster, "schedule_group_raw", send)
     await cluster.schedule_fetch()
-    assert (
-        cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == expected
+    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+        "fetch unconfirmed"
     )
-    assert cluster._sonoff_trvzbl_confirmed_fetch_key == (
-        (2, 0x02) if expected == "fetch loaded" else None
-    )
+    assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+    assert cluster._sonoff_trvzbl_editor_loaded_key is None
+    assert cluster._sonoff_trvzbl_fetch_request_key is None
+    assert (2, 0x02) in cluster._sonoff_trvzbl_schedule_cache
 
 
 @pytest.mark.parametrize("response_during_send", [False, True])
 async def test_schedule_apply_requires_confirmed_fetch(
     schedule_cluster, monkeypatch, response_during_send
 ):
-    """Only a matching fetch response permits applying the selected schedule."""
+    """No uncorrelated response permits applying the selected schedule."""
     cluster = schedule_cluster
     response = bytes.fromhex("01 00 02 01 02 01 00 00 d0 07")
     _mark_editor_loaded(cluster)
@@ -231,21 +266,14 @@ async def test_schedule_apply_requires_confirmed_fetch(
         ):
             _dispatch_schedule_response(cluster, bytes.fromhex(payload))
             assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
-        with pytest.raises(ZHAException, match="Run Schedule fetch"):
+        with pytest.raises(ZHAException, match="Schedule fetch cannot be confirmed"):
             await cluster.schedule_apply()
         _dispatch_schedule_response(cluster, response)
 
-    assert cluster._sonoff_trvzbl_confirmed_fetch_key == (2, 0x02)
-    assert cluster._sonoff_trvzbl_editor_loaded_key == (2, 0x02)
-
-    async def send_apply(**kwargs):
-        _dispatch_schedule_response(cluster, bytes.fromhex("01 01 02 00"))
-
-    monkeypatch.setattr(cluster, "schedule_group_raw", send_apply)
-    await cluster.schedule_apply()
-    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
-        "applied"
-    )
+    assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+    assert cluster._sonoff_trvzbl_editor_loaded_key is None
+    with pytest.raises(ZHAException, match="Schedule fetch cannot be confirmed"):
+        await cluster.schedule_apply()
 
 
 async def test_unsolicited_and_cached_schedules_do_not_confirm_fetch(
@@ -256,12 +284,12 @@ async def test_unsolicited_and_cached_schedules_do_not_confirm_fetch(
     send = mock.AsyncMock()
     monkeypatch.setattr(cluster, "schedule_group_raw", send)
     _dispatch_schedule_response(cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07"))
-    assert cluster._sonoff_trvzbl_editor_loaded_key == (2, 0x02)
+    assert cluster._sonoff_trvzbl_editor_loaded_key is None
     assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
     assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
         "not fetched"
     )
-    with pytest.raises(ZHAException, match="Run Schedule fetch"):
+    with pytest.raises(ZHAException, match="Schedule fetch cannot be confirmed"):
         await cluster.schedule_apply()
 
     await cluster.write_attributes(
@@ -270,11 +298,462 @@ async def test_unsolicited_and_cached_schedules_do_not_confirm_fetch(
     await cluster.write_attributes(
         {cluster.AttributeDefs.schedule_editor_day.name: 0x02}
     )
-    assert cluster._sonoff_trvzbl_editor_loaded_key == (2, 0x02)
+    assert cluster._sonoff_trvzbl_editor_loaded_key is None
     assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
-    with pytest.raises(ZHAException, match="Run Schedule fetch"):
+    assert cluster.get(cluster.AttributeDefs.schedule_period_1_temperature.id) == 500
+    with pytest.raises(ZHAException, match="Schedule fetch cannot be confirmed"):
         await cluster.schedule_apply()
     send.assert_not_awaited()
+
+
+async def test_unverified_schedule_reports_follow_editor_group(schedule_cluster):
+    """Do not show persisted or other-group data as the selected group's report."""
+    cluster = schedule_cluster
+    defs = cluster.AttributeDefs
+    monday = defs.weekly_schedule_monday
+    tuesday = defs.weekly_schedule_tuesday
+    cluster._update_attribute(tuesday.id, "old persisted data")
+    assert cluster.get(tuesday.id) is None
+    values, _ = await cluster.read_attributes([tuesday.name], allow_cache=True)
+    assert values[tuesday.name] is None
+
+    _dispatch_schedule_response(cluster, bytes.fromhex("01 00 01 01 02 01 00 00 d0 07"))
+    assert cluster.get(monday.id) is None
+    _dispatch_schedule_response(cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07"))
+    assert cluster.get(monday.id) == "00:00/20"
+    assert cluster.get(tuesday.id) is None
+    assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+
+    await cluster.write_attributes({defs.schedule_editor_group.name: 1})
+    assert cluster.get(monday.id) is None
+    _dispatch_schedule_response(cluster, bytes.fromhex("01 00 02 01 02 01 00 00 34 08"))
+    assert cluster.get(monday.id) is None
+    _dispatch_schedule_response(cluster, bytes.fromhex("01 00 01 01 02 01 00 00 34 08"))
+    assert cluster.get(monday.id) == "00:00/21"
+    assert cluster._sonoff_trvzbl_editor_loaded_key is None
+    assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+    with pytest.raises(ZHAException, match="Schedule fetch cannot be confirmed"):
+        await cluster.schedule_apply()
+
+
+@pytest.mark.parametrize("dirty", [False, True])
+async def test_unsolicited_response_preserves_confirmed_editor_and_cache(
+    schedule_cluster, dirty
+):
+    """Uncorrelated data cannot replace confirmed values or newer edits."""
+    cluster = schedule_cluster
+    temperature = cluster.AttributeDefs.schedule_period_1_temperature
+    schedule = trvzbl.parse_sonoff_trvzbl_schedule_group(
+        bytes.fromhex("01 00 02 01 02 01 00 00 34 08")
+    )
+    trvzbl._sonoff_trvzbl_cache_schedule(cluster, schedule, editor_trusted=True)
+    _mark_editor_loaded(cluster)
+    cluster._update_attribute(temperature.id, 2150)
+    cluster._sonoff_trvzbl_editor_dirty = dirty
+
+    _dispatch_schedule_response(cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07"))
+    await cluster.write_attributes({cluster.AttributeDefs.schedule_editor_day.name: 2})
+
+    assert cluster.get(temperature.id) == 2150
+    assert cluster._sonoff_trvzbl_editor_dirty is dirty
+    assert cluster._sonoff_trvzbl_editor_loaded_key == (2, 0x02)
+    assert cluster._sonoff_trvzbl_confirmed_fetch_key == (2, 0x02)
+    assert cluster._sonoff_trvzbl_schedule_cache[(2, 0x02)]["editor_transitions"] == [
+        (0, 2100)
+    ]
+
+
+@pytest.mark.parametrize("superseded", [False, True])
+async def test_fetch_timeout_clears_request_and_preserves_edits(
+    schedule_cluster, monkeypatch, superseded
+):
+    """Expire an unanswered fetch without losing edits or accepting a late report."""
+    cluster = schedule_cluster
+    monkeypatch.setattr(cluster, "schedule_group_raw", mock.AsyncMock())
+    monkeypatch.setattr(trvzbl, "SONOFF_TRVZBL_FETCH_WINDOW_SECONDS", 0.01)
+    await cluster.schedule_fetch()
+    timer = cluster._sonoff_trvzbl_fetch_state["task"]
+    temperature = cluster.AttributeDefs.schedule_period_1_temperature
+    if superseded:
+        await cluster.write_attributes({temperature.name: 2150})
+    await asyncio.wait_for(asyncio.shield(timer), timeout=1)
+
+    assert cluster._sonoff_trvzbl_fetch_state is None
+    assert cluster._sonoff_trvzbl_fetch_request_key is None
+    assert cluster._sonoff_trvzbl_fetch_deadline == 0
+    assert cluster._sonoff_trvzbl_fetch_editor_revision is None
+    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+        "fetch superseded" if superseded else "fetch unconfirmed"
+    )
+    _dispatch_schedule_response(cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07"))
+    assert cluster.get(temperature.id) == (2150 if superseded else 500)
+    assert cluster._sonoff_trvzbl_editor_dirty is superseded
+    assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+    assert cluster._sonoff_trvzbl_editor_loaded_key is None
+    with pytest.raises(ZHAException, match="Schedule fetch cannot be confirmed"):
+        await cluster.schedule_apply()
+
+
+async def test_old_fetch_timeout_cannot_retire_replacement(
+    schedule_cluster, monkeypatch
+):
+    """A cancelled timer and delayed cleanup cannot affect a same-key fetch."""
+    cluster = schedule_cluster
+    monkeypatch.setattr(cluster, "schedule_group_raw", mock.AsyncMock())
+    await cluster.schedule_fetch()
+    old_state = cluster._sonoff_trvzbl_fetch_state
+    old_timer = old_state["task"]
+    await cluster.schedule_fetch()
+    new_state = cluster._sonoff_trvzbl_fetch_state
+
+    await asyncio.gather(old_timer, return_exceptions=True)
+    cluster._sonoff_trvzbl_finish_fetch(old_state, "fetch unconfirmed")
+    assert old_timer.cancelled()
+    assert cluster._sonoff_trvzbl_fetch_state is new_state
+    assert cluster._sonoff_trvzbl_fetch_request_key == (2, 0x02)
+    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+        "fetch sent"
+    )
+
+    # This could be the delayed response to the first fetch.
+    _dispatch_schedule_response(cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07"))
+    assert cluster._sonoff_trvzbl_fetch_state is None
+    assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+    assert cluster._sonoff_trvzbl_editor_loaded_key is None
+    assert cluster.get(cluster.AttributeDefs.schedule_period_1_temperature.id) == 500
+    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+        "fetch unconfirmed"
+    )
+    _dispatch_schedule_response(cluster, bytes.fromhex("01 00 02 01 02 01 00 00 34 08"))
+    assert cluster.get(cluster.AttributeDefs.schedule_period_1_temperature.id) == 500
+    with pytest.raises(ZHAException, match="Schedule fetch cannot be confirmed"):
+        await cluster.schedule_apply()
+
+
+@pytest.mark.parametrize("response_during_send", [False, True])
+async def test_stalled_fetch_transport_times_out_and_allows_queued_retry(
+    schedule_cluster, monkeypatch, response_during_send
+):
+    """Release the operation lock when a fetch transport never finishes."""
+    cluster = schedule_cluster
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+    calls = 0
+
+    async def send(**kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            if response_during_send:
+                _dispatch_schedule_response(
+                    cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07")
+                )
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+    monkeypatch.setattr(cluster, "schedule_group_raw", send)
+    monkeypatch.setattr(trvzbl, "SONOFF_TRVZBL_FETCH_WINDOW_SECONDS", 0.1)
+    first = asyncio.create_task(cluster.schedule_fetch())
+    second = None
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        second = asyncio.create_task(cluster.schedule_fetch())
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(first, timeout=1)
+        assert first.done() and not first.cancelled()
+        assert cancelled.is_set()
+        await asyncio.wait_for(second, timeout=1)
+        assert calls == 2
+        assert cluster._sonoff_trvzbl_fetch_request_key == (2, 0x02)
+        assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+            "fetch sent"
+        )
+        _dispatch_schedule_response(
+            cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07")
+        )
+        assert cluster._sonoff_trvzbl_fetch_state is None
+        assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+        assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+            "fetch unconfirmed"
+        )
+    finally:
+        first.cancel()
+        if second is not None:
+            second.cancel()
+            await asyncio.gather(second, return_exceptions=True)
+        await asyncio.gather(first, return_exceptions=True)
+
+
+@pytest.mark.parametrize("response_during_send", [False, True])
+@pytest.mark.parametrize("outcome", ["success", "timeout", "failure"])
+async def test_fetch_deadline_when_transport_blocks_event_loop(
+    schedule_cluster, monkeypatch, response_during_send, outcome
+):
+    """A blocked event loop must not allow a late transport result to succeed."""
+    cluster = schedule_cluster
+    temperature = cluster.AttributeDefs.schedule_period_1_temperature
+    await cluster.write_attributes({temperature.name: 2150})
+
+    async def send(**kwargs):
+        if response_during_send:
+            _dispatch_schedule_response(
+                cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07")
+            )
+        time.sleep(0.02)
+        if outcome == "timeout":
+            raise TimeoutError("transport timeout")
+        if outcome == "failure":
+            raise RuntimeError("transport failure")
+
+    monkeypatch.setattr(cluster, "schedule_group_raw", send)
+    monkeypatch.setattr(trvzbl, "SONOFF_TRVZBL_FETCH_WINDOW_SECONDS", 0.005)
+
+    with pytest.raises(RuntimeError if outcome == "failure" else TimeoutError):
+        await cluster.schedule_fetch()
+
+    assert cluster._sonoff_trvzbl_fetch_state is None
+    assert cluster._sonoff_trvzbl_fetch_request_key is None
+    assert cluster._sonoff_trvzbl_fetch_deadline == 0
+    assert cluster._sonoff_trvzbl_editor_loaded_key is None
+    assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+    assert cluster._sonoff_trvzbl_editor_dirty
+    assert cluster.get(temperature.id) == 2150
+    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+        "fetch unconfirmed"
+    )
+    with pytest.raises(ZHAException, match="Schedule fetch cannot be confirmed"):
+        await cluster.schedule_apply()
+
+
+@pytest.mark.parametrize("response_during_send", [False, True])
+async def test_fetch_retry_waits_for_transport_that_suppresses_cancellation(
+    schedule_cluster, monkeypatch, response_during_send
+):
+    """Keep fetches serialized until a cancellation-suppressing send exits."""
+    cluster = schedule_cluster
+    started = asyncio.Event()
+    cancellation_suppressed = asyncio.Event()
+    release = asyncio.Event()
+    order = []
+
+    async def send(**kwargs):
+        if not order:
+            order.append("first started")
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancellation_suppressed.set()
+                await release.wait()
+            finally:
+                order.append("first stopped")
+        else:
+            order.append("second started")
+        return foundation.Status.SUCCESS, None
+
+    monkeypatch.setattr(cluster.endpoint.device.application, "request", send)
+    monkeypatch.setattr(trvzbl, "SONOFF_TRVZBL_FETCH_WINDOW_SECONDS", 0.1)
+    first = asyncio.create_task(cluster.schedule_fetch())
+    second = None
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        timer = cluster._sonoff_trvzbl_fetch_state["task"]
+        if response_during_send:
+            _dispatch_schedule_response(
+                cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07")
+            )
+        await asyncio.wait_for(cancellation_suppressed.wait(), timeout=1)
+        await asyncio.gather(timer, return_exceptions=True)
+
+        assert not first.done()
+        assert cluster._sonoff_trvzbl_op_lock.locked()
+        assert cluster._sonoff_trvzbl_fetch_state is None
+        assert cluster._sonoff_trvzbl_fetch_request_key is None
+        assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+        assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+            "fetch unconfirmed"
+        )
+        second = asyncio.create_task(cluster.schedule_fetch())
+        await asyncio.sleep(0)
+        assert not second.done()
+        assert order == ["first started"]
+
+        release.set()
+        first_result, second_result = await asyncio.wait_for(
+            asyncio.gather(first, second, return_exceptions=True), timeout=1
+        )
+        assert isinstance(first_result, TimeoutError)
+        assert second_result is None
+        assert order == ["first started", "first stopped", "second started"]
+        assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+    finally:
+        release.set()
+        first.cancel()
+        if second is not None:
+            second.cancel()
+            await asyncio.gather(second, return_exceptions=True)
+        await asyncio.gather(first, return_exceptions=True)
+
+
+@pytest.mark.parametrize("response_during_send", [False, True])
+async def test_fetch_times_out_when_transport_suppresses_cancellation(
+    schedule_cluster, monkeypatch, response_during_send
+):
+    """A late normal transport return cannot make an expired fetch successful."""
+    cluster = schedule_cluster
+    temperature = cluster.AttributeDefs.schedule_period_1_temperature
+    await cluster.write_attributes({temperature.name: 2150})
+
+    async def send(**kwargs):
+        if response_during_send:
+            _dispatch_schedule_response(
+                cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07")
+            )
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            return foundation.Status.SUCCESS, None
+
+    async def delayed_expiry(state):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(cluster.endpoint.device.application, "request", send)
+    monkeypatch.setattr(cluster, "_sonoff_trvzbl_expire_fetch", delayed_expiry)
+    monkeypatch.setattr(trvzbl, "SONOFF_TRVZBL_FETCH_WINDOW_SECONDS", 0.01)
+
+    with pytest.raises(TimeoutError, match="schedule fetch transport timed out"):
+        await asyncio.wait_for(cluster.schedule_fetch(), timeout=1)
+
+    assert not cluster._sonoff_trvzbl_op_lock.locked()
+    assert cluster._sonoff_trvzbl_fetch_state is None
+    assert cluster._sonoff_trvzbl_fetch_request_key is None
+    assert cluster._sonoff_trvzbl_editor_loaded_key is None
+    assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+    assert cluster._sonoff_trvzbl_editor_dirty
+    assert cluster.get(temperature.id) == 2150
+    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+        "fetch unconfirmed"
+    )
+
+
+async def test_fetch_transport_timeout_before_deadline_is_failure(
+    schedule_cluster, monkeypatch
+):
+    """An early transport timeout remains a fetch failure, not window expiry."""
+    cluster = schedule_cluster
+    monkeypatch.setattr(
+        cluster,
+        "schedule_group_raw",
+        mock.AsyncMock(side_effect=TimeoutError("transport timed out")),
+    )
+    with pytest.raises(TimeoutError, match="transport timed out"):
+        await cluster.schedule_fetch()
+    assert cluster._sonoff_trvzbl_fetch_state is None
+    assert cluster._sonoff_trvzbl_fetch_request_key is None
+    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+        "fetch failed"
+    )
+
+
+@pytest.mark.parametrize("outcome", ["cancel", "error"])
+async def test_fetch_timeout_during_transport_is_terminal(
+    schedule_cluster, monkeypatch, outcome
+):
+    """Late reports and transport errors cannot replace an expired result."""
+    cluster = schedule_cluster
+    started = asyncio.Event()
+    release = asyncio.Event()
+    expire = asyncio.Event()
+
+    async def send(**kwargs):
+        started.set()
+        await release.wait()
+        raise RuntimeError("transport failed")
+
+    async def expire_fetch(state):
+        await expire.wait()
+        cluster._sonoff_trvzbl_finish_fetch(state, "fetch unconfirmed")
+
+    monkeypatch.setattr(cluster, "schedule_group_raw", send)
+    monkeypatch.setattr(cluster, "_sonoff_trvzbl_expire_fetch", expire_fetch)
+    fetch = asyncio.create_task(cluster.schedule_fetch())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        timer = cluster._sonoff_trvzbl_fetch_state["task"]
+        expire.set()
+        await asyncio.wait_for(asyncio.shield(timer), timeout=1)
+        _dispatch_schedule_response(
+            cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07")
+        )
+        assert cluster._sonoff_trvzbl_fetch_state is None
+        if outcome == "cancel":
+            fetch.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await fetch
+        else:
+            release.set()
+            with pytest.raises(RuntimeError, match="transport failed"):
+                await fetch
+        assert cluster._sonoff_trvzbl_fetch_state is None
+        assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+        assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+            "fetch unconfirmed"
+        )
+    finally:
+        fetch.cancel()
+        await asyncio.gather(fetch, return_exceptions=True)
+
+
+async def test_device_removal_cancels_fetch_timeout(schedule_cluster, monkeypatch):
+    """Device removal retires the timer even before its coroutine starts."""
+    cluster = schedule_cluster
+    monkeypatch.setattr(cluster, "schedule_group_raw", mock.AsyncMock())
+    await cluster.schedule_fetch()
+    timer = cluster._sonoff_trvzbl_fetch_state["task"]
+
+    cluster.endpoint.device.on_remove()
+    await asyncio.gather(timer, return_exceptions=True)
+
+    assert timer.cancelled()
+    assert cluster._sonoff_trvzbl_fetch_state is None
+    assert cluster._sonoff_trvzbl_fetch_request_key is None
+    assert cluster._sonoff_trvzbl_fetch_deadline == 0
+    assert cluster._sonoff_trvzbl_fetch_editor_revision is None
+    assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+        "fetch unconfirmed"
+    )
+
+
+async def test_device_removal_cleans_fetch_during_transport(
+    schedule_cluster, monkeypatch
+):
+    """Device removal clears fetch tracking while the transport is still pending."""
+    cluster = schedule_cluster
+    started = asyncio.Event()
+
+    async def send(**kwargs):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(cluster, "schedule_group_raw", send)
+    fetch = asyncio.create_task(cluster.schedule_fetch())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        timer = cluster._sonoff_trvzbl_fetch_state["task"]
+        cluster.endpoint.device.on_remove()
+        await asyncio.gather(timer, return_exceptions=True)
+        assert cluster._sonoff_trvzbl_fetch_state is None
+        assert cluster._sonoff_trvzbl_fetch_request_key is None
+        assert cluster._sonoff_trvzbl_fetch_deadline == 0
+        assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+            "fetch unconfirmed"
+        )
+    finally:
+        fetch.cancel()
+        await asyncio.gather(fetch, return_exceptions=True)
 
 
 @pytest.mark.parametrize("selection", ["group", "day"])
@@ -293,8 +772,11 @@ async def test_schedule_selection_change_invalidates_confirmed_fetch(
             ]
         ),
     )
-    await cluster.schedule_fetch()
-    _dispatch_schedule_response(cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07"))
+    schedule = trvzbl.parse_sonoff_trvzbl_schedule_group(
+        bytes.fromhex("01 00 02 01 02 01 00 00 d0 07")
+    )
+    trvzbl._sonoff_trvzbl_cache_schedule(cluster, schedule, editor_trusted=True)
+    _mark_editor_loaded(cluster)
     assert cluster._sonoff_trvzbl_confirmed_fetch_key == (2, 0x02)
     attr = getattr(cluster.AttributeDefs, f"schedule_editor_{selection}")
     other, original = (1, 2) if selection == "group" else (0x04, 0x02)
@@ -303,7 +785,7 @@ async def test_schedule_selection_change_invalidates_confirmed_fetch(
     await cluster.write_attributes({attr.name: original})
     assert cluster._sonoff_trvzbl_editor_loaded_key == (2, 0x02)
     assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
-    with pytest.raises(ZHAException, match="Run Schedule fetch"):
+    with pytest.raises(ZHAException, match="Schedule fetch cannot be confirmed"):
         await cluster.schedule_apply()
 
 
@@ -323,28 +805,45 @@ async def test_same_schedule_selection_preserves_confirmed_fetch(
             ]
         ),
     )
-    await cluster.schedule_fetch()
     _dispatch_schedule_response(cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07"))
+    _mark_editor_loaded(cluster)
     attr = getattr(cluster.AttributeDefs, f"schedule_editor_{selection}")
     await cluster.write_attributes({attr.name: 2})
     assert cluster._sonoff_trvzbl_editor_loaded_key == (2, 0x02)
     assert cluster._sonoff_trvzbl_confirmed_fetch_key == (2, 0x02)
 
 
+@pytest.mark.parametrize("selection", ["group", "day"])
 async def test_selection_change_invalidates_outstanding_fetch(
-    schedule_cluster, monkeypatch
+    schedule_cluster, monkeypatch, selection
 ):
-    """A late response cannot confirm a fetch invalidated by a day change."""
+    """A late response cannot confirm a fetch invalidated by a selection change."""
     cluster = schedule_cluster
     monkeypatch.setattr(cluster, "schedule_group_raw", mock.AsyncMock())
+    monkeypatch.setattr(
+        zigpy.zcl.Cluster,
+        "write_attributes",
+        mock.AsyncMock(
+            return_value=[
+                [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS, 0)]
+            ]
+        ),
+    )
     await cluster.schedule_fetch()
-    day = cluster.AttributeDefs.schedule_editor_day
-    await cluster.write_attributes({day.name: 0x04})
+    timer = cluster._sonoff_trvzbl_fetch_state["task"]
+    attr = getattr(cluster.AttributeDefs, f"schedule_editor_{selection}")
+    other, original = (1, 2) if selection == "group" else (0x04, 0x02)
+    await cluster.write_attributes({attr.name: other})
+    await asyncio.gather(timer, return_exceptions=True)
+    assert timer.cancelled()
+    assert cluster._sonoff_trvzbl_fetch_state is None
+    assert cluster._sonoff_trvzbl_fetch_request_key is None
+    assert cluster._sonoff_trvzbl_fetch_deadline == 0
     _dispatch_schedule_response(cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07"))
-    await cluster.write_attributes({day.name: 0x02})
-    assert cluster._sonoff_trvzbl_editor_loaded_key == (2, 0x02)
+    await cluster.write_attributes({attr.name: original})
+    assert cluster._sonoff_trvzbl_editor_loaded_key is None
     assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
-    with pytest.raises(ZHAException, match="Run Schedule fetch"):
+    with pytest.raises(ZHAException, match="Schedule fetch cannot be confirmed"):
         await cluster.schedule_apply()
 
 
@@ -377,8 +876,8 @@ async def test_expired_fetch_response_does_not_confirm_fetch(
         unsubscribe()
 
     assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
-    assert cluster._sonoff_trvzbl_editor_loaded_key == (2, 0x02)
-    assert cluster.get(cluster.AttributeDefs.schedule_period_1_temperature.id) == 2000
+    assert cluster._sonoff_trvzbl_editor_loaded_key is None
+    assert cluster.get(cluster.AttributeDefs.schedule_period_1_temperature.id) == 500
     assert cluster._sonoff_trvzbl_schedule_cache[(2, 0x02)]["editor_transitions"] == [
         (0, 2000)
     ]
@@ -390,12 +889,12 @@ async def test_expired_fetch_response_does_not_confirm_fetch(
         and event.value == "fetch loaded"
         for event in events
     )
-    with pytest.raises(ZHAException, match="Run Schedule fetch"):
+    with pytest.raises(ZHAException, match="Schedule fetch cannot be confirmed"):
         await cluster.schedule_apply()
 
 
-async def test_fetch_response_at_deadline_is_confirmed(schedule_cluster, monkeypatch):
-    """A matching response at the inclusive deadline still confirms the fetch."""
+async def test_fetch_response_at_deadline_is_unconfirmed(schedule_cluster, monkeypatch):
+    """A matching response at the deadline still cannot establish correlation."""
     cluster = schedule_cluster
     monkeypatch.setattr(cluster, "schedule_group_raw", mock.AsyncMock())
     await cluster.schedule_fetch()
@@ -405,9 +904,9 @@ async def test_fetch_response_at_deadline_is_confirmed(schedule_cluster, monkeyp
         _dispatch_schedule_response(
             cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07")
         )
-    assert cluster._sonoff_trvzbl_confirmed_fetch_key == (2, 0x02)
+    assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
     assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
-        "fetch loaded"
+        "fetch unconfirmed"
     )
 
 
@@ -442,10 +941,10 @@ async def test_expired_fetch_preserves_dirty_editor(
     )
 
 
-async def test_expired_fetch_keeps_unsupported_time_status(
+async def test_expired_fetch_does_not_load_unsupported_times(
     schedule_cluster, monkeypatch
 ):
-    """Do not replace an unsupported-schedule error with an expiry status."""
+    """An uncorrelated unsupported schedule cannot change the editor."""
     cluster = schedule_cluster
     monkeypatch.setattr(cluster, "schedule_group_raw", mock.AsyncMock())
     await cluster.schedule_fetch()
@@ -457,8 +956,9 @@ async def test_expired_fetch_keeps_unsupported_time_status(
         )
     assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
     assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
-        "unsupported times (not 30 min steps)"
+        "fetch unconfirmed"
     )
+    assert cluster._sonoff_trvzbl_editor_loaded_key is None
 
 
 async def test_schedule_fetch_superseded_by_editor_change(
@@ -535,7 +1035,7 @@ async def test_schedule_fetch_cancellation_before_matching_response(
     task = asyncio.create_task(cluster.schedule_fetch())
     try:
         await asyncio.wait_for(started.wait(), timeout=1)
-        assert cluster._sonoff_trvzbl_pending_fetch["completed"] is False
+        assert cluster._sonoff_trvzbl_fetch_state["response_received"] is False
         assert cluster._sonoff_trvzbl_fetch_deadline > 0
         assert cluster._sonoff_trvzbl_fetch_editor_revision == 0
 
@@ -546,7 +1046,7 @@ async def test_schedule_fetch_cancellation_before_matching_response(
         assert cluster._sonoff_trvzbl_fetch_deadline == 0.0
         assert cluster._sonoff_trvzbl_fetch_editor_revision is None
         assert cluster._sonoff_trvzbl_fetch_request_key is None
-        assert cluster._sonoff_trvzbl_pending_fetch is None
+        assert cluster._sonoff_trvzbl_fetch_state is None
         assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
             "fetch unconfirmed"
         )
@@ -565,7 +1065,7 @@ async def test_schedule_fetch_cancellation_before_matching_response(
 async def test_schedule_fetch_cancellation_after_matching_response(
     schedule_cluster, monkeypatch
 ):
-    """Preserve the received schedule and tracking when a send is interrupted."""
+    """Preserve the cached response and unconfirmed status on cancellation."""
     cluster = schedule_cluster
     started = asyncio.Event()
     release = asyncio.Event()
@@ -581,26 +1081,24 @@ async def test_schedule_fetch_cancellation_after_matching_response(
     task = asyncio.create_task(cluster.schedule_fetch())
     try:
         await asyncio.wait_for(started.wait(), timeout=1)
-        assert cluster._sonoff_trvzbl_pending_fetch["completed"] is True
-        deadline = cluster._sonoff_trvzbl_fetch_deadline
-        revision = cluster._sonoff_trvzbl_fetch_editor_revision
-        assert deadline > 0
-        assert revision == 0
+        assert cluster._sonoff_trvzbl_fetch_state is None
+        assert cluster._sonoff_trvzbl_fetch_deadline == 0
+        assert cluster._sonoff_trvzbl_fetch_editor_revision is None
 
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
 
-        assert cluster._sonoff_trvzbl_fetch_deadline == deadline
-        assert cluster._sonoff_trvzbl_fetch_editor_revision == revision
-        assert cluster._sonoff_trvzbl_pending_fetch is None
+        assert cluster._sonoff_trvzbl_fetch_deadline == 0
+        assert cluster._sonoff_trvzbl_fetch_editor_revision is None
+        assert cluster._sonoff_trvzbl_fetch_state is None
         assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
-            "fetch loaded"
+            "fetch unconfirmed"
         )
-        assert cluster._sonoff_trvzbl_editor_loaded_key == (2, 0x02)
-        assert cluster._sonoff_trvzbl_confirmed_fetch_key == (2, 0x02)
+        assert cluster._sonoff_trvzbl_editor_loaded_key is None
+        assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
         assert cluster.get(cluster.AttributeDefs.schedule_period_1_temperature.id) == (
-            2000
+            500
         )
         assert (2, 0x02) in cluster._sonoff_trvzbl_schedule_cache
     finally:
@@ -630,13 +1128,9 @@ async def test_schedule_fetch_transport_error_respects_matching_response(
         await cluster.schedule_fetch()
 
     status = cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR)
-    assert status == ("fetch loaded" if response == "matching" else "fetch failed")
-    if response == "matching":
-        assert cluster._sonoff_trvzbl_fetch_deadline > 0
-        assert cluster._sonoff_trvzbl_fetch_editor_revision == 0
-    else:
-        assert cluster._sonoff_trvzbl_fetch_deadline == 0
-        assert cluster._sonoff_trvzbl_fetch_editor_revision is None
+    assert status == ("fetch unconfirmed" if response == "matching" else "fetch failed")
+    assert cluster._sonoff_trvzbl_fetch_deadline == 0
+    assert cluster._sonoff_trvzbl_fetch_editor_revision is None
 
 
 async def test_schedule_apply_sends_payload_and_waits_for_matching_ack(
@@ -747,10 +1241,11 @@ async def test_schedule_apply_marks_timeout_as_unconfirmed(
 
 @pytest.mark.parametrize("old_status", [0, 1])
 @pytest.mark.parametrize("readback", ["matching", "mismatch", "missing"])
-async def test_uncertain_schedule_apply_requires_matching_readback(
-    schedule_cluster, monkeypatch, old_status, readback
+@pytest.mark.parametrize("days", [0x04, 0x06])
+async def test_uncertain_schedule_apply_does_not_trust_readback(
+    schedule_cluster, monkeypatch, old_status, readback, days
 ):
-    """A delayed ACK cannot confirm a later write after an unconfirmed apply."""
+    """Neither an old ACK nor an uncorrelated readback confirms an apply."""
     cluster = schedule_cluster
     _mark_editor_loaded(cluster)
     monkeypatch.setattr(cluster, "schedule_group_raw", mock.AsyncMock())
@@ -814,29 +1309,50 @@ async def test_uncertain_schedule_apply_requires_matching_readback(
             count = "02" if readback == "matching" else "01"
             _dispatch_schedule_response(
                 cluster,
-                bytes.fromhex(f"01 00 02 {count} 04 01 00 00 {temperature}{padding}"),
+                bytes.fromhex(
+                    f"01 00 02 {count} {days:02x} 01 00 00 {temperature}{padding}"
+                ),
             )
         release_read.set()
 
-        if readback == "matching":
-            await task
-            assert 2 not in cluster._sonoff_trvzbl_uncertain_schedule_groups
-            assert not cluster._sonoff_trvzbl_editor_dirty
-            assert (
-                cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR)
-                == "applied"
-            )
-            assert (2, 0x04) in cluster._sonoff_trvzbl_schedule_cache
-        else:
-            with pytest.raises(TimeoutError if readback == "missing" else ValueError):
+        if readback == "missing":
+            with pytest.raises(TimeoutError):
                 await task
-            assert 2 in cluster._sonoff_trvzbl_uncertain_schedule_groups
-            assert cluster._sonoff_trvzbl_editor_dirty
-            assert (
-                cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR)
-                == "apply unconfirmed"
-            )
+        else:
+            with pytest.raises(
+                ValueError, match="schedule readback cannot be confirmed"
+            ):
+                await task
+        assert 2 in cluster._sonoff_trvzbl_uncertain_schedule_groups
+        assert cluster._sonoff_trvzbl_editor_dirty
+        assert cluster.get(cluster.AttributeDefs.schedule_period_1_temperature.id) == (
+            2100
+        )
+        assert cluster._sonoff_trvzbl_editor_loaded_key is None
+        assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+        assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
+            "apply unconfirmed"
+        )
+        if readback == "matching":
+            for day in (0x02, 0x04):
+                if days & day:
+                    cached = cluster._sonoff_trvzbl_schedule_cache[(2, day)]
+                    assert cached["_editor_trusted"] is False
+                else:
+                    assert (2, day) not in cluster._sonoff_trvzbl_schedule_cache
+            day_attr = cluster.AttributeDefs.schedule_editor_day
+            for day in (0x02, 0x04):
+                await cluster.write_attributes({day_attr.name: day})
+                assert cluster._sonoff_trvzbl_editor_loaded_key is None
+                assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+                assert (
+                    cluster.get(cluster.AttributeDefs.schedule_period_1_temperature.id)
+                    == 500
+                )
+        else:
             assert (2, 0x04) not in cluster._sonoff_trvzbl_schedule_cache
+        with pytest.raises(ZHAException, match="Schedule fetch cannot be confirmed"):
+            await cluster.schedule_apply()
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -846,9 +1362,10 @@ async def test_uncertain_schedule_apply_requires_matching_readback(
 async def test_cancellation_after_readback_before_wait_resumes(
     schedule_cluster, monkeypatch, matched
 ):
-    """Preserve confirmed or mismatched verification after cancellation races."""
+    """Cancellation preserves the completed, unconfirmed readback result."""
     cluster = schedule_cluster
     _mark_editor_loaded(cluster)
+    cluster._sonoff_trvzbl_editor_dirty = True
     cluster._sonoff_trvzbl_uncertain_schedule_groups.add(2)
     monkeypatch.setattr(cluster, "schedule_group_raw", mock.AsyncMock())
     task = asyncio.create_task(cluster.schedule_apply())
@@ -863,20 +1380,24 @@ async def test_cancellation_after_readback_before_wait_resumes(
             cluster,
             bytes.fromhex(f"01 00 02 01 02 01 00 00 {temperature}"),
         )
-        assert ack.done() and not ack.cancelled()
+        assert ack.done() and not ack.cancelled() and ack.result() is None
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
 
         assert cluster._sonoff_trvzbl_pending_apply is None
         assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
-            "applied" if matched else "apply unconfirmed"
+            "apply unconfirmed"
         )
-        assert (2 in cluster._sonoff_trvzbl_uncertain_schedule_groups) is not matched
-        assert cluster._sonoff_trvzbl_confirmed_fetch_key == (
-            (2, 0x02) if matched else None
-        )
+        assert 2 in cluster._sonoff_trvzbl_uncertain_schedule_groups
+        assert cluster._sonoff_trvzbl_editor_dirty
+        assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
         assert ((2, 0x02) in cluster._sonoff_trvzbl_schedule_cache) is matched
+        if matched:
+            assert (
+                cluster._sonoff_trvzbl_schedule_cache[(2, 0x02)]["_editor_trusted"]
+                is False
+            )
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)

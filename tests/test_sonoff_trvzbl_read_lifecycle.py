@@ -119,6 +119,34 @@ async def test_read_coordinator_records_temporary_mode_verification(
     assert private._sonoff_trvzbl_temporary_mode_read_state is None
 
 
+async def test_active_schedule_group_refresh_waits_for_operation_lock(
+    clusters, monkeypatch
+):
+    """Do not overlap the uncached active-group read with a schedule operation."""
+    private, _ = clusters
+    read = mock.AsyncMock(
+        return_value=({PRIVATE.weekly_schedule_active_num.name: 2}, {})
+    )
+    monkeypatch.setattr(private, "read_attributes", read)
+
+    async with private._sonoff_trvzbl_op_lock:
+        private._sonoff_trvzbl_schedule_read(
+            "active schedule group", PRIVATE.weekly_schedule_active_num, delay=0
+        )
+        task = private._sonoff_trvzbl_read_tasks["active schedule group"]
+        await asyncio.sleep(0)
+        assert private._sonoff_trvzbl_active_schedule_group_read_state[
+            "read_in_progress"
+        ]
+        read.assert_not_awaited()
+
+    await asyncio.wait_for(task, timeout=1)
+    read.assert_awaited_once_with(
+        [PRIVATE.weekly_schedule_active_num.name], allow_cache=False
+    )
+    assert private._sonoff_trvzbl_active_schedule_group_read_state is None
+
+
 async def test_read_coordinator_retries_after_transient_exception(
     clusters, monkeypatch, caplog
 ):

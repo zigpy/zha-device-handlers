@@ -1,11 +1,18 @@
 """Regression tests for the Sonoff TRV-ZBL quirk audit fixes."""
 
+import asyncio
+import json
 import logging
 from unittest import mock
 
 import pytest
+from zha.application import Platform
+from zha.exceptions import ZHAException
+from zha.quirks import DEVICE_REGISTRY
+import zigpy.types as t
 from zigpy.zcl import ClusterType, foundation
 
+from tests import zha_helpers
 from zhaquirks.sonoff import trvzbl
 from zhaquirks.sonoff.trvzbl import (
     CustomSonoffCluster,
@@ -171,6 +178,7 @@ def test_trvzbl_schedule_read_response_preserves_raw_payload(
         cluster_ids={1: {CustomSonoffCluster.cluster_id: ClusterType.Server}},
     )
     cluster = device.endpoints[1].in_clusters[CustomSonoffCluster.cluster_id]
+    cluster._update_attribute(cluster.AttributeDefs.schedule_editor_group.id, 2)
     payload = bytes.fromhex("01 00 02 02 01 00 00 00 5c 07 68 01 d0 07")
 
     _dispatch_trvzbl_schedule_response(cluster, payload, caplog)
@@ -195,3 +203,210 @@ def test_trvzbl_schedule_write_ack_preserves_raw_payload(
     _dispatch_trvzbl_schedule_response(cluster, payload, caplog)
 
     assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_STATUS_ATTR) == "success"
+
+
+@pytest.fixture
+def synthetic_trvzbl_diagnostics(tmp_path, monkeypatch):
+    """Provide a minimal synthetic TRV-ZBL for gateway tests."""
+    data = json.loads(
+        (zha_helpers.DEVICES_DIR / "centralite-3405-l-0x10025310.json").read_text()
+    )
+    data["manufacturer"], data["model"] = "SONOFF", "TRV-ZBL"
+    signature = data["original_signature"]["endpoints"]["1"]
+    signature["device_type"] = "0x0301"
+    signature["input_clusters"] = ["0x0000", "0x0201", "0xfc11"]
+    signature["output_clusters"] = []
+    data["endpoints"]["1"]["in_clusters"] = [
+        {"cluster_id": cluster_id, "attributes": []}
+        for cluster_id in signature["input_clusters"]
+    ]
+    data["endpoints"]["1"]["out_clusters"] = []
+    (tmp_path / "synthetic-trv.json").write_text(json.dumps(data))
+    monkeypatch.setattr(zha_helpers, "DEVICES_DIR", tmp_path)
+
+
+async def test_schedule_entities_follow_unverified_reports_and_group_selection(
+    synthetic_trvzbl_diagnostics, monkeypatch, caplog
+):
+    """Exercise the actual ZHA sensors and selects with a synthetic device."""
+    async with zha_helpers.zha_gateway() as gateway:
+        device = await zha_helpers.join_device_from_diagnostics(
+            gateway, "synthetic-trv.json", DEVICE_REGISTRY
+        )
+        cluster = device.device.endpoints[1].in_clusters[CustomSonoffCluster.cluster_id]
+        defs = cluster.AttributeDefs
+        base_id = f"{device.ieee}-1"
+        monday = device.get_platform_entity(
+            Platform.SENSOR, unique_id=f"{base_id}-weekly_schedule_monday"
+        )
+        status = device.get_platform_entity(
+            Platform.SENSOR, unique_id=f"{base_id}-schedule_editor_apply_status"
+        )
+        weekly_status = device.get_platform_entity(
+            Platform.SENSOR, unique_id=f"{base_id}-weekly_schedule_status"
+        )
+        temporary_status = device.get_platform_entity(
+            Platform.SENSOR, unique_id=f"{base_id}-temporary_mode_editor_apply_status"
+        )
+        editor_group = device.get_platform_entity(
+            Platform.SELECT, unique_id=f"{base_id}-schedule_editor_group"
+        )
+        active_group = device.get_platform_entity(
+            Platform.SELECT, unique_id=f"{base_id}-weekly_schedule_active_num"
+        )
+        assert monday.native_value is None
+        assert status.native_value == "not fetched"
+        assert weekly_status.native_value is None
+        assert temporary_status.native_value == "not applied"
+        for day in trvzbl.SONOFF_TRVZBL_SCHEDULE_DAY_LOOKUP.values():
+            sensor = device.get_platform_entity(
+                Platform.SENSOR, unique_id=f"{base_id}-weekly_schedule_{day.lower()}"
+            )
+            assert sensor.native_value is None
+
+        cluster._update_attribute(defs.weekly_schedule_active_num.id, 0)
+        _dispatch_trvzbl_schedule_response(
+            cluster, bytes.fromhex("01 00 00 01 02 01 00 00 d0 07"), caplog
+        )
+        assert monday.native_value == "00:00/20"
+        assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+        with mock.patch.object(
+            monday,
+            "maybe_emit_state_changed_event",
+            wraps=monday.maybe_emit_state_changed_event,
+        ) as state_changed:
+            await editor_group.async_select_option("Schedule_2")
+            state_changed.assert_called()
+        assert monday.native_value is None
+        assert cluster.get(defs.weekly_schedule_active_num.id) == 0
+
+        await cluster.write_attributes({defs.schedule_editor_day.name: 0x02})
+        monkeypatch.setattr(cluster, "schedule_group_raw", mock.AsyncMock())
+        await cluster.schedule_fetch()
+        assert status.native_value == "fetch sent"
+        _dispatch_trvzbl_schedule_response(
+            cluster, bytes.fromhex("01 00 01 01 02 01 00 00 34 08"), caplog
+        )
+        assert status.native_value == "fetch unconfirmed"
+        assert monday.native_value == "00:00/21"
+        with pytest.raises(ZHAException, match="Schedule fetch cannot be confirmed"):
+            await cluster.schedule_apply()
+
+        cluster.write_attributes_raw = mock.AsyncMock(
+            return_value=(
+                [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)],
+                None,
+            )
+        )
+        await active_group.async_select_option("Schedule_3")
+        written = cluster.write_attributes_raw.await_args.args[0]
+        assert written[0].attrid == defs.weekly_schedule_active_num.id
+        assert written[0].value.value == 2
+        assert cluster.get(defs.schedule_editor_group.id) == 1
+        assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+
+
+async def test_schedule_status_restoration_and_active_group_refresh(
+    synthetic_trvzbl_diagnostics, monkeypatch
+):
+    """Reconcile restored statuses and refresh the active group through ZHA."""
+    async with zha_helpers.zha_gateway() as gateway:
+        device = await zha_helpers.join_device_from_diagnostics(
+            gateway, "synthetic-trv.json", DEVICE_REGISTRY
+        )
+        cluster = device.device.endpoints[1].in_clusters[CustomSonoffCluster.cluster_id]
+        defs = cluster.AttributeDefs
+        base_id = f"{device.ieee}-1"
+        status = device.get_platform_entity(
+            Platform.SENSOR, unique_id=f"{base_id}-schedule_editor_apply_status"
+        )
+        active = device.get_platform_entity(
+            Platform.SELECT, unique_id=f"{base_id}-weekly_schedule_active_num"
+        )
+        status_attr = defs.schedule_editor_apply_status
+        group_attr = defs.weekly_schedule_active_num
+        assert any(
+            group_attr in call.args[0]
+            for call in cluster.configure_reporting_multiple.await_args_list
+        )
+        cluster._update_attribute(defs.schedule_editor_group.id, 1)
+        cluster._update_attribute(group_attr.id, 0)
+        cluster._attr_cache.set_value(status_attr, "fetch sent")
+        zha_helpers._patch_cluster(cluster, {group_attr.id: t.uint8_t(2)})
+
+        await device.async_initialize(from_cache=True)
+        assert status.native_value == "fetch unconfirmed"
+        assert cluster._attr_cache.get(status_attr.id) == "fetch unconfirmed"
+        assert cluster._sonoff_trvzbl_confirmed_fetch_key is None
+
+        read_state = cluster._sonoff_trvzbl_active_schedule_group_read_state
+        read_task = cluster._sonoff_trvzbl_read_tasks["active schedule group"]
+        read_state["due_at"] = 0
+        read_state["wake_event"].set()
+        await asyncio.wait_for(read_task, timeout=1)
+        assert active.current_option == "Schedule 3"
+        assert cluster.get(defs.schedule_editor_group.id) == 1
+        assert any(
+            group_attr.id in call.args[0]
+            for call in cluster.read_attributes_raw.await_args_list
+        )
+        reporting = (
+            active._server_cluster_config[cluster.cluster_id]
+            .attributes[group_attr.name]
+            .reporting
+        )
+        assert reporting is not None
+
+        cluster._attr_cache.set_value(status_attr, "apply sent")
+        await device.async_initialize(from_cache=True)
+        assert status.native_value == "apply unconfirmed"
+
+        report = foundation.Attribute(
+            attrid=group_attr.id,
+            value=foundation.TypeValue(type=group_attr.zcl_type, value=t.uint8_t(0)),
+        )
+        frame = foundation.ZCLHeader.general(
+            tsn=1,
+            command_id=foundation.GeneralCommand.Report_Attributes,
+            direction=foundation.Direction.Server_to_Client,
+        ).serialize() + (
+            foundation.GENERAL_COMMANDS[foundation.GeneralCommand.Report_Attributes]
+            .schema([report])
+            .serialize()
+        )
+        hdr, args = cluster.deserialize(frame)
+        cluster.handle_message(hdr, args)
+        assert active.current_option == "Schedule 1"
+        assert cluster.get(defs.schedule_editor_group.id) == 1
+
+        cluster._attr_cache.set_value(status_attr, "fetch superseded")
+        await device.async_initialize(from_cache=True)
+        assert status.native_value == "fetch superseded"
+
+        monkeypatch.setattr(cluster, "schedule_group_raw", mock.AsyncMock())
+        await cluster.schedule_fetch()
+        await device.async_initialize(from_cache=True)
+        assert status.native_value == "fetch sent"
+        cluster._sonoff_trvzbl_finish_fetch(
+            cluster._sonoff_trvzbl_fetch_state, "fetch unconfirmed"
+        )
+
+        selected_key = (1, cluster.get(defs.schedule_editor_day.id))
+        cluster._sonoff_trvzbl_editor_loaded_key = selected_key
+        cluster._sonoff_trvzbl_confirmed_fetch_key = selected_key
+        started = asyncio.Event()
+
+        async def send(**kwargs):
+            started.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(cluster, "schedule_group_raw", send)
+        apply_task = asyncio.create_task(cluster.schedule_apply())
+        try:
+            await asyncio.wait_for(started.wait(), timeout=1)
+            await device.async_initialize(from_cache=True)
+            assert status.native_value == "apply sent"
+        finally:
+            apply_task.cancel()
+            await asyncio.gather(apply_task, return_exceptions=True)
+            cluster.sonoff_trvzbl_cancel_tasks()
