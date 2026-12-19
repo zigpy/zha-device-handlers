@@ -128,6 +128,7 @@ from zhaquirks.xiaomi.aqara.thermostat_aeu001 import (
     AqaraNTCType,
     AqaraThermostatPreset,
     AqaraThermostatW500Cluster,
+    encode_ntc_beta,
 )
 from zhaquirks.xiaomi.aqara.thermostat_agl001 import ScheduleEvent, ScheduleSettings
 import zhaquirks.xiaomi.aqara.weather
@@ -3460,6 +3461,39 @@ def test_aqara_w500_ntc_sensor_type_units(zigpy_device_from_v2_quirk, raw, expec
 
     opple_cluster.update_attribute(attr.id, raw)
     assert opple_cluster.get(attr.name) == expected
+
+
+def test_aqara_w500_encode_ntc_beta():
+    """The beta ends up in the two least significant bytes of the float."""
+    assert encode_ntc_beta(3430) == 3424.83740234375
+    for beta in (1000, 3435, 3950, 9999):
+        encoded = encode_ntc_beta(beta)
+        assert int.from_bytes(t.Single(encoded).serialize()[:2], "little") == beta
+        assert not encoded.is_integer()
+    assert abs(encode_ntc_beta(3950) - 3950) < 8
+
+
+async def test_aqara_w500_ntc_sensor_type_writes_beta(zigpy_device_from_v2_quirk):
+    """Selecting an NTC sensor type also writes the beta the presets use."""
+    device = zigpy_device_from_v2_quirk("Aqara", "lumi.airrtc.aeu001")
+    opple_cluster = device.endpoints[1].opple_cluster
+    attrs = AqaraThermostatW500Cluster.AttributeDefs
+    opple_cluster._write_attributes = mock.AsyncMock(
+        return_value=[
+            [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]
+        ]
+    )
+
+    await opple_cluster.write_attributes(
+        {attrs.ntc_sensor_type.name: AqaraNTCType.NTC_50k}
+    )
+
+    assert len(opple_cluster._write_attributes.mock_calls) == 1
+    written = opple_cluster._write_attributes.mock_calls[0].args[0]
+    assert [(attr.attrid, attr.value.type, attr.value.value) for attr in written] == [
+        (attrs.ntc_sensor_type.id, DataTypeId.uint32, 50),
+        (attrs.ntc_beta.id, DataTypeId.single, encode_ntc_beta(3950)),
+    ]
 
 
 @pytest.mark.parametrize("raw", [0x08, 0xFF])
