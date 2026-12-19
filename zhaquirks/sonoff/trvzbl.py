@@ -7,6 +7,11 @@ import time
 from typing import Any
 import weakref
 
+from zha.application.helpers import write_attributes_safe
+from zha.application.platforms.climate import (
+    HVACMode,
+    Thermostat as ZHAClimateThermostat,
+)
 from zha.application.platforms.number import ThermostatLocalTempCalibration
 from zha.application.platforms.number.device_class import NumberMode
 from zha.exceptions import ZHAException
@@ -326,6 +331,64 @@ class SonoffSystemMode(t.enum8):
     Off = 0x00
     Auto = 0x01
     Manual = 0x04
+
+
+class SonoffTRVZBLClimate(ZHAClimateThermostat):
+    """Climate entity with the TRV-ZBL's heating-only system modes."""
+
+    _SYSTEM_MODE_TO_HVAC_MODE = {
+        int(SonoffSystemMode.Off): HVACMode.OFF,
+        int(SonoffSystemMode.Auto): HVACMode.AUTO,
+        int(SonoffSystemMode.Manual): HVACMode.HEAT,
+    }
+    _HVAC_MODE_TO_SYSTEM_MODE = {
+        HVACMode.OFF: SonoffSystemMode.Off,
+        HVACMode.AUTO: SonoffSystemMode.Auto,
+        HVACMode.HEAT: SonoffSystemMode.Manual,
+    }
+
+    @property
+    def hvac_mode(self) -> HVACMode | None:
+        """Return the TRV-ZBL system mode as a Home Assistant mode."""
+        try:
+            system_mode = int(self._system_mode)
+        except (TypeError, ValueError):
+            return None
+
+        return self._SYSTEM_MODE_TO_HVAC_MODE.get(system_mode)
+
+    @property
+    def hvac_modes(self) -> list[HVACMode]:
+        """Return the heating-only modes supported by the TRV-ZBL."""
+        return [HVACMode.OFF, HVACMode.AUTO, HVACMode.HEAT]
+
+    @property
+    def system_mode_string(self) -> str | None:
+        """Return the device mode and its matching Home Assistant mode."""
+        mode = self.hvac_mode
+        if mode is None:
+            return None
+        return f"[{self._system_mode}]/{mode.value}"
+
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        """Write the matching standard ZCL system mode."""
+        if hvac_mode not in self.hvac_modes:
+            self.warning(
+                "can't set '%s' mode. Supported modes are: %s",
+                hvac_mode,
+                self.hvac_modes,
+            )
+            return
+
+        await write_attributes_safe(
+            self._cluster,
+            {
+                Thermostat.AttributeDefs.system_mode.name: (
+                    self._HVAC_MODE_TO_SYSTEM_MODE[hvac_mode]
+                )
+            },
+        )
+        self.maybe_emit_state_changed_event()
 
 
 class SonoffDeviceWorkMode(t.enum8):
@@ -2765,6 +2828,12 @@ SONOFF_TRVZBL_QUIRK_BUILDER = (
     QuirkBuilder("SONOFF", "TRV-ZBL")
     .replaces(SonoffThermostat)
     .replaces(CustomSonoffCluster)
+    .replaces_entity(
+        ZHAClimateThermostat,
+        SonoffTRVZBLClimate,
+        endpoint_id=1,
+        cluster_id=SonoffThermostat.cluster_id,
+    )
     .removes_entity(EntityFilter(entity_cls=ThermostatLocalTempCalibration))
     # The standard Thermostat cluster handles system modes;
     # private cluster 0xFC11 handles the TRV-ZBL advanced parameters.
