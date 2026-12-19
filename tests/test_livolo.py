@@ -288,6 +288,7 @@ async def test_write_left_switch() -> None:
         bytes.fromhex("7cd21ae9020100010100000000000000"),
     ]
     assert {call["src_ep"] for call in device.calls} == {1}
+    assert {call["ask_for_ack"] for call in device.calls} == {False}
     assert cluster.get(ATTR_LEFT) is True
 
 
@@ -314,6 +315,7 @@ async def test_poll() -> None:
     assert frames(device) == [bytes.fromhex("010002")]
     assert device.calls[0]["src_ep"] == 8
     assert device.calls[0]["cluster"] == 0x0006
+    assert device.calls[0]["ask_for_ack"] is False
 
 
 class FakeOnOff:

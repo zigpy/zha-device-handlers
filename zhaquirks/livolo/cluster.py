@@ -689,6 +689,11 @@ class LivoloPowerConfiguration(CustomCluster):
             sequence=tsn,
             data=data,
             expect_reply=False,
+            # Livolo switches are sleepy end devices.  Their parent buffers the
+            # frame and delivers it on the next poll, but the device only sends
+            # the APS ACK if it is already awake.  Asking for one makes a valid
+            # command fail with APS_NO_ACK.
+            ask_for_ack=False,
         )
         return False
 
