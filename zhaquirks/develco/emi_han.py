@@ -30,8 +30,8 @@ class FrientElectricalMeasurement(CustomCluster, ElectricalMeasurement):
 
     The device reports the total active power in W and has no AC power multiplier
     or divisor. Without them, ZHA scales the total active power with the power
-    divisor, which the technical manual fixes to 1000, so it showed 1/1000 of the
-    value.
+    divisor, which the technical manual fixes to 1000, so it would show 1/1000 of
+    the value.
     """
 
     _CONSTANT_ATTRIBUTES = {
