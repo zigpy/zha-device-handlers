@@ -239,7 +239,7 @@ def _add_gangs(
     """
     builder = (
         builder.filter(_reports_one_endpoint)
-        .device_class(TuyaFastResponseSwitch)
+        .zigpy_device_class(TuyaFastResponseSwitch)
         .replaces_endpoint(1, device_type=device_type)
     )
     for endpoint_id in range(2, gangs + 1):

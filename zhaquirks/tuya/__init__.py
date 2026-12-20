@@ -597,7 +597,7 @@ def is_default_response(data: bytes) -> bool:
 class TuyaFastDefaultResponseMixin:
     """Device mixin that sends Default Responses at critical priority.
 
-    Some Tuya devices repeat a report every 200 ms, about twelve times, until its
+    Some Tuya devices repeat a report every 200 ms, up to 16 times, until its
     Default Response arrives. Queued behind other requests the response comes too
     late, and the repeats keep the network busy enough that commands wait minutes.
     Critical priority skips zigpy's request queues, so the response arrives in time.

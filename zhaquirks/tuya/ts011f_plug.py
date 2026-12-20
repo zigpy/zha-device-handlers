@@ -1909,8 +1909,8 @@ class TongouBreakerDevice(
 ):
     """Tongou TO-Q-SY1-JZT whose Default Responses skip the request queue.
 
-    The breaker repeats a report that asks for a Default Response every 200 ms, about
-    twelve times, until the response arrives.
+    The breaker repeats a report that asks for a Default Response every 200 ms, up
+    to 16 times, until the response arrives.
     """
 
     tuya_spell_read_attributes = True
@@ -1935,6 +1935,6 @@ class TongouBreakerDevice(
         endpoint_id=1, cluster_id=TemperatureMeasurement.cluster_id
     )
     .exposes_feature(TUYA_PLUG_ONOFF)
-    .device_class(TongouBreakerDevice)
+    .zigpy_device_class(TongouBreakerDevice)
     .add_to_registry()
 )
