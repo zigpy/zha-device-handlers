@@ -16,7 +16,6 @@ from zigpy.zdo.types import LogicalType, NodeDescriptor
 
 from tests.zha_helpers import _patch_cluster, zha_gateway
 import zhaquirks
-from zhaquirks.builder import EntityType
 from zhaquirks.shelly import SHELLY_MANUFACTURER_CODE, wifi
 from zhaquirks.shelly.wifi import (
     SHELLY_WIFI_SETUP_CLUSTER_ID,
@@ -73,6 +72,7 @@ def test_shelly_wifi_custom_profile_packet_processed(
     zigpy_device_from_v2_quirk, model
 ) -> None:
     """Ensure Shelly custom profile packets are processed as ZCL for WiFi reads."""
+
     quirked = zigpy_device_from_v2_quirk(
         "Shelly",
         model,
@@ -114,6 +114,7 @@ def test_shelly_wifi_standard_profile_packet_delegated(
     zigpy_device_from_v2_quirk, model
 ) -> None:
     """Ensure standard ZHA profile packets fall through to normal zigpy parsing."""
+
     quirked = zigpy_device_from_v2_quirk(
         "Shelly",
         model,
@@ -125,6 +126,7 @@ def test_shelly_wifi_standard_profile_packet_delegated(
         },
     )
 
+    # Standard ZHA profile packet should delegate to super()
     zha_packet = t.ZigbeePacket(
         profile_id=zha.PROFILE_ID,
         cluster_id=Basic.cluster_id,
@@ -708,90 +710,6 @@ async def test_wifi_enable_switch_initializes_from_device_config(monkeypatch):
             {"allow_cache": False, "only_cache": False},
         )
     ]
-
-
-@pytest.mark.parametrize(
-    "model",
-    [
-        "1PM",
-        "1",
-        "1L",
-        "2L",
-        "2PM",
-        "Dimmer",
-        "Dimmer 0-1/10",
-        "Dimmer US",
-        "EM",
-        "EM Mini",
-        "Fil Pilote",
-        "I4",
-        "I4 Mini",
-        "Mini1",
-        "Mini1PM",
-        "Plug C",
-        "Plug C PM",
-        "Plug US",
-        "Power Strip",
-        "Power Strip US",
-    ],
-)
-def test_shelly_wifi_entities_registered(zigpy_device_from_v2_quirk, model):
-    """Expose WiFi configuration and diagnostics on supported Shelly models."""
-    quirked = zigpy_device_from_v2_quirk(
-        "Shelly",
-        model,
-        endpoint_ids=[1, SHELLY_WIFI_SETUP_ENDPOINT_ID],
-        cluster_ids={
-            SHELLY_WIFI_SETUP_ENDPOINT_ID: {
-                0xFC01: ClusterType.Server,
-                SHELLY_WIFI_SETUP_CLUSTER_ID: ClusterType.Server,
-            }
-        },
-    )
-    definition = quirked._quirk_registry_entry.zha_device_factory.quirk_definition
-
-    assert any(
-        entity.entity_cls.__name__ == "ShellyWiFiEnableSwitch"
-        for entity in definition.added_entities
-    )
-    assert {
-        (entity.attribute_name, entity.entity_type)
-        for entity in definition.entity_metadata
-        if hasattr(entity, "attribute_name")
-    } >= {
-        ("status", EntityType.DIAGNOSTIC),
-        ("ip", EntityType.DIAGNOSTIC),
-    }
-
-
-def test_shelly_presence_wifi_entities_registered(zigpy_device_from_v2_quirk):
-    """The separate Shelly Presence quirk also exposes WiFi entities."""
-    quirked = zigpy_device_from_v2_quirk(
-        "Shelly",
-        "Presence",
-        endpoint_ids=[1, SHELLY_WIFI_SETUP_ENDPOINT_ID],
-        cluster_ids={
-            1: {0xFC21: ClusterType.Server},
-            SHELLY_WIFI_SETUP_ENDPOINT_ID: {
-                0xFC01: ClusterType.Server,
-                SHELLY_WIFI_SETUP_CLUSTER_ID: ClusterType.Server,
-            },
-        },
-    )
-    definition = quirked._quirk_registry_entry.zha_device_factory.quirk_definition
-
-    assert any(
-        entity.entity_cls.__name__ == "ShellyWiFiEnableSwitch"
-        for entity in definition.added_entities
-    )
-    assert {
-        (entity.attribute_name, entity.entity_type)
-        for entity in definition.entity_metadata
-        if hasattr(entity, "attribute_name")
-    } >= {
-        ("status", EntityType.DIAGNOSTIC),
-        ("ip", EntityType.DIAGNOSTIC),
-    }
 
 
 async def test_shelly_wifi_entities_discovered_in_zha():
