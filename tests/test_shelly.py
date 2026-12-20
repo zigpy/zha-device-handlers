@@ -1,15 +1,23 @@
 """Tests for Shelly quirks."""
 
 import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from zha.application import Platform
+from zha.quirks import DEVICE_REGISTRY
+import zigpy.device
 from zigpy.profiles import zha
 import zigpy.types as t
 from zigpy.zcl import ClusterType, foundation
 from zigpy.zcl.clusters.general import Basic
+from zigpy.zdo.types import LogicalType, NodeDescriptor
 
+from tests.zha_helpers import _patch_cluster, zha_gateway
 import zhaquirks
-from zhaquirks.shelly import SHELLY_MANUFACTURER_CODE
+from zhaquirks.builder import EntityType
+from zhaquirks.shelly import SHELLY_MANUFACTURER_CODE, wifi
 from zhaquirks.shelly.wifi import (
     SHELLY_WIFI_SETUP_CLUSTER_ID,
     SHELLY_WIFI_SETUP_ENDPOINT_ID,
@@ -121,3 +129,300 @@ def test_shelly_wifi_standard_profile_packet_delegated(
     assert rsp_key is not None
     assert rsp_key.endpoint_id == 1
     assert rsp_key.cluster_id == Basic.cluster_id
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_set_wifi_enabled_applies_staged_configuration(monkeypatch, enabled):
+    """WiFi Enable writes reset, set the value, then apply the configuration."""
+    writes = []
+
+    async def write_attributes_safe(cluster, attributes):
+        writes.append(attributes.copy())
+
+    monkeypatch.setattr(
+        wifi, "write_attributes_safe", write_attributes_safe, raising=False
+    )
+    setter = getattr(wifi, "set_wifi_enabled", None)
+    assert setter is not None
+
+    await setter(object(), enabled)
+
+    assert writes == [
+        {wifi.ShellyWiFiSetupCluster.AttributeDefs.action.name: 0},
+        {wifi.ShellyWiFiSetupCluster.AttributeDefs.enable.name: enabled},
+        {wifi.ShellyWiFiSetupCluster.AttributeDefs.action.name: 1},
+    ]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_wifi_enable_switch_refreshes_status(monkeypatch, enabled):
+    """The config switch reads back WiFi status and IP after applying a change."""
+    switch_cls = getattr(wifi, "ShellyWiFiEnableSwitch", None)
+    assert switch_cls is not None
+
+    cluster = object()
+    writes = []
+    reads = []
+    state_changes = []
+    tasks = []
+
+    async def set_enabled(cluster_arg, enabled_arg):
+        writes.append((cluster_arg, enabled_arg))
+
+    async def read_attributes(cluster_arg, attributes, **kwargs):
+        reads.append((cluster_arg, attributes, kwargs))
+
+    async def no_sleep(_delay):
+        pass
+
+    async def refresh_wifi_attributes():
+        await read_attributes(
+            cluster,
+            ["enable", "status", "ip"],
+            allow_cache=False,
+            only_cache=False,
+        )
+        state_changes.append(True)
+
+    async def refresh_wifi_attributes_after_delay():
+        await no_sleep(wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY)
+        await refresh_wifi_attributes()
+
+    def create_background_task(coroutine, name):
+        task = asyncio.create_task(coroutine, name=name)
+        tasks.append(task)
+        return task
+
+    monkeypatch.setattr(wifi, "set_wifi_enabled", set_enabled)
+    monkeypatch.setattr(wifi, "safe_read", read_attributes)
+    monkeypatch.setattr(wifi, "asyncio", SimpleNamespace(sleep=no_sleep), raising=False)
+    switch = SimpleNamespace(
+        _cluster=cluster,
+        _tracked_tasks=[],
+        unique_id="test-shelly-wifi",
+        _refresh_wifi_attributes=refresh_wifi_attributes,
+        _refresh_wifi_attributes_after_delay=refresh_wifi_attributes_after_delay,
+        device=SimpleNamespace(
+            gateway=SimpleNamespace(async_create_background_task=create_background_task)
+        ),
+    )
+
+    await switch_cls.async_turn_on_off(switch, enabled)
+    if tasks:
+        await asyncio.gather(*tasks)
+
+    assert writes == [(cluster, enabled)]
+    assert reads == [
+        (
+            cluster,
+            ["enable", "status", "ip"],
+            {"allow_cache": False, "only_cache": False},
+        ),
+        (
+            cluster,
+            ["enable", "status", "ip"],
+            {"allow_cache": False, "only_cache": False},
+        ),
+    ]
+    assert state_changes == [True, True]
+
+
+async def test_wifi_enable_switch_initializes_from_device_config(monkeypatch):
+    """Refresh staged cluster values before showing the Enable attribute."""
+    writes = []
+    reads = []
+    cluster = object()
+
+    async def write_attributes_safe(cluster_arg, attributes):
+        writes.append((cluster_arg, attributes.copy()))
+
+    async def read_attributes(cluster_arg, attributes, **kwargs):
+        reads.append((cluster_arg, attributes, kwargs))
+
+    monkeypatch.setattr(wifi, "write_attributes_safe", write_attributes_safe)
+    monkeypatch.setattr(wifi, "safe_read", read_attributes)
+
+    async def refresh_wifi_attributes():
+        await read_attributes(
+            cluster,
+            ["enable", "status", "ip"],
+            allow_cache=False,
+            only_cache=False,
+        )
+
+    switch = SimpleNamespace(
+        _cluster=cluster,
+        _refresh_wifi_attributes=refresh_wifi_attributes,
+    )
+
+    await wifi.ShellyWiFiEnableSwitch.async_initialize_cluster(switch, cluster)
+
+    assert writes == [
+        (cluster, {wifi.ShellyWiFiSetupCluster.AttributeDefs.action.name: 0})
+    ]
+    assert reads == [
+        (
+            cluster,
+            ["enable", "status", "ip"],
+            {"allow_cache": False, "only_cache": False},
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "1PM",
+        "1",
+        "1L",
+        "2L",
+        "2PM",
+        "Dimmer",
+        "Dimmer 0-1/10",
+        "Dimmer US",
+        "EM",
+        "EM Mini",
+        "Fil Pilote",
+        "I4",
+        "I4 Mini",
+        "Mini1",
+        "Mini1PM",
+        "Plug C",
+        "Plug C PM",
+        "Plug US",
+        "Power Strip",
+        "Power Strip US",
+    ],
+)
+def test_shelly_wifi_entities_registered(zigpy_device_from_v2_quirk, model):
+    """Expose WiFi configuration and diagnostics on supported Shelly models."""
+    quirked = zigpy_device_from_v2_quirk(
+        "Shelly",
+        model,
+        endpoint_ids=[1, SHELLY_WIFI_SETUP_ENDPOINT_ID],
+        cluster_ids={
+            SHELLY_WIFI_SETUP_ENDPOINT_ID: {
+                0xFC01: ClusterType.Server,
+                SHELLY_WIFI_SETUP_CLUSTER_ID: ClusterType.Server,
+            }
+        },
+    )
+    definition = quirked._quirk_registry_entry.zha_device_factory.quirk_definition
+
+    assert any(
+        entity.entity_cls.__name__ == "ShellyWiFiEnableSwitch"
+        for entity in definition.added_entities
+    )
+    assert {
+        (entity.attribute_name, entity.entity_type)
+        for entity in definition.entity_metadata
+        if hasattr(entity, "attribute_name")
+    } >= {
+        ("status", EntityType.DIAGNOSTIC),
+        ("ip", EntityType.DIAGNOSTIC),
+    }
+
+
+def test_shelly_presence_wifi_entities_registered(zigpy_device_from_v2_quirk):
+    """The separate Shelly Presence quirk also exposes WiFi entities."""
+    quirked = zigpy_device_from_v2_quirk(
+        "Shelly",
+        "Presence",
+        endpoint_ids=[1, SHELLY_WIFI_SETUP_ENDPOINT_ID],
+        cluster_ids={
+            1: {0xFC21: ClusterType.Server},
+            SHELLY_WIFI_SETUP_ENDPOINT_ID: {
+                0xFC01: ClusterType.Server,
+                SHELLY_WIFI_SETUP_CLUSTER_ID: ClusterType.Server,
+            },
+        },
+    )
+    definition = quirked._quirk_registry_entry.zha_device_factory.quirk_definition
+
+    assert any(
+        entity.entity_cls.__name__ == "ShellyWiFiEnableSwitch"
+        for entity in definition.added_entities
+    )
+    assert {
+        (entity.attribute_name, entity.entity_type)
+        for entity in definition.entity_metadata
+        if hasattr(entity, "attribute_name")
+    } >= {
+        ("status", EntityType.DIAGNOSTIC),
+        ("ip", EntityType.DIAGNOSTIC),
+    }
+
+
+async def test_shelly_wifi_entities_discovered_in_zha():
+    """The Shelly WiFi quirk creates its switch and diagnostic sensors in ZHA."""
+    async with zha_gateway() as gateway:
+        ieee = t.EUI64.convert("00:12:4b:00:00:00:00:01")
+        device = zigpy.device.Device(
+            gateway.application_controller, ieee, t.NWK(0x1234)
+        )
+        device.manufacturer = "Shelly"
+        device.model = "1L"
+        device.node_desc = NodeDescriptor(
+            logical_type=LogicalType.Router, manufacturer_code=SHELLY_MANUFACTURER_CODE
+        )
+
+        endpoints = {
+            1: (0x0104, 0x010A, [0, 3, 4, 5, 6], [0x19]),
+            2: (0x0104, 0x0000, [7], [3, 4, 5, 6]),
+            3: (0x0104, 0x0000, [7], [3, 4, 5, 6]),
+            239: (
+                0xC001,
+                0x2001,
+                [0xFC01, SHELLY_WIFI_SETUP_CLUSTER_ID],
+                [],
+            ),
+            242: (0xA1E0, 0x0061, [], [0x21]),
+        }
+        for endpoint_id, (
+            profile_id,
+            device_type,
+            in_clusters,
+            out_clusters,
+        ) in endpoints.items():
+            endpoint = device.add_endpoint(endpoint_id)
+            endpoint.profile_id = profile_id
+            endpoint.device_type = device_type
+            for cluster_id in in_clusters:
+                endpoint.add_input_cluster(cluster_id)
+            for cluster_id in out_clusters:
+                endpoint.add_output_cluster(cluster_id)
+
+        device = DEVICE_REGISTRY.resolve(device)
+        for endpoint in device.endpoints.values():
+            endpoint.request = AsyncMock(return_value=[0])
+
+        wifi_cluster = device.endpoints[SHELLY_WIFI_SETUP_ENDPOINT_ID].in_clusters[
+            SHELLY_WIFI_SETUP_CLUSTER_ID
+        ]
+        _patch_cluster(
+            wifi_cluster,
+            {
+                0: t.CharacterString("disconnected"),
+                1: t.CharacterString(""),
+                4: t.Bool.false,
+            },
+        )
+        gateway.application_controller.devices[ieee] = device
+        await gateway.async_device_initialized(device)
+        await gateway.async_block_till_done()
+
+        zha_device = gateway.get_device(ieee)
+        wifi_switch = zha_device.get_platform_entity(
+            Platform.SWITCH, unique_id=f"{ieee}-239-wifi_enabled"
+        )
+        wifi_status = zha_device.get_platform_entity(
+            Platform.SENSOR, unique_id=f"{ieee}-239-status"
+        )
+        wifi_ip = zha_device.get_platform_entity(
+            Platform.SENSOR, unique_id=f"{ieee}-239-ip"
+        )
+
+        assert isinstance(wifi_switch, wifi.ShellyWiFiEnableSwitch)
+        assert wifi_switch.is_on is False
+        assert wifi_status.native_value == "disconnected"
+        assert wifi_ip.native_value == ""
