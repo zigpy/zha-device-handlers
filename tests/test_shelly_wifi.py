@@ -657,6 +657,52 @@ async def test_wifi_startup_retries_when_enable_readback_is_missing(monkeypatch)
     assert switch._tracked_tasks == []
 
 
+async def test_wifi_startup_retry_backoff_caps_at_maximum_delay(monkeypatch):
+    """Startup retries grow only to the configured maximum delay."""
+    cluster = _WeakrefableCluster()
+    background_tasks = []
+    delays = []
+    device = SimpleNamespace(available=True)
+    real_sleep = asyncio.sleep
+
+    async def write_attributes_safe(_cluster, _attributes):
+        pass
+
+    async def safe_read(_cluster, _attributes, **_kwargs):
+        return {}
+
+    async def sleep(delay):
+        delays.append(delay)
+        if len(delays) == 8:
+            device.available = False
+        await real_sleep(0)
+
+    def create_background_task(coroutine, name):
+        task = asyncio.create_task(coroutine, name=name)
+        background_tasks.append(task)
+        return task
+
+    monkeypatch.setattr(wifi, "write_attributes_safe", write_attributes_safe)
+    monkeypatch.setattr(wifi, "safe_read", safe_read)
+    monkeypatch.setattr(wifi.asyncio, "sleep", sleep)
+    device.gateway = SimpleNamespace(
+        async_create_background_task=create_background_task
+    )
+    switch = object.__new__(_TestWiFiSwitch)
+    switch._cluster = cluster
+    switch._tracked_tasks = []
+    switch._unique_id = "retry-backoff-cap-test"
+    switch.maybe_emit_state_changed_event = lambda: None
+    switch._test_device = device
+
+    await wifi.ShellyWiFiEnableSwitch.async_initialize_cluster(switch, cluster)
+    await background_tasks[0]
+
+    assert delays == [1, 2, 4, 8, 16, 32, 60, 60]
+    assert not switch.available
+    assert switch._tracked_tasks == []
+
+
 async def test_wifi_startup_retries_reset_after_reset_write_fails(monkeypatch):
     """An uncertain reset write is retried before the Enable readback."""
     cluster = _WeakrefableCluster()
