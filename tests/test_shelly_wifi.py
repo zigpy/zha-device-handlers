@@ -860,6 +860,74 @@ async def test_delayed_status_refresh_retries_missing_status(monkeypatch):
     assert state_changes == [True, True]
 
 
+async def test_delayed_status_refresh_retries_after_read_failure(monkeypatch):
+    """Transient read errors are logged and retried with backoff."""
+    cluster = _WeakrefableCluster()
+    delays = []
+    debug_messages = []
+    read_count = 0
+    real_sleep = asyncio.sleep
+
+    async def refresh():
+        nonlocal read_count
+        read_count += 1
+        if read_count == 1:
+            raise TimeoutError("temporary read failure")
+        return {"status": "got ip", "ip": "192.0.2.1"}
+
+    async def sleep(delay):
+        delays.append(delay)
+        await real_sleep(0)
+
+    monkeypatch.setattr(wifi.asyncio, "sleep", sleep)
+    switch = object.__new__(_TestWiFiSwitch)
+    switch._cluster = cluster
+    switch.debug = lambda *args: debug_messages.append(args)
+    switch._refresh_wifi_attributes = refresh
+    switch._test_device = SimpleNamespace(available=True)
+
+    await wifi.ShellyWiFiEnableSwitch._refresh_wifi_attributes_after_delay(switch)
+
+    assert read_count == 2
+    assert delays == [
+        wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY,
+        wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY * 2,
+    ]
+    assert len(debug_messages) == 1
+    assert (
+        debug_messages[0][0]
+        == "Could not refresh Shelly Wi-Fi diagnostics during delayed refresh: %s"
+    )
+    assert isinstance(debug_messages[0][1], TimeoutError)
+
+
+async def test_delayed_status_refresh_propagates_cancellation(monkeypatch):
+    """Cancellation interrupts delayed refresh instead of being retried."""
+    cluster = _WeakrefableCluster()
+    delays = []
+    read_count = 0
+
+    async def refresh():
+        nonlocal read_count
+        read_count += 1
+        raise asyncio.CancelledError
+
+    async def sleep(delay):
+        delays.append(delay)
+
+    monkeypatch.setattr(wifi.asyncio, "sleep", sleep)
+    switch = object.__new__(_TestWiFiSwitch)
+    switch._cluster = cluster
+    switch._refresh_wifi_attributes = refresh
+    switch._test_device = SimpleNamespace(available=True)
+
+    with pytest.raises(asyncio.CancelledError):
+        await wifi.ShellyWiFiEnableSwitch._refresh_wifi_attributes_after_delay(switch)
+
+    assert read_count == 1
+    assert delays == [wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY]
+
+
 async def test_delayed_status_refresh_retries_missing_ip(monkeypatch):
     """A successful Status read with missing IP is retried for reconciliation."""
     cluster = _WeakrefableCluster()

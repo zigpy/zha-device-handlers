@@ -417,8 +417,20 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
             if not self.device.available:
                 return
 
-            async with _get_wifi_setup_lock(self._cluster):
-                readback = await self._refresh_wifi_attributes()
+            try:
+                async with _get_wifi_setup_lock(self._cluster):
+                    readback = await self._refresh_wifi_attributes()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.debug(
+                    "Could not refresh Shelly Wi-Fi diagnostics during delayed refresh: %s",
+                    exc,
+                )
+                if not self.device.available:
+                    return
+                delay = min(delay * 2, SHELLY_WIFI_STATUS_REFRESH_MAX_RETRY_DELAY)
+                continue
 
             status = readback.get(ShellyWiFiSetupCluster.AttributeDefs.status.name)
             ip_address = readback.get(ShellyWiFiSetupCluster.AttributeDefs.ip.name)
