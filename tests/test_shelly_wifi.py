@@ -199,7 +199,7 @@ async def test_cancelled_wifi_apply_recovers_before_propagating(monkeypatch):
 async def test_failed_apply_keeps_switch_unavailable_until_recovery_confirms(
     monkeypatch,
 ):
-    """Unconfirmed settings recovery gates the switch until retry readback succeeds."""
+    """Unconfirmed settings recovery gates the switch until Enable readback succeeds."""
     cluster = _WeakrefableCluster()
     apply_error = wifi.ZHAException("apply timed out")
     background_tasks = []
@@ -719,6 +719,67 @@ async def test_wifi_startup_refreshes_transient_connection_status(monkeypatch):
         {"allow_cache": False, "only_cache": False},
     )
     assert reads == [expected_read, expected_read, expected_read]
+    assert state_changes
+    assert switch._tracked_tasks == []
+
+
+async def test_wifi_startup_reconciles_when_status_readback_is_missing(monkeypatch):
+    """A partial startup readback triggers a delayed diagnostics refresh."""
+    cluster = _WeakrefableCluster()
+    background_tasks = []
+    delays = []
+    reads = []
+    state_changes = []
+    real_sleep = asyncio.sleep
+
+    async def write_attributes_safe(_cluster, _attributes):
+        pass
+
+    async def safe_read(cluster_arg, attributes, **kwargs):
+        reads.append((cluster_arg, attributes, kwargs))
+        if len(reads) == 1:
+            return {"enable": True, "ip": ""}
+        return {"enable": True, "status": "got ip", "ip": "192.0.2.1"}
+
+    async def sleep(delay):
+        delays.append(delay)
+        await real_sleep(0)
+
+    def create_background_task(coroutine, name):
+        task = asyncio.create_task(coroutine, name=name)
+        background_tasks.append(task)
+        return task
+
+    monkeypatch.setattr(wifi, "write_attributes_safe", write_attributes_safe)
+    monkeypatch.setattr(wifi, "safe_read", safe_read)
+    monkeypatch.setattr(wifi.asyncio, "sleep", sleep)
+    switch = object.__new__(_TestWiFiSwitch)
+    switch._cluster = cluster
+    switch._tracked_tasks = []
+    switch._unique_id = "partial-startup-refresh-test"
+    switch.maybe_emit_state_changed_event = lambda: state_changes.append(True)
+    switch._test_device = SimpleNamespace(
+        available=True,
+        gateway=SimpleNamespace(async_create_background_task=create_background_task),
+    )
+
+    await wifi.ShellyWiFiEnableSwitch.async_initialize_cluster(switch, cluster)
+    initialization_task = switch._wifi_initialization_task
+    assert initialization_task is not None
+    await initialization_task
+
+    assert switch._wifi_setup_initialized
+    assert len(background_tasks) == 2
+    await asyncio.gather(*background_tasks)
+    await real_sleep(0)
+
+    assert delays == [wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY]
+    expected_read = (
+        cluster,
+        ["enable", "status", "ip"],
+        {"allow_cache": False, "only_cache": False},
+    )
+    assert reads == [expected_read, expected_read]
     assert state_changes
     assert switch._tracked_tasks == []
 

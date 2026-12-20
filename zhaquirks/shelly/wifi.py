@@ -367,10 +367,10 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
                 ):
                     self._wifi_setup_initialized = True
                     self.maybe_emit_state_changed_event()
-                    if (
-                        readback.get(ShellyWiFiSetupCluster.AttributeDefs.status.name)
-                        == "connecting"
-                    ):
+                    status = readback.get(
+                        ShellyWiFiSetupCluster.AttributeDefs.status.name
+                    )
+                    if not status or status == "connecting":
                         try:
                             self._schedule_wifi_status_refresh()
                         except Exception as exc:
