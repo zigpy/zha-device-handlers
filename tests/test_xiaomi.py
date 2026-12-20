@@ -3463,13 +3463,33 @@ async def test_aqara_w500_ntc_sensor_type_writes_beta(zigpy_device_from_v2_quirk
 
 @pytest.mark.parametrize("raw", [0x08, 0xFF])
 def test_aqara_w500_manual_preset(zigpy_device_from_v2_quirk, raw):
-    """Some W500 firmware versions report the manual preset as 0xFF."""
+    """The manual preset is 0xFF, but zigbee2mqtt documents it as 8."""
     device = zigpy_device_from_v2_quirk("Aqara", "lumi.airrtc.aeu001")
     opple_cluster = device.endpoints[1].opple_cluster
     attr = AqaraThermostatW500Cluster.AttributeDefs.preset
 
     opple_cluster.update_attribute(attr.id, raw)
     assert opple_cluster.get(attr.name) == AqaraThermostatPreset.Manual
+
+
+async def test_aqara_w500_manual_preset_write(zigpy_device_from_v2_quirk):
+    """Selecting the manual preset writes 0xFF, since 8 selects another preset."""
+    device = zigpy_device_from_v2_quirk("Aqara", "lumi.airrtc.aeu001")
+    opple_cluster = device.endpoints[1].opple_cluster
+    attr = AqaraThermostatW500Cluster.AttributeDefs.preset
+    opple_cluster._write_attributes = mock.AsyncMock(
+        return_value=[
+            [foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]
+        ]
+    )
+
+    await opple_cluster.write_attributes({attr.name: AqaraThermostatPreset.Manual})
+
+    assert len(opple_cluster._write_attributes.mock_calls) == 1
+    written = opple_cluster._write_attributes.mock_calls[0].args[0]
+    assert [(a.attrid, a.value.type, a.value.value) for a in written] == [
+        (attr.id, DataTypeId.uint8, 0xFF),
+    ]
 
 
 def test_w100_signature_and_clusters(zigpy_device_from_v2_quirk):

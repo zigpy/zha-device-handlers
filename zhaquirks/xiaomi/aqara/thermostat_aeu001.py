@@ -54,7 +54,7 @@ class AqaraThermostatPreset(t.enum8):
     Sleep = 0x03
     Vacation = 0x05
     Evening = 0x06
-    Manual = 0x08
+    Manual = 0xFF
 
 
 class AqaraThermostatState(t.enum8):
@@ -169,8 +169,10 @@ class AqaraThermostatW500Cluster(XiaomiAqaraE1Cluster):
             # The resistance is written in kOhm, but the device reports it in Ohm
             # after a power cycle.
             value = AqaraNTCType(value // 1000)
-        elif attrid == self.AttributeDefs.preset.id and value == 0xFF:
-            # Some firmware versions report the manual preset as 0xFF.
+        elif attrid == self.AttributeDefs.preset.id and value == 0x08:
+            # zigbee2mqtt documents the manual preset as 8. Firmware 0x0a1a
+            # reports it as 0xFF and switches to another preset when 8 is
+            # written, so 8 is only accepted when reported.
             value = AqaraThermostatPreset.Manual
         super()._update_attribute(attrid, value)
 
