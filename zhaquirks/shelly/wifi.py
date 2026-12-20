@@ -230,7 +230,7 @@ def add_wifi_setup_entities(builder: QuirkBuilder) -> QuirkBuilder:
         .sensor(
             attribute_name=ShellyWiFiSetupCluster.AttributeDefs.ip.name,
             cluster_id=SHELLY_WIFI_SETUP_CLUSTER_ID,
-            endpoint_id=SHELLY_WIFI_SETUP_CLUSTER_ID,
+            endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID,
             entity_type=EntityType.DIAGNOSTIC,
             attribute_initialized_from_cache=False,
             translation_key="wifi_ip",
