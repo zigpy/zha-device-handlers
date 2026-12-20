@@ -220,7 +220,7 @@ async def test_wifi_startup_initialization_is_backgrounded_and_gates_switch(
             {"allow_cache": False, "only_cache": False},
         )
     ]
-    assert switch.available
+    assert getattr(switch, "available")
     assert switch._tracked_tasks == []
 
 
@@ -284,7 +284,7 @@ async def test_wifi_startup_initialization_retries_when_device_becomes_available
         (cluster, {wifi.ShellyWiFiSetupCluster.AttributeDefs.action.name: 0})
     ]
     assert len(reads) == 1
-    assert switch.available
+    assert getattr(switch, "available")
     assert switch._tracked_tasks == []
 
 
@@ -337,7 +337,7 @@ async def test_wifi_startup_retries_when_enable_readback_is_missing(monkeypatch)
     assert delays == [1]
     assert len(writes) == 2
     assert len(reads) == 2
-    assert switch.available
+    assert getattr(switch, "available")
     assert switch._tracked_tasks == []
 
 
@@ -480,3 +480,4 @@ async def test_delayed_refresh_schedule_failure_preserves_readback_error(monkeyp
     assert err.value is read_error
     assert len(debug_messages) == 1
     assert "Could not schedule Shelly Wi-Fi status refresh" in debug_messages[0][0]
+
