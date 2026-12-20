@@ -205,12 +205,7 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
 
             await self._refresh_wifi_attributes()
 
-        self._tracked_tasks.append(
-            self.device.gateway.async_create_background_task(
-                self._refresh_wifi_attributes_after_delay(),
-                name=f"shelly_wifi_status_refresh_{self.unique_id}",
-            )
-        )
+        ShellyWiFiEnableSwitch._schedule_wifi_status_refresh(self)
 
     async def _recover_wifi_settings(self, previous_enabled: bool | None) -> None:
         """Reload stored settings and restore the cached Enable value if needed."""
@@ -249,6 +244,33 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
             )
         except Exception as restore_exc:
             self.debug("Could not restore cached Shelly Wi-Fi Enable: %s", restore_exc)
+
+    def _schedule_wifi_status_refresh(self) -> None:
+        """Keep one delayed status refresh and release its task when complete."""
+        previous_task = getattr(self, "_wifi_status_refresh_task", None)
+        if previous_task is not None and not previous_task.done():
+            previous_task.cancel()
+
+        task = self.device.gateway.async_create_background_task(
+            self._refresh_wifi_attributes_after_delay(),
+            name=f"shelly_wifi_status_refresh_{self.unique_id}",
+        )
+        self._tracked_tasks.append(task)
+        self._wifi_status_refresh_task = task
+        task.add_done_callback(
+            lambda completed_task: (
+                ShellyWiFiEnableSwitch._cleanup_wifi_status_refresh_task(
+                    self, completed_task
+                )
+            )
+        )
+
+    def _cleanup_wifi_status_refresh_task(self, task: asyncio.Task) -> None:
+        """Remove completed refresh tasks from the entity's lifetime tracking list."""
+        if task in self._tracked_tasks:
+            self._tracked_tasks.remove(task)
+        if getattr(self, "_wifi_status_refresh_task", None) is task:
+            self._wifi_status_refresh_task = None
 
     async def _refresh_wifi_attributes(self) -> dict[str, Any]:
         """Refresh current WiFi configuration and connection diagnostics."""
