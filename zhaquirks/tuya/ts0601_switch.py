@@ -22,8 +22,7 @@ from zhaquirks.const import (
     OUTPUT_CLUSTERS,
     PROFILE_ID,
 )
-from zhaquirks.device import CustomZigpyDevice
-from zhaquirks.tuya import BaseEnchantedDevice, TuyaSwitch
+from zhaquirks.tuya import TuyaSwitch
 from zhaquirks.tuya.mcu import (
     MoesSwitchManufCluster,
     TuyaOnOff,
@@ -134,15 +133,10 @@ class TuyaSingleSwitchTO(TuyaSwitch):
     }
 
 
-class TuyaSingleSwitchGP(TuyaSwitch, BaseEnchantedDevice):
+class TuyaSingleSwitchGP(TuyaSwitch):
     """Tuya single channel switch with GreenPowerProxy cluster device."""
 
     quirk_id = TUYA_PLUG_MANUFACTURER
-
-    # The power-on state and backlight selects are only created once the device has
-    # reported a value for them, so query the datapoints at configuration
-    tuya_spell_read_attributes = False
-    tuya_spell_data_query = True
 
     signature = {
         MODELS_INFO: [
@@ -204,15 +198,6 @@ class TuyaSingleSwitchGP(TuyaSwitch, BaseEnchantedDevice):
     }
 
 
-class TuyaQueriedSwitch(CustomZigpyDevice, BaseEnchantedDevice):
-    """Multi-gang Tuya switch that queries its datapoints at configuration."""
-
-    # The power-on state and backlight selects are only created once the device has
-    # reported a value for them, so query the datapoints at configuration
-    tuya_spell_read_attributes = False
-    tuya_spell_data_query = True
-
-
 GREEN_POWER_ENDPOINT_ID = 242
 
 
@@ -248,7 +233,6 @@ def _add_gangs(
     """
     builder = (
         builder.filter(_reports_one_endpoint)
-        .device_class(TuyaQueriedSwitch)
         .exposes_feature(TUYA_PLUG_MANUFACTURER)
         .replaces_endpoint(1, device_type=device_type)
     )
