@@ -699,6 +699,42 @@ async def test_panel_linkage_attribute_writes(
         assert private.get(SONOFF.panel_linkage_target_temperature.id) == expected[1]
 
 
+@pytest.mark.parametrize(
+    ("linkage_attribute", "invalid_value", "error"),
+    [
+        (
+            SONOFF.panel_linkage_target_temperature,
+            499,
+            "linked target temperature must be 5-30 C",
+        ),
+        (
+            SONOFF.external_temperature_input,
+            10001,
+            "remote temperature must be between -30 and 100 C",
+        ),
+    ],
+)
+async def test_invalid_linkage_input_prevents_schedule_group_write(
+    clusters, valve, linkage_attribute, invalid_value, error
+):
+    """Reject invalid linkage data before activating the requested schedule group."""
+    private, _ = clusters
+
+    attributes = {
+        SONOFF.schedule_editor_group.name: 1,
+        linkage_attribute.name: invalid_value,
+    }
+
+    if linkage_attribute == SONOFF.external_temperature_input:
+        attributes[SONOFF.external_temperature_sensor.name] = True
+
+    with pytest.raises(ValueError, match=error):
+        await private.write_attributes(attributes)
+
+    assert valve.writes == []
+    assert private.get(SONOFF.weekly_schedule_active_num.id) is None
+
+
 async def test_quirk_managed_write_reports_later_failure(clusters, valve):
     """Report a panel-linkage failure after a successful schedule-group write."""
     private, _ = clusters

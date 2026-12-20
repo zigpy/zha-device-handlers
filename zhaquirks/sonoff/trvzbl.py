@@ -3062,6 +3062,52 @@ class CustomSonoffCluster(CustomCluster):
             editor_defs.append(getattr(defs, f"schedule_period_{period}_temperature"))
         _sonoff_trvzbl_validate_editor_write(self, remaining_attributes, editor_defs)
 
+        # Validate every linkage value before the first device-backed write.
+        # In particular, schedule-group activation below must not succeed if
+        # a later panel/remote-temperature write would fail during encoding.
+        found_panel_target, panel_target = _sonoff_trvzbl_peek(
+            remaining_attributes, defs.panel_linkage_target_temperature
+        )
+        found_panel_enabled, panel_enabled = _sonoff_trvzbl_peek(
+            remaining_attributes, defs.panel_linkage_enabled
+        )
+        if found_panel_enabled and not bool(panel_enabled):
+            _sonoff_trvzbl_encode_panel_linkage(0x00)
+        elif found_panel_target:
+            _sonoff_trvzbl_encode_panel_linkage(0x01, int(panel_target))
+        elif found_panel_enabled:
+            cached_panel_target = self._attr_cache.get(
+                SONOFF_TRVZBL_PANEL_LINKAGE_TARGET_TEMPERATURE_ATTR
+            )
+            _sonoff_trvzbl_encode_panel_linkage(
+                0x01 if cached_panel_target is not None else 0x02,
+                int(cached_panel_target or 0),
+            )
+
+        found_remote_temp, remote_temp = _sonoff_trvzbl_peek(
+            remaining_attributes, defs.external_temperature_input
+        )
+        found_remote_enabled, remote_enabled = _sonoff_trvzbl_peek(
+            remaining_attributes, defs.external_temperature_sensor
+        )
+        if found_remote_enabled:
+            if bool(remote_enabled):
+                remote_sample = (
+                    int(remote_temp)
+                    if found_remote_temp
+                    else self._sonoff_trvzbl_fresh_remote_sample()
+                )
+                _sonoff_trvzbl_encode_remote_temperature(
+                    0x01 if remote_sample is not None else 0x02,
+                    int(remote_sample or 0),
+                )
+            else:
+                _sonoff_trvzbl_encode_remote_temperature(0x00)
+        elif found_remote_temp and self._attr_cache.get(
+            SONOFF_TRVZBL_EXTERNAL_TEMPERATURE_SENSOR_ATTR, False
+        ):
+            _sonoff_trvzbl_encode_remote_temperature(0x01, int(remote_temp))
+
         found, value = _sonoff_trvzbl_pop(
             remaining_attributes, defs.schedule_editor_group
         )
@@ -3261,7 +3307,9 @@ class CustomSonoffCluster(CustomCluster):
         if hdr.command_id == self.ClientCommandDefs.schedule_group_response.id:
             # scheduleGroup is an unsolicited device response. When zigpy does not know its schema, it still
             # reaches this handler, so parse it manually in the quirk and update the local virtual attributes.
-            schedule = parse_sonoff_trvzbl_schedule_group(args)
+            # Decoded CommandSchema payloads expose the actual bytes as args.data.
+            # Keep the fallback for callers that provide raw bytes directly.
+            schedule = parse_sonoff_trvzbl_schedule_group(getattr(args, "data", args))
             if schedule is None:
                 LOGGER.debug(
                     "TRV-ZBL schedule group response: unable to decode %r", args
