@@ -26,9 +26,12 @@ from zhaquirks.const import (
     OUTPUT_CLUSTERS,
     PROFILE_ID,
 )
+from zhaquirks.device import CustomZigpyDevice
 from zhaquirks.legacy import CustomDevice, signature_matches
 from zhaquirks.tuya import (
+    BaseEnchantedDevice,
     EnchantedDevice,
+    TuyaFastDefaultResponseMixin,
     TuyaNewManufCluster,
     TuyaZB1888Cluster,
     TuyaZBE000Cluster,
@@ -1901,6 +1904,19 @@ class Plug_v7(EnchantedDevice):
     }
 
 
+class TongouBreakerDevice(
+    TuyaFastDefaultResponseMixin, CustomZigpyDevice, BaseEnchantedDevice
+):
+    """Tongou TO-Q-SY1-JZT whose Default Responses skip the request queue.
+
+    The breaker repeats a report that asks for a Default Response every 200 ms, up
+    to 16 times, until the response arrives.
+    """
+
+    tuya_spell_read_attributes = True
+    tuya_spell_data_query = False
+
+
 # Tongou TO-Q-SY1-JZT. The firmware sends TemperatureMeasurement reports that
 # expect a Default Response, but the value is not a usable temperature. The
 # Plug_CB_Metering replacement drops the cluster, so the reports are never
@@ -1919,6 +1935,6 @@ class Plug_v7(EnchantedDevice):
         endpoint_id=1, cluster_id=TemperatureMeasurement.cluster_id
     )
     .exposes_feature(TUYA_PLUG_ONOFF)
-    .tuya_enchantment()
+    .zigpy_device_class(TongouBreakerDevice)
     .add_to_registry()
 )
