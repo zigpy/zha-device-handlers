@@ -73,7 +73,6 @@ def test_shelly_wifi_custom_profile_packet_processed(
     zigpy_device_from_v2_quirk, model
 ) -> None:
     """Ensure Shelly custom profile packets are processed as ZCL for WiFi reads."""
-
     quirked = zigpy_device_from_v2_quirk(
         "Shelly",
         model,
@@ -115,7 +114,6 @@ def test_shelly_wifi_standard_profile_packet_delegated(
     zigpy_device_from_v2_quirk, model
 ) -> None:
     """Ensure standard ZHA profile packets fall through to normal zigpy parsing."""
-
     quirked = zigpy_device_from_v2_quirk(
         "Shelly",
         model,
@@ -127,7 +125,6 @@ def test_shelly_wifi_standard_profile_packet_delegated(
         },
     )
 
-    # Standard ZHA profile packet should delegate to super()
     zha_packet = t.ZigbeePacket(
         profile_id=zha.PROFILE_ID,
         cluster_id=Basic.cluster_id,
@@ -472,7 +469,7 @@ async def test_delayed_wifi_refresh_waits_for_cluster_transaction_lock(monkeypat
 
     async def refresh():
         refresh_started.set()
-        return {"status": "disconnected"}
+        return {"status": "disconnected", "ip": "0.0.0.0"}
 
     monkeypatch.setattr(wifi, "asyncio", SimpleNamespace(sleep=no_sleep), raising=False)
     switch = SimpleNamespace(

@@ -370,7 +370,15 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
                     status = readback.get(
                         ShellyWiFiSetupCluster.AttributeDefs.status.name
                     )
-                    if not status or status == "connecting":
+                    ip_address = readback.get(
+                        ShellyWiFiSetupCluster.AttributeDefs.ip.name
+                    )
+                    if (
+                        not status
+                        or status == "connecting"
+                        or ip_address is None
+                        or (status == "got ip" and not ip_address)
+                    ):
                         try:
                             self._schedule_wifi_status_refresh()
                         except Exception as exc:
@@ -402,7 +410,7 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
         return result
 
     async def _refresh_wifi_attributes_after_delay(self) -> None:
-        """Refresh diagnostics until a transient Wi-Fi connection completes."""
+        """Refresh partial or transient diagnostics until Wi-Fi state settles."""
         delay = SHELLY_WIFI_STATUS_REFRESH_DELAY
         while self.device.available:
             await asyncio.sleep(delay)
@@ -413,16 +421,24 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
                 readback = await self._refresh_wifi_attributes()
 
             status = readback.get(ShellyWiFiSetupCluster.AttributeDefs.status.name)
+            ip_address = readback.get(ShellyWiFiSetupCluster.AttributeDefs.ip.name)
             if not self.device.available:
                 return
 
-            if status and status != "connecting":
+            if (
+                status
+                and status != "connecting"
+                and ip_address is not None
+                and not (status == "got ip" and not ip_address)
+            ):
                 return
 
             if not status:
                 self.debug(
                     "Shelly Wi-Fi Status readback missing during delayed refresh"
                 )
+            elif ip_address is None or (status == "got ip" and not ip_address):
+                self.debug("Shelly Wi-Fi IP readback missing during delayed refresh")
 
             delay = min(delay * 2, SHELLY_WIFI_STATUS_REFRESH_MAX_RETRY_DELAY)
 
