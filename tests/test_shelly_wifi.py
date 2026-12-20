@@ -369,7 +369,9 @@ async def test_wifi_startup_stops_retries_when_device_goes_offline(monkeypatch):
     monkeypatch.setattr(wifi, "write_attributes_safe", write_attributes_safe)
     monkeypatch.setattr(wifi, "safe_read", safe_read)
     monkeypatch.setattr(wifi.asyncio, "sleep", sleep)
-    device.gateway = SimpleNamespace(async_create_background_task=create_background_task)
+    device.gateway = SimpleNamespace(
+        async_create_background_task=create_background_task
+    )
     switch = object.__new__(_TestWiFiSwitch)
     switch._cluster = cluster
     switch._tracked_tasks = []
