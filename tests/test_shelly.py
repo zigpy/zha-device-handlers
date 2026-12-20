@@ -227,6 +227,71 @@ async def test_wifi_enable_switch_refreshes_status(monkeypatch, enabled):
     assert state_changes == [True, True]
 
 
+async def test_wifi_enable_switch_initialization_handles_write_failure(monkeypatch):
+    """A failed Action=0 write is logged and does not trigger a readback."""
+    debug_messages = []
+    refresh = AsyncMock()
+
+    async def fail_write(_cluster, _attributes):
+        raise TimeoutError("request timed out")
+
+    monkeypatch.setattr(wifi, "write_attributes_safe", fail_write)
+    switch = SimpleNamespace(
+        debug=lambda *args: debug_messages.append(args),
+        _refresh_wifi_attributes=refresh,
+    )
+
+    await wifi.ShellyWiFiEnableSwitch.async_initialize_cluster(switch, object())
+
+    assert len(debug_messages) == 1
+    assert debug_messages[0][0] == "Could not refresh staged Shelly Wi-Fi settings: %s"
+    assert str(debug_messages[0][1]) == "request timed out"
+    refresh.assert_not_awaited()
+
+
+async def test_wifi_enable_switch_delayed_refresh_reads_attributes(monkeypatch):
+    """The delayed refresh waits once, then reads current WiFi attributes."""
+    cluster = object()
+    delays = []
+    reads = []
+    state_changes = []
+
+    async def sleep(delay):
+        delays.append(delay)
+
+    async def read_attributes(cluster_arg, attributes, **kwargs):
+        reads.append((cluster_arg, attributes, kwargs))
+
+    async def refresh_wifi_attributes():
+        await read_attributes(
+            cluster,
+            ["enable", "status", "ip"],
+            allow_cache=False,
+            only_cache=False,
+        )
+        state_changes.append(True)
+
+    monkeypatch.setattr(wifi, "asyncio", SimpleNamespace(sleep=sleep), raising=False)
+    monkeypatch.setattr(wifi, "safe_read", read_attributes)
+    switch = SimpleNamespace(
+        _cluster=cluster,
+        _refresh_wifi_attributes=refresh_wifi_attributes,
+        maybe_emit_state_changed_event=lambda: state_changes.append(True),
+    )
+
+    await wifi.ShellyWiFiEnableSwitch._refresh_wifi_attributes_after_delay(switch)
+
+    assert delays == [wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY]
+    assert reads == [
+        (
+            cluster,
+            ["enable", "status", "ip"],
+            {"allow_cache": False, "only_cache": False},
+        )
+    ]
+    assert state_changes == [True]
+
+
 async def test_wifi_enable_switch_initializes_from_device_config(monkeypatch):
     """Refresh staged cluster values before showing the Enable attribute."""
     writes = []
