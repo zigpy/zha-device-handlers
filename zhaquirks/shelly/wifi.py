@@ -208,6 +208,9 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
             raise ZHAException("Shelly Wi-Fi setup is still initializing")
 
         async with _get_wifi_setup_lock(self._cluster):
+            if not getattr(self, "_wifi_setup_initialized", True):
+                raise ZHAException("Shelly Wi-Fi setup is still initializing")
+
             previous_enabled = self._cluster.get(
                 ShellyWiFiSetupCluster.AttributeDefs.enable.name
             )
@@ -227,6 +230,12 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
                             "Could not schedule Shelly Wi-Fi initialization retry: %s",
                             exc,
                         )
+                try:
+                    ShellyWiFiEnableSwitch._schedule_wifi_status_refresh(self)
+                except Exception as exc:
+                    self.debug(
+                        "Could not schedule Shelly Wi-Fi status refresh: %s", exc
+                    )
                 raise
 
             try:

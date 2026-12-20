@@ -535,6 +535,11 @@ async def test_wifi_enable_switch_recovers_staged_settings_on_apply_failure(
 
     monkeypatch.setattr(wifi, "write_attributes_safe", write_attributes_safe)
     monkeypatch.setattr(wifi, "safe_read", read_attributes)
+    monkeypatch.setattr(
+        wifi.ShellyWiFiEnableSwitch,
+        "_schedule_wifi_status_refresh",
+        lambda _switch: None,
+    )
     switch = SimpleNamespace(
         _cluster=cluster,
         _tracked_tasks=[],
