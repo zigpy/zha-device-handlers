@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 from weakref import WeakKeyDictionary
 
 from zha.application.helpers import safe_read, write_attributes_safe
@@ -193,20 +194,13 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
     async def async_turn_on_off(self, state: bool) -> None:
         """Apply a staged WiFi setting, then refresh the reported cluster values."""
         async with _get_wifi_setup_lock(self._cluster):
+            previous_enabled = self._cluster.get(
+                ShellyWiFiSetupCluster.AttributeDefs.enable.name
+            )
             try:
                 await set_wifi_enabled(self._cluster, state)
             except Exception:
-                try:
-                    await write_attributes_safe(
-                        self._cluster,
-                        {ShellyWiFiSetupCluster.AttributeDefs.action.name: 0},
-                    )
-                    await self._refresh_wifi_attributes()
-                except Exception as recovery_exc:
-                    self.debug(
-                        "Could not recover staged Shelly Wi-Fi settings: %s",
-                        recovery_exc,
-                    )
+                await self._recover_wifi_settings(previous_enabled)
                 raise
 
             await self._refresh_wifi_attributes()
@@ -218,9 +212,47 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
             )
         )
 
-    async def _refresh_wifi_attributes(self) -> None:
+    async def _recover_wifi_settings(self, previous_enabled: bool | None) -> None:
+        """Reload stored settings and restore the cached Enable value if needed."""
+        reset_succeeded = False
+        try:
+            await write_attributes_safe(
+                self._cluster, {ShellyWiFiSetupCluster.AttributeDefs.action.name: 0}
+            )
+            reset_succeeded = True
+        except Exception as recovery_exc:
+            self.debug(
+                "Could not reload stored Shelly Wi-Fi settings: %s", recovery_exc
+            )
+
+        try:
+            readback = await self._refresh_wifi_attributes()
+        except Exception as recovery_exc:
+            readback = {}
+            self.debug("Could not read back Shelly Wi-Fi settings: %s", recovery_exc)
+
+        enable_attribute = ShellyWiFiSetupCluster.AttributeDefs.enable
+        if not reset_succeeded:
+            self._restore_cached_wifi_enabled(previous_enabled)
+            self.debug(
+                "Shelly Wi-Fi recovery reset failed; restored cached Enable if available"
+            )
+        elif readback.get(enable_attribute.name) is None:
+            self._restore_cached_wifi_enabled(previous_enabled)
+            self.debug("Shelly Wi-Fi Enable readback missing after recovery")
+
+    def _restore_cached_wifi_enabled(self, value: bool | None) -> None:
+        """Restore or clear the cached Enable value after an unconfirmed recovery."""
+        try:
+            self._cluster.update_attribute(
+                ShellyWiFiSetupCluster.AttributeDefs.enable, value
+            )
+        except Exception as restore_exc:
+            self.debug("Could not restore cached Shelly Wi-Fi Enable: %s", restore_exc)
+
+    async def _refresh_wifi_attributes(self) -> dict[str, Any]:
         """Refresh current WiFi configuration and connection diagnostics."""
-        await safe_read(
+        result = await safe_read(
             self._cluster,
             [
                 ShellyWiFiSetupCluster.AttributeDefs.enable.name,
@@ -231,11 +263,13 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
             only_cache=False,
         )
         self.maybe_emit_state_changed_event()
+        return result
 
     async def _refresh_wifi_attributes_after_delay(self) -> None:
         """Refresh status after the Shelly has time to reconnect or disconnect."""
         await asyncio.sleep(SHELLY_WIFI_STATUS_REFRESH_DELAY)
-        await self._refresh_wifi_attributes()
+        async with _get_wifi_setup_lock(self._cluster):
+            await self._refresh_wifi_attributes()
 
 
 def add_wifi_setup_entities(builder: QuirkBuilder) -> QuirkBuilder:
