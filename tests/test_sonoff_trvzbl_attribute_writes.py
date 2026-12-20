@@ -563,8 +563,8 @@ async def test_temporary_mode_duration_accepts_limits(clusters, valve, mode, dur
     ]
 
 
-async def test_schedule_group_selection_is_local(clusters, valve):
-    """Select an editor group without changing the device's active group."""
+async def test_schedule_group_selection_activates_device_group(clusters, valve):
+    """Selecting an editor group activates it on the device."""
     private, _ = clusters
     private._update_attribute(SONOFF.weekly_schedule_active_num.id, 2)
     load_schedule = mock.Mock()
@@ -575,11 +575,36 @@ async def test_schedule_group_selection_is_local(clusters, valve):
             {SONOFF.schedule_editor_group.name: 1}, manufacturer=0x1234
         )
 
-    assert valve.writes == []
-    assert private.get(SONOFF.weekly_schedule_active_num.id) == 2
+    assert valve.writes == [
+        (
+            CustomSonoffCluster.cluster_id,
+            {SONOFF.weekly_schedule_active_num.name: 1},
+            {"manufacturer": 0x1234},
+        )
+    ]
+    assert private.get(SONOFF.weekly_schedule_active_num.id) == 1
     assert private.get(SONOFF.schedule_editor_group.id) == 1
     assert private._sonoff_trvzbl_editor_revision == 1
     load_schedule.assert_called_once_with(private)
+
+
+async def test_schedule_group_selection_rejection_preserves_state(clusters, valve):
+    """A rejected activation must not change the editor or its confirmation."""
+    private, _ = clusters
+    private._update_attribute(SONOFF.weekly_schedule_active_num.id, 0)
+    private._update_attribute(SONOFF.schedule_editor_group.id, 0)
+    private._sonoff_trvzbl_confirmed_fetch_key = (0, 0x02)
+    private._sonoff_trvzbl_editor_dirty = True
+    valve.rejected.add(SONOFF.weekly_schedule_active_num.name)
+
+    result = await private.write_attributes({SONOFF.schedule_editor_group.name: 1})
+
+    assert result[0][0].status == foundation.Status.FAILURE
+    assert private.get(SONOFF.weekly_schedule_active_num.id) == 0
+    assert private.get(SONOFF.schedule_editor_group.id) == 0
+    assert private._sonoff_trvzbl_confirmed_fetch_key == (0, 0x02)
+    assert private._sonoff_trvzbl_editor_dirty
+    assert private._sonoff_trvzbl_editor_revision == 0
 
 
 async def test_schedule_group_selection_rejects_unknown_group(clusters, valve):
@@ -689,6 +714,7 @@ async def test_quirk_managed_write_reports_later_failure(clusters, valve):
 
     assert [record.status for records in result for record in records] == [
         foundation.Status.FAILURE,
+        foundation.Status.SUCCESS,
         foundation.Status.SUCCESS,
     ]
     assert not trvzbl._sonoff_trvzbl_write_succeeded(result)
@@ -968,7 +994,7 @@ async def test_schedule_day_change_stages_edits_on_new_day_cache(clusters, valve
     schedule = trvzbl._sonoff_trvzbl_make_schedule(
         0, tuesday, [(0, 2000), (360, 2100), (720, 2200)], "read"
     )
-    trvzbl._sonoff_trvzbl_cache_schedule(private, schedule, editor_trusted=True)
+    trvzbl._sonoff_trvzbl_cache_schedule(private, schedule)
 
     await private.write_attributes(
         {
@@ -1000,7 +1026,6 @@ async def test_invalid_day_and_slot_batch_leaves_editor_unchanged(clusters, valv
         trvzbl._sonoff_trvzbl_make_schedule(
             0, tuesday, [(0, 2000), (360, 2100), (720, 2200)], "read"
         ),
-        editor_trusted=True,
     )
     events = []
     unsubscribe = private.on_event(

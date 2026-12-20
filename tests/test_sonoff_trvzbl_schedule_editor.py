@@ -300,8 +300,8 @@ def test_schedule_cache_is_initialized_and_stores_each_day(cluster):
     assert set(cache) == {(0, 0x02), (0, 0x04)}
     assert cache[(0, 0x02)]["day_name"] == "Monday"
     assert cache[(0, 0x04)]["day_name"] == "Tuesday"
-    assert cache[(0, 0x02)]["_editor_trusted"] is False
-    assert cache[(0, 0x04)]["_editor_trusted"] is False
+    assert cache[(0, 0x02)]["editor_transitions"] == [(0, 2000)]
+    assert cache[(0, 0x04)]["editor_transitions"] == [(0, 2000)]
     assert cache[(0, 0x02)] is not cache[(0, 0x04)]
 
 
@@ -348,9 +348,9 @@ def test_load_cached_schedule_resets_editor_when_cache_is_missing(cluster):
 
 
 def test_load_cached_schedule_populates_editor_from_group_day_cache(cluster):
-    """Restore the selected group/day values from the confirmed schedule cache."""
+    """Restore the selected group/day values from the schedule cache."""
     schedule = _schedule([(0, 1900), (600, 2150)])
-    trvzbl._sonoff_trvzbl_cache_schedule(cluster, schedule, editor_trusted=True)
+    trvzbl._sonoff_trvzbl_cache_schedule(cluster, schedule)
 
     trvzbl._sonoff_trvzbl_load_cached_schedule(cluster)
 
@@ -365,9 +365,9 @@ def test_load_cached_schedule_populates_editor_from_group_day_cache(cluster):
     )
 
 
-def test_load_cached_schedule_rejects_untrusted_snapshot(cluster):
-    """An uncorrelated cached response cannot populate the editor."""
-    schedule = _schedule([(0, 1900), (600, 2150)])
+def test_load_cached_schedule_rejects_unsupported_times(cluster):
+    """Cached schedules outside the editor's time grid cannot be loaded."""
+    schedule = _schedule([(0, 1900), (45, 2150)])
     trvzbl._sonoff_trvzbl_cache_schedule(cluster, schedule)
 
     trvzbl._sonoff_trvzbl_load_cached_schedule(cluster)
@@ -376,5 +376,5 @@ def test_load_cached_schedule_rejects_untrusted_snapshot(cluster):
     assert cluster.get(_temperature_attr(1)) == 500
     assert cluster.get(_time_attr(2)) == trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_NULL_TIME
     assert cluster.get(trvzbl.SONOFF_TRVZBL_SCHEDULE_EDITOR_APPLY_STATUS_ATTR) == (
-        "not fetched"
+        "unsupported times (not 30 min steps)"
     )
