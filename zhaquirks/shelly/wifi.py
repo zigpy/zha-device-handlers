@@ -1,428 +1,290 @@
-"""Tests for Shelly quirks."""
+"""Shelly RPC and WiFi setup cluster support."""
+
+from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
-import pytest
-from zha.application import Platform
-from zha.quirks import DEVICE_REGISTRY
-import zigpy.device
-from zigpy.profiles import zha
+from zha.application.helpers import safe_read, write_attributes_safe
+from zha.application.platforms import AttrConfig, ClusterConfig
+from zha.application.platforms.switch import ConfigurableAttributeSwitch
+from zha.exceptions import ZHAException
+from zigpy.device import ResponseKey
+from zigpy.exceptions import DeliveryError
 import zigpy.types as t
 from zigpy.zcl import ClusterType, foundation
-from zigpy.zcl.clusters.general import Basic
-from zigpy.zdo.types import LogicalType, NodeDescriptor
+from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
-from tests.zha_helpers import _patch_cluster, zha_gateway
-import zhaquirks
-from zhaquirks.builder import EntityType
-from zhaquirks.shelly import SHELLY_MANUFACTURER_CODE, wifi
-from zhaquirks.shelly.wifi import (
-    SHELLY_WIFI_SETUP_CLUSTER_ID,
-    SHELLY_WIFI_SETUP_ENDPOINT_ID,
-    SHELLY_WIFI_SETUP_PROFILE_ID,
-)
+from zhaquirks.builder import EntityType, QuirkBuilder
+from zhaquirks.clusters import CustomCluster
+from zhaquirks.device import CustomZigpyDevice
+from zhaquirks.shelly import SHELLY_MANUFACTURER_CODE
 
-zhaquirks.setup()
+SHELLY_WIFI_SETUP_ENDPOINT_ID = 239
+SHELLY_WIFI_SETUP_PROFILE_ID = 0xC001
+SHELLY_WIFI_SETUP_CLUSTER_ID = 0xFC02
+SHELLY_RPC_CLUSTER_ID = 0xFC01
+SHELLY_WIFI_STATUS_REFRESH_DELAY = 8
 
 
-def _attribute_report_data(
-    attribute: foundation.ZCLAttributeDef, value: object
-) -> bytes:
-    """Build a typed ZCL attribute report payload for Shelly WiFi attributes."""
+class ShellyRpcCluster(CustomCluster):
+    """Shelly RPC cluster, carries Shelly RPC requests and responses in chunks."""
 
-    header = foundation.ZCLHeader.general(
-        tsn=1,
-        command_id=foundation.GeneralCommand.Report_Attributes,
-        manufacturer=SHELLY_MANUFACTURER_CODE,
-        direction=foundation.Direction.Server_to_Client,
-    ).serialize()
-    response = foundation.Attribute(
-        attrid=attribute.id,
-        value=foundation.TypeValue(type=attribute.zcl_type, value=value),
+    cluster_id = SHELLY_RPC_CLUSTER_ID
+    name = "Shelly RPC"
+    ep_attribute = "shelly_rpc"
+
+    class AttributeDefs(BaseAttributeDefs):
+        """Shelly RPC attribute definitions."""
+
+        data = ZCLAttributeDef(
+            id=0x0000,
+            type=t.CharacterString,
+            access="rw",
+            manufacturer_code=SHELLY_MANUFACTURER_CODE,
+        )
+        tx_ctl = ZCLAttributeDef(
+            id=0x0001,
+            type=t.uint32_t,
+            access="w",
+            manufacturer_code=SHELLY_MANUFACTURER_CODE,
+        )
+        rx_ctl = ZCLAttributeDef(
+            id=0x0002,
+            type=t.uint32_t,
+            access="r",
+            manufacturer_code=SHELLY_MANUFACTURER_CODE,
+        )
+
+
+class ShellyWiFiSetupCluster(CustomCluster):
+    """Shelly WiFi setup cluster."""
+
+    cluster_id = SHELLY_WIFI_SETUP_CLUSTER_ID
+    name = "Shelly WiFi Setup"
+    ep_attribute = "shelly_wifi_setup"
+
+    class AttributeDefs(BaseAttributeDefs):
+        """Shelly WiFi setup attribute definitions."""
+
+        status = ZCLAttributeDef(
+            id=0x0000,
+            type=t.CharacterString,
+            access="r",
+            manufacturer_code=SHELLY_MANUFACTURER_CODE,
+        )
+        ip = ZCLAttributeDef(
+            id=0x0001,
+            type=t.CharacterString,
+            access="r",
+            manufacturer_code=SHELLY_MANUFACTURER_CODE,
+        )
+        action = ZCLAttributeDef(
+            id=0x0002,
+            type=t.uint8_t,
+            access="w",
+            manufacturer_code=SHELLY_MANUFACTURER_CODE,
+        )
+        dhcp = ZCLAttributeDef(
+            id=0x0003,
+            type=t.Bool,
+            access="r",
+            manufacturer_code=SHELLY_MANUFACTURER_CODE,
+        )
+        enable = ZCLAttributeDef(
+            id=0x0004,
+            type=t.Bool,
+            access="rw",
+            manufacturer_code=SHELLY_MANUFACTURER_CODE,
+        )
+        ssid = ZCLAttributeDef(
+            id=0x0005,
+            type=t.CharacterString,
+            access="rw",
+            manufacturer_code=SHELLY_MANUFACTURER_CODE,
+        )
+        password = ZCLAttributeDef(
+            id=0x0006,
+            type=t.CharacterString,
+            access="w",
+            manufacturer_code=SHELLY_MANUFACTURER_CODE,
+        )
+        static_ip = ZCLAttributeDef(
+            id=0x0007,
+            type=t.CharacterString,
+            access="rw",
+            manufacturer_code=SHELLY_MANUFACTURER_CODE,
+        )
+        netmask = ZCLAttributeDef(
+            id=0x0008,
+            type=t.CharacterString,
+            access="rw",
+            manufacturer_code=SHELLY_MANUFACTURER_CODE,
+        )
+        gateway = ZCLAttributeDef(
+            id=0x0009,
+            type=t.CharacterString,
+            access="rw",
+            manufacturer_code=SHELLY_MANUFACTURER_CODE,
+        )
+        nameserver = ZCLAttributeDef(
+            id=0x000A,
+            type=t.CharacterString,
+            access="rw",
+            manufacturer_code=SHELLY_MANUFACTURER_CODE,
+        )
+
+
+async def set_wifi_enabled(cluster: ShellyWiFiSetupCluster, enabled: bool) -> None:
+    """Apply a WiFi enable setting while preserving the other stored settings."""
+    await write_attributes_safe(
+        cluster, {ShellyWiFiSetupCluster.AttributeDefs.action.name: 0}
     )
-    command = (
-        foundation.GENERAL_COMMANDS[foundation.GeneralCommand.Report_Attributes]
-        .schema([response])
-        .serialize()
+    await write_attributes_safe(
+        cluster, {ShellyWiFiSetupCluster.AttributeDefs.enable.name: enabled}
     )
-    return t.SerializableBytes(header + command).serialize()
-
-
-@pytest.mark.parametrize("model", ["1PM", "2PM"])
-def test_shelly_wifi_custom_profile_packet_processed(
-    zigpy_device_from_v2_quirk, model
-) -> None:
-    """Ensure Shelly custom profile packets are processed as ZCL for WiFi reads."""
-
-    quirked = zigpy_device_from_v2_quirk(
-        "Shelly",
-        model,
-        endpoint_ids=[1, SHELLY_WIFI_SETUP_ENDPOINT_ID],
-        cluster_ids={
-            SHELLY_WIFI_SETUP_ENDPOINT_ID: {
-                SHELLY_WIFI_SETUP_CLUSTER_ID: ClusterType.Server,
-            }
-        },
+    await write_attributes_safe(
+        cluster, {ShellyWiFiSetupCluster.AttributeDefs.action.name: 1}
     )
 
-    cluster = quirked.endpoints[SHELLY_WIFI_SETUP_ENDPOINT_ID].in_clusters[
-        SHELLY_WIFI_SETUP_CLUSTER_ID
-    ]
 
-    async def deliver_packet() -> None:
-        quirked.packet_received(
-            t.ZigbeePacket(
-                profile_id=SHELLY_WIFI_SETUP_PROFILE_ID,
-                cluster_id=SHELLY_WIFI_SETUP_CLUSTER_ID,
-                src_ep=SHELLY_WIFI_SETUP_ENDPOINT_ID,
-                dst_ep=SHELLY_WIFI_SETUP_ENDPOINT_ID,
-                data=t.SerializableBytes(
-                    _attribute_report_data(
-                        cluster.AttributeDefs.status,
-                        t.CharacterString("got ip"),
-                    )
+class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
+    """Configuration switch for the Shelly WiFi setup cluster."""
+
+    _attribute_name = ShellyWiFiSetupCluster.AttributeDefs.enable.name
+    _unique_id_suffix = "wifi_enabled"
+    _server_cluster_config = {
+        SHELLY_WIFI_SETUP_CLUSTER_ID: ClusterConfig(
+            attributes={
+                ShellyWiFiSetupCluster.AttributeDefs.enable: AttrConfig(
+                    read_on_startup=True
                 ),
+            },
+        ),
+    }
+
+    async def async_initialize_cluster(self, cluster: ShellyWiFiSetupCluster) -> None:
+        """Load current device settings before exposing the staged Enable value."""
+        try:
+            await write_attributes_safe(
+                cluster, {ShellyWiFiSetupCluster.AttributeDefs.action.name: 0}
+            )
+        except (DeliveryError, TimeoutError, ZHAException) as exc:
+            self.debug("Could not refresh staged Shelly Wi-Fi settings: %s", exc)
+            return
+
+        await self._refresh_wifi_attributes()
+
+    async def async_turn_on_off(self, state: bool) -> None:
+        """Apply a staged WiFi setting, then refresh the reported cluster values."""
+        await set_wifi_enabled(self._cluster, state)
+        await self._refresh_wifi_attributes()
+        self._tracked_tasks.append(
+            self.device.gateway.async_create_background_task(
+                self._refresh_wifi_attributes_after_delay(),
+                name=f"shelly_wifi_status_refresh_{self.unique_id}",
             )
         )
 
-    asyncio.run(deliver_packet())
-
-    assert cluster.get("status") == "got ip"
-
-
-@pytest.mark.parametrize("model", ["1PM", "2PM"])
-def test_shelly_wifi_standard_profile_packet_delegated(
-    zigpy_device_from_v2_quirk, model
-) -> None:
-    """Ensure standard ZHA profile packets fall through to normal zigpy parsing."""
-
-    quirked = zigpy_device_from_v2_quirk(
-        "Shelly",
-        model,
-        endpoint_ids=[1, SHELLY_WIFI_SETUP_ENDPOINT_ID],
-        cluster_ids={
-            SHELLY_WIFI_SETUP_ENDPOINT_ID: {
-                SHELLY_WIFI_SETUP_CLUSTER_ID: ClusterType.Server,
-            }
-        },
-    )
-
-    # Standard ZHA profile packet should delegate to super()
-    zha_packet = t.ZigbeePacket(
-        profile_id=zha.PROFILE_ID,
-        cluster_id=Basic.cluster_id,
-        src_ep=1,
-        dst_ep=1,
-        data=t.SerializableBytes(
-            _attribute_report_data(
-                Basic.AttributeDefs.model,
-                t.CharacterString("1PM"),
-            )
-        ),
-    )
-
-    hdr, rsp_key = quirked._parse_packet_header(zha_packet)
-
-    assert hdr is not None
-    assert rsp_key is not None
-    assert rsp_key.endpoint_id == 1
-    assert rsp_key.cluster_id == Basic.cluster_id
-
-
-@pytest.mark.parametrize("enabled", [False, True])
-async def test_set_wifi_enabled_applies_staged_configuration(monkeypatch, enabled):
-    """WiFi Enable writes reset, set the value, then apply the configuration."""
-    writes = []
-
-    async def write_attributes_safe(cluster, attributes):
-        writes.append(attributes.copy())
-
-    monkeypatch.setattr(
-        wifi, "write_attributes_safe", write_attributes_safe, raising=False
-    )
-    setter = getattr(wifi, "set_wifi_enabled", None)
-    assert setter is not None
-
-    await setter(object(), enabled)
-
-    assert writes == [
-        {wifi.ShellyWiFiSetupCluster.AttributeDefs.action.name: 0},
-        {wifi.ShellyWiFiSetupCluster.AttributeDefs.enable.name: enabled},
-        {wifi.ShellyWiFiSetupCluster.AttributeDefs.action.name: 1},
-    ]
-
-
-@pytest.mark.parametrize("enabled", [False, True])
-async def test_wifi_enable_switch_refreshes_status(monkeypatch, enabled):
-    """The config switch reads back WiFi status and IP after applying a change."""
-    switch_cls = getattr(wifi, "ShellyWiFiEnableSwitch", None)
-    assert switch_cls is not None
-
-    cluster = object()
-    writes = []
-    reads = []
-    state_changes = []
-    tasks = []
-
-    async def set_enabled(cluster_arg, enabled_arg):
-        writes.append((cluster_arg, enabled_arg))
-
-    async def read_attributes(cluster_arg, attributes, **kwargs):
-        reads.append((cluster_arg, attributes, kwargs))
-
-    async def no_sleep(_delay):
-        pass
-
-    async def refresh_wifi_attributes():
-        await read_attributes(
-            cluster,
-            ["enable", "status", "ip"],
+    async def _refresh_wifi_attributes(self) -> None:
+        """Refresh current WiFi configuration and connection diagnostics."""
+        await safe_read(
+            self._cluster,
+            [
+                ShellyWiFiSetupCluster.AttributeDefs.enable.name,
+                ShellyWiFiSetupCluster.AttributeDefs.status.name,
+                ShellyWiFiSetupCluster.AttributeDefs.ip.name,
+            ],
             allow_cache=False,
             only_cache=False,
         )
-        state_changes.append(True)
+        self.maybe_emit_state_changed_event()
 
-    async def refresh_wifi_attributes_after_delay():
-        await no_sleep(wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY)
-        await refresh_wifi_attributes()
+    async def _refresh_wifi_attributes_after_delay(self) -> None:
+        """Refresh status after the Shelly has time to reconnect or disconnect."""
+        await asyncio.sleep(SHELLY_WIFI_STATUS_REFRESH_DELAY)
+        await self._refresh_wifi_attributes()
 
-    def create_background_task(coroutine, name):
-        task = asyncio.create_task(coroutine, name=name)
-        tasks.append(task)
-        return task
 
-    monkeypatch.setattr(wifi, "set_wifi_enabled", set_enabled)
-    monkeypatch.setattr(wifi, "safe_read", read_attributes)
-    monkeypatch.setattr(wifi, "asyncio", SimpleNamespace(sleep=no_sleep), raising=False)
-    switch = SimpleNamespace(
-        _cluster=cluster,
-        _tracked_tasks=[],
-        unique_id="test-shelly-wifi",
-        _refresh_wifi_attributes=refresh_wifi_attributes,
-        _refresh_wifi_attributes_after_delay=refresh_wifi_attributes_after_delay,
-        device=SimpleNamespace(
-            gateway=SimpleNamespace(async_create_background_task=create_background_task)
-        ),
+def add_wifi_setup_entities(builder: QuirkBuilder) -> QuirkBuilder:
+    """Add WiFi configuration and diagnostic entities to a Shelly quirk."""
+    return (
+        builder.adds_entity(
+            ShellyWiFiEnableSwitch,
+            endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID,
+            cluster_id=SHELLY_WIFI_SETUP_CLUSTER_ID,
+            cluster_type=ClusterType.Server,
+            attribute_name=ShellyWiFiSetupCluster.AttributeDefs.enable.name,
+            unique_id_suffix="wifi_enabled",
+            translation_key="wifi_enabled",
+            fallback_name="Wi-Fi enabled",
+        )
+        .sensor(
+            attribute_name=ShellyWiFiSetupCluster.AttributeDefs.status.name,
+            cluster_id=SHELLY_WIFI_SETUP_CLUSTER_ID,
+            endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID,
+            entity_type=EntityType.DIAGNOSTIC,
+            attribute_initialized_from_cache=False,
+            translation_key="wifi_status",
+            fallback_name="Wi-Fi status",
+        )
+        .sensor(
+            attribute_name=ShellyWiFiSetupCluster.AttributeDefs.ip.name,
+            cluster_id=SHELLY_WIFI_SETUP_CLUSTER_ID,
+            endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID,
+            entity_type=EntityType.DIAGNOSTIC,
+            attribute_initialized_from_cache=False,
+            translation_key="wifi_ip",
+            fallback_name="Wi-Fi IP",
+        )
     )
 
-    await switch_cls.async_turn_on_off(switch, enabled)
-    if tasks:
-        await asyncio.gather(*tasks)
 
-    assert writes == [(cluster, enabled)]
-    assert reads == [
-        (
-            cluster,
-            ["enable", "status", "ip"],
-            {"allow_cache": False, "only_cache": False},
-        ),
-        (
-            cluster,
-            ["enable", "status", "ip"],
-            {"allow_cache": False, "only_cache": False},
-        ),
-    ]
-    assert state_changes == [True, True]
+class ShellyCustomProfileDevice(CustomZigpyDevice):
+    """Handle Shelly responses sent on their custom endpoint profile."""
 
+    def _parse_packet_header(
+        self, packet: t.ZigbeePacket
+    ) -> tuple[foundation.ZCLHeader, ResponseKey] | tuple[None, None]:
+        """Parse Shelly custom-profile packets as ZCL for normal zigpy matching."""
+        if packet.profile_id != SHELLY_WIFI_SETUP_PROFILE_ID:
+            return super()._parse_packet_header(packet)
 
-async def test_wifi_enable_switch_initializes_from_device_config(monkeypatch):
-    """Refresh staged cluster values before showing the Enable attribute."""
-    writes = []
-    reads = []
-    cluster = object()
-
-    async def write_attributes_safe(cluster_arg, attributes):
-        writes.append((cluster_arg, attributes.copy()))
-
-    async def read_attributes(cluster_arg, attributes, **kwargs):
-        reads.append((cluster_arg, attributes, kwargs))
-
-    monkeypatch.setattr(wifi, "write_attributes_safe", write_attributes_safe)
-    monkeypatch.setattr(wifi, "safe_read", read_attributes)
-
-    async def refresh_wifi_attributes():
-        await read_attributes(
-            cluster,
-            ["enable", "status", "ip"],
-            allow_cache=False,
-            only_cache=False,
+        hdr, _ = foundation.ZCLHeader.deserialize(packet.data.serialize())
+        rsp_key = ResponseKey(
+            endpoint_id=packet.src_ep,
+            cluster_id=packet.cluster_id,
+            direction=hdr.frame_control.direction,
+            tsn=hdr.tsn,
         )
-
-    switch = SimpleNamespace(
-        _cluster=cluster,
-        _refresh_wifi_attributes=refresh_wifi_attributes,
-    )
-
-    await wifi.ShellyWiFiEnableSwitch.async_initialize_cluster(switch, cluster)
-
-    assert writes == [
-        (cluster, {wifi.ShellyWiFiSetupCluster.AttributeDefs.action.name: 0})
-    ]
-    assert reads == [
-        (
-            cluster,
-            ["enable", "status", "ip"],
-            {"allow_cache": False, "only_cache": False},
-        )
-    ]
+        return hdr, rsp_key
 
 
-@pytest.mark.parametrize(
-    "model",
-    [
-        "1PM",
-        "1",
-        "1L",
-        "2L",
-        "2PM",
-        "Dimmer",
-        "Dimmer 0-1/10",
-        "Dimmer US",
-        "EM",
-        "EM Mini",
-        "Fil Pilote",
-        "I4",
-        "I4 Mini",
-        "Mini1",
-        "Mini1PM",
-        "Plug C",
-        "Plug C PM",
-        "Plug US",
-        "Power Strip",
-        "Power Strip US",
-    ],
+# Models with a quirk of their own (Presence) add the same device class and
+# clusters there, as ZHA applies a single quirk per model.
+(
+    add_wifi_setup_entities(
+        QuirkBuilder("Shelly", "1PM")
+        .applies_to("Shelly", "1")
+        .applies_to("Shelly", "1L")
+        .applies_to("Shelly", "2L")
+        .applies_to("Shelly", "2PM")
+        .applies_to("Shelly", "Dimmer")
+        .applies_to("Shelly", "Dimmer 0-1/10")
+        .applies_to("Shelly", "Dimmer US")
+        .applies_to("Shelly", "EM")
+        .applies_to("Shelly", "EM Mini")
+        .applies_to("Shelly", "Fil Pilote")
+        .applies_to("Shelly", "I4")
+        .applies_to("Shelly", "I4 Mini")
+        .applies_to("Shelly", "Mini1")
+        .applies_to("Shelly", "Mini1PM")
+        .applies_to("Shelly", "Plug C")
+        .applies_to("Shelly", "Plug C PM")
+        .applies_to("Shelly", "Plug US")
+        .applies_to("Shelly", "Power Strip")
+        .applies_to("Shelly", "Power Strip US")
+        .zigpy_device_class(ShellyCustomProfileDevice)
+        .replaces(ShellyRpcCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
+        .replaces(ShellyWiFiSetupCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
+    ).add_to_registry()
 )
-def test_shelly_wifi_entities_registered(zigpy_device_from_v2_quirk, model):
-    """Expose WiFi configuration and diagnostics on supported Shelly models."""
-    quirked = zigpy_device_from_v2_quirk(
-        "Shelly",
-        model,
-        endpoint_ids=[1, SHELLY_WIFI_SETUP_ENDPOINT_ID],
-        cluster_ids={
-            SHELLY_WIFI_SETUP_ENDPOINT_ID: {
-                0xFC01: ClusterType.Server,
-                SHELLY_WIFI_SETUP_CLUSTER_ID: ClusterType.Server,
-            }
-        },
-    )
-    definition = quirked._quirk_registry_entry.zha_device_factory.quirk_definition
-
-    assert any(
-        entity.entity_cls.__name__ == "ShellyWiFiEnableSwitch"
-        for entity in definition.added_entities
-    )
-    assert {
-        (entity.attribute_name, entity.entity_type)
-        for entity in definition.entity_metadata
-        if hasattr(entity, "attribute_name")
-    } >= {
-        ("status", EntityType.DIAGNOSTIC),
-        ("ip", EntityType.DIAGNOSTIC),
-    }
-
-
-def test_shelly_presence_wifi_entities_registered(zigpy_device_from_v2_quirk):
-    """The separate Shelly Presence quirk also exposes WiFi entities."""
-    quirked = zigpy_device_from_v2_quirk(
-        "Shelly",
-        "Presence",
-        endpoint_ids=[1, SHELLY_WIFI_SETUP_ENDPOINT_ID],
-        cluster_ids={
-            1: {0xFC21: ClusterType.Server},
-            SHELLY_WIFI_SETUP_ENDPOINT_ID: {
-                0xFC01: ClusterType.Server,
-                SHELLY_WIFI_SETUP_CLUSTER_ID: ClusterType.Server,
-            },
-        },
-    )
-    definition = quirked._quirk_registry_entry.zha_device_factory.quirk_definition
-
-    assert any(
-        entity.entity_cls.__name__ == "ShellyWiFiEnableSwitch"
-        for entity in definition.added_entities
-    )
-    assert {
-        (entity.attribute_name, entity.entity_type)
-        for entity in definition.entity_metadata
-        if hasattr(entity, "attribute_name")
-    } >= {
-        ("status", EntityType.DIAGNOSTIC),
-        ("ip", EntityType.DIAGNOSTIC),
-    }
-
-
-async def test_shelly_wifi_entities_discovered_in_zha():
-    """The Shelly WiFi quirk creates its switch and diagnostic sensors in ZHA."""
-    async with zha_gateway() as gateway:
-        ieee = t.EUI64.convert("00:12:4b:00:00:00:00:01")
-        device = zigpy.device.Device(
-            gateway.application_controller, ieee, t.NWK(0x1234)
-        )
-        device.manufacturer = "Shelly"
-        device.model = "1L"
-        device.node_desc = NodeDescriptor(
-            logical_type=LogicalType.Router, manufacturer_code=SHELLY_MANUFACTURER_CODE
-        )
-
-        endpoints = {
-            1: (0x0104, 0x010A, [0, 3, 4, 5, 6], [0x19]),
-            2: (0x0104, 0x0000, [7], [3, 4, 5, 6]),
-            3: (0x0104, 0x0000, [7], [3, 4, 5, 6]),
-            239: (
-                0xC001,
-                0x2001,
-                [0xFC01, SHELLY_WIFI_SETUP_CLUSTER_ID],
-                [],
-            ),
-            242: (0xA1E0, 0x0061, [], [0x21]),
-        }
-        for endpoint_id, (
-            profile_id,
-            device_type,
-            in_clusters,
-            out_clusters,
-        ) in endpoints.items():
-            endpoint = device.add_endpoint(endpoint_id)
-            endpoint.profile_id = profile_id
-            endpoint.device_type = device_type
-            for cluster_id in in_clusters:
-                endpoint.add_input_cluster(cluster_id)
-            for cluster_id in out_clusters:
-                endpoint.add_output_cluster(cluster_id)
-
-        device = DEVICE_REGISTRY.resolve(device)
-        for endpoint in device.endpoints.values():
-            endpoint.request = AsyncMock(return_value=[0])
-
-        wifi_cluster = device.endpoints[SHELLY_WIFI_SETUP_ENDPOINT_ID].in_clusters[
-            SHELLY_WIFI_SETUP_CLUSTER_ID
-        ]
-        _patch_cluster(
-            wifi_cluster,
-            {
-                0: t.CharacterString("disconnected"),
-                1: t.CharacterString(""),
-                4: t.Bool.false,
-            },
-        )
-        gateway.application_controller.devices[ieee] = device
-        await gateway.async_device_initialized(device)
-        await gateway.async_block_till_done()
-
-        zha_device = gateway.get_device(ieee)
-        wifi_switch = zha_device.get_platform_entity(
-            Platform.SWITCH, unique_id=f"{ieee}-239-wifi_enabled"
-        )
-        wifi_status = zha_device.get_platform_entity(
-            Platform.SENSOR, unique_id=f"{ieee}-239-status"
-        )
-        wifi_ip = zha_device.get_platform_entity(
-            Platform.SENSOR, unique_id=f"{ieee}-239-ip"
-        )
-
-        assert isinstance(wifi_switch, wifi.ShellyWiFiEnableSwitch)
-        assert wifi_switch.is_on is False
-        assert wifi_status.native_value == "disconnected"
-        assert wifi_ip.native_value == ""
