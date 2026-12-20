@@ -30,6 +30,20 @@ zhaquirks.setup()
 class _FakeCluster:
     """Weak-referenceable stand-in for a Zigbee cluster in unit tests."""
 
+    def __init__(self, enable=False):
+        self.enable = enable
+        self.cache_updates = []
+        self.fail_cache_update = False
+
+    def get(self, attribute_name):
+        return self.enable if attribute_name == "enable" else None
+
+    def update_attribute(self, attribute, value):
+        if self.fail_cache_update:
+            raise RuntimeError("cache update failed")
+        self.cache_updates.append((attribute, value))
+        self.enable = value
+
 
 def _attribute_report_data(
     attribute: foundation.ZCLAttributeDef, value: object
@@ -295,6 +309,43 @@ async def test_wifi_switch_transactions_serialize_per_cluster(monkeypatch):
     ]
 
 
+def test_wifi_setup_locks_are_scoped_to_cluster_instances(
+    zigpy_device_from_v2_quirk,
+):
+    """Actual Shelly cluster instances share only their own transaction lock."""
+    cluster_ids = {
+        SHELLY_WIFI_SETUP_ENDPOINT_ID: {
+            0xFC01: ClusterType.Server,
+            SHELLY_WIFI_SETUP_CLUSTER_ID: ClusterType.Server,
+        }
+    }
+    quirked_one = zigpy_device_from_v2_quirk(
+        "Shelly",
+        "1PM",
+        endpoint_ids=[1, SHELLY_WIFI_SETUP_ENDPOINT_ID],
+        cluster_ids=cluster_ids,
+    )
+    quirked_two = zigpy_device_from_v2_quirk(
+        "Shelly",
+        "2PM",
+        endpoint_ids=[1, SHELLY_WIFI_SETUP_ENDPOINT_ID],
+        cluster_ids=cluster_ids,
+    )
+    cluster_one = quirked_one.endpoints[SHELLY_WIFI_SETUP_ENDPOINT_ID].in_clusters[
+        SHELLY_WIFI_SETUP_CLUSTER_ID
+    ]
+    cluster_two = quirked_two.endpoints[SHELLY_WIFI_SETUP_ENDPOINT_ID].in_clusters[
+        SHELLY_WIFI_SETUP_CLUSTER_ID
+    ]
+
+    assert wifi._get_wifi_setup_lock(cluster_one) is wifi._get_wifi_setup_lock(
+        cluster_one
+    )
+    assert wifi._get_wifi_setup_lock(cluster_one) is not wifi._get_wifi_setup_lock(
+        cluster_two
+    )
+
+
 async def test_wifi_startup_reload_serializes_with_switch_changes(monkeypatch):
     """Startup Action=0 shares the per-cluster lock with switch transactions."""
     cluster = _FakeCluster()
@@ -385,6 +436,36 @@ async def test_wifi_enable_switch_initialization_handles_write_failure(monkeypat
     refresh.assert_not_awaited()
 
 
+async def test_delayed_wifi_refresh_waits_for_cluster_transaction_lock(monkeypatch):
+    """A delayed refresh cannot race a later switch transaction."""
+    cluster = _FakeCluster()
+    lock = wifi._get_wifi_setup_lock(cluster)
+    delays = []
+    refresh_started = asyncio.Event()
+
+    async def no_sleep(delay):
+        delays.append(delay)
+
+    async def refresh():
+        refresh_started.set()
+
+    monkeypatch.setattr(wifi, "asyncio", SimpleNamespace(sleep=no_sleep), raising=False)
+    switch = SimpleNamespace(_cluster=cluster, _refresh_wifi_attributes=refresh)
+
+    async with lock:
+        refresh_task = asyncio.create_task(
+            wifi.ShellyWiFiEnableSwitch._refresh_wifi_attributes_after_delay(switch)
+        )
+        await asyncio.sleep(0)
+        refreshed_while_locked = refresh_started.is_set()
+
+    await refresh_task
+
+    assert delays == [wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY]
+    assert not refreshed_while_locked
+    assert refresh_started.is_set()
+
+
 async def test_wifi_enable_switch_delayed_refresh_reads_attributes(monkeypatch):
     """The delayed refresh waits once, then reads current WiFi attributes."""
     cluster = _FakeCluster()
@@ -407,7 +488,7 @@ async def test_wifi_enable_switch_delayed_refresh_reads_attributes(monkeypatch):
         )
         state_changes.append(True)
 
-    monkeypatch.setattr(wifi, "asyncio", SimpleNamespace(sleep=sleep), raising=False)
+    monkeypatch.setattr(wifi.asyncio, "sleep", sleep)
     monkeypatch.setattr(wifi, "safe_read", read_attributes)
     switch = SimpleNamespace(
         _cluster=cluster,
@@ -429,11 +510,13 @@ async def test_wifi_enable_switch_delayed_refresh_reads_attributes(monkeypatch):
 
 
 @pytest.mark.parametrize("recovery_fails", [False, True])
+@pytest.mark.parametrize("readback_fails", [False, True])
+@pytest.mark.parametrize("previous_enabled", [False, None])
 async def test_wifi_enable_switch_recovers_staged_settings_on_apply_failure(
-    monkeypatch, recovery_fails
+    monkeypatch, recovery_fails, readback_fails, previous_enabled
 ):
     """A failed apply reloads staged values without masking the write error."""
-    cluster = _FakeCluster()
+    cluster = _FakeCluster(enable=previous_enabled)
     action_attribute = wifi.ShellyWiFiSetupCluster.AttributeDefs.action.name
     enable_attribute = wifi.ShellyWiFiSetupCluster.AttributeDefs.enable.name
     apply_error = wifi.ZHAException("apply failed")
@@ -444,6 +527,8 @@ async def test_wifi_enable_switch_recovers_staged_settings_on_apply_failure(
 
     async def write_attributes_safe(_cluster, attributes):
         writes.append(attributes.copy())
+        if attributes == {enable_attribute: True}:
+            cluster.enable = True
         if attributes == {action_attribute: 1}:
             raise apply_error
         if recovery_fails and len(writes) == 4:
@@ -451,14 +536,13 @@ async def test_wifi_enable_switch_recovers_staged_settings_on_apply_failure(
 
     async def read_attributes(cluster_arg, attributes, **kwargs):
         reads.append((cluster_arg, attributes, kwargs))
+        if readback_fails:
+            return {}
+        cluster.enable = False
+        return {"enable": False, "status": "disconnected", "ip": ""}
 
     async def refresh_wifi_attributes():
-        await read_attributes(
-            cluster,
-            ["enable", "status", "ip"],
-            allow_cache=False,
-            only_cache=False,
-        )
+        return await wifi.ShellyWiFiEnableSwitch._refresh_wifi_attributes(switch)
 
     async def refresh_after_delay():
         pass
@@ -476,12 +560,25 @@ async def test_wifi_enable_switch_recovers_staged_settings_on_apply_failure(
         unique_id="apply-failure",
         maybe_emit_state_changed_event=lambda: None,
         debug=lambda *args: debug_messages.append(args),
-        _refresh_wifi_attributes=refresh_wifi_attributes,
         device=SimpleNamespace(
             gateway=SimpleNamespace(async_create_background_task=create_background_task)
         ),
         _refresh_wifi_attributes_after_delay=refresh_after_delay,
     )
+    switch._refresh_wifi_attributes = refresh_wifi_attributes
+
+    async def recover_wifi_settings(previous_enabled):
+        return await wifi.ShellyWiFiEnableSwitch._recover_wifi_settings(
+            switch, previous_enabled
+        )
+
+    def restore_cached_wifi_enabled(previous_enabled):
+        return wifi.ShellyWiFiEnableSwitch._restore_cached_wifi_enabled(
+            switch, previous_enabled
+        )
+
+    switch._recover_wifi_settings = recover_wifi_settings
+    switch._restore_cached_wifi_enabled = restore_cached_wifi_enabled
 
     with pytest.raises(wifi.ZHAException, match="apply failed") as err:
         await wifi.ShellyWiFiEnableSwitch.async_turn_on_off(switch, True)
@@ -493,20 +590,72 @@ async def test_wifi_enable_switch_recovers_staged_settings_on_apply_failure(
         {action_attribute: 1},
         {action_attribute: 0},
     ]
-    if recovery_fails:
-        assert reads == []
-        assert len(debug_messages) == 1
-        assert str(debug_messages[0][1]) == "recovery failed"
+    assert len(reads) == 1
+    if recovery_fails or readback_fails:
+        assert cluster.enable is previous_enabled
+        assert cluster.cache_updates[-1] == (
+            wifi.ShellyWiFiSetupCluster.AttributeDefs.enable,
+            previous_enabled,
+        )
+        assert debug_messages
     else:
-        assert reads == [
-            (
-                cluster,
-                ["enable", "status", "ip"],
-                {"allow_cache": False, "only_cache": False},
-            )
-        ]
+        assert cluster.enable is False
+        assert cluster.cache_updates == []
         assert debug_messages == []
     assert background_tasks == []
+
+
+@pytest.mark.parametrize("cache_update_fails", [False, True])
+async def test_wifi_recovery_reports_readback_and_cache_failures(
+    monkeypatch, cache_update_fails
+):
+    """Recovery logs readback failures and preserves errors from cache restoration."""
+    cluster = _FakeCluster(enable=True)
+    cluster.fail_cache_update = cache_update_fails
+    writes = []
+    debug_messages = []
+
+    async def write_attributes_safe(_cluster, attributes):
+        writes.append(attributes.copy())
+
+    async def fail_readback():
+        raise RuntimeError("readback failed")
+
+    monkeypatch.setattr(wifi, "write_attributes_safe", write_attributes_safe)
+    switch = SimpleNamespace(
+        _cluster=cluster,
+        debug=lambda *args: debug_messages.append(args),
+        _refresh_wifi_attributes=fail_readback,
+    )
+
+    def restore_cached_wifi_enabled(previous_enabled):
+        return wifi.ShellyWiFiEnableSwitch._restore_cached_wifi_enabled(
+            switch, previous_enabled
+        )
+
+    switch._restore_cached_wifi_enabled = restore_cached_wifi_enabled
+
+    await wifi.ShellyWiFiEnableSwitch._recover_wifi_settings(switch, False)
+
+    assert writes == [{wifi.ShellyWiFiSetupCluster.AttributeDefs.action.name: 0}]
+    assert any(
+        "Could not read back Shelly Wi-Fi settings" in args[0]
+        for args in debug_messages
+    )
+    assert any(
+        "Enable readback missing after recovery" in args[0] for args in debug_messages
+    )
+    if cache_update_fails:
+        assert cluster.enable is True
+        assert any(
+            "Could not restore cached Shelly Wi-Fi Enable" in args[0]
+            for args in debug_messages
+        )
+    else:
+        assert cluster.enable is False
+        assert cluster.cache_updates == [
+            (wifi.ShellyWiFiSetupCluster.AttributeDefs.enable, False)
+        ]
 
 
 async def test_wifi_enable_switch_initializes_from_device_config(monkeypatch):
