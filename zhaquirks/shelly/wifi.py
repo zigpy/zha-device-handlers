@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from weakref import WeakKeyDictionary
 
 from zha.application.helpers import safe_read, write_attributes_safe
 from zha.application.platforms import AttrConfig, ClusterConfig
@@ -134,6 +135,20 @@ class ShellyWiFiSetupCluster(CustomCluster):
         )
 
 
+_WIFI_SETUP_LOCKS: WeakKeyDictionary[ShellyWiFiSetupCluster, asyncio.Lock] = (
+    WeakKeyDictionary()
+)
+
+
+def _get_wifi_setup_lock(cluster: ShellyWiFiSetupCluster) -> asyncio.Lock:
+    """Return a lock shared by all operations on one Wi-Fi setup cluster."""
+    lock = _WIFI_SETUP_LOCKS.get(cluster)
+    if lock is None:
+        lock = asyncio.Lock()
+        _WIFI_SETUP_LOCKS[cluster] = lock
+    return lock
+
+
 async def set_wifi_enabled(cluster: ShellyWiFiSetupCluster, enabled: bool) -> None:
     """Apply a WiFi enable setting while preserving the other stored settings."""
     await write_attributes_safe(
@@ -164,20 +179,38 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
 
     async def async_initialize_cluster(self, cluster: ShellyWiFiSetupCluster) -> None:
         """Load current device settings before exposing the staged Enable value."""
-        try:
-            await write_attributes_safe(
-                cluster, {ShellyWiFiSetupCluster.AttributeDefs.action.name: 0}
-            )
-        except (DeliveryError, TimeoutError, ZHAException) as exc:
-            self.debug("Could not refresh staged Shelly Wi-Fi settings: %s", exc)
-            return
+        async with _get_wifi_setup_lock(cluster):
+            try:
+                await write_attributes_safe(
+                    cluster, {ShellyWiFiSetupCluster.AttributeDefs.action.name: 0}
+                )
+            except (DeliveryError, TimeoutError, ZHAException) as exc:
+                self.debug("Could not refresh staged Shelly Wi-Fi settings: %s", exc)
+                return
 
-        await self._refresh_wifi_attributes()
+            await self._refresh_wifi_attributes()
 
     async def async_turn_on_off(self, state: bool) -> None:
         """Apply a staged WiFi setting, then refresh the reported cluster values."""
-        await set_wifi_enabled(self._cluster, state)
-        await self._refresh_wifi_attributes()
+        async with _get_wifi_setup_lock(self._cluster):
+            try:
+                await set_wifi_enabled(self._cluster, state)
+            except Exception:
+                try:
+                    await write_attributes_safe(
+                        self._cluster,
+                        {ShellyWiFiSetupCluster.AttributeDefs.action.name: 0},
+                    )
+                    await self._refresh_wifi_attributes()
+                except Exception as recovery_exc:
+                    self.debug(
+                        "Could not recover staged Shelly Wi-Fi settings: %s",
+                        recovery_exc,
+                    )
+                raise
+
+            await self._refresh_wifi_attributes()
+
         self._tracked_tasks.append(
             self.device.gateway.async_create_background_task(
                 self._refresh_wifi_attributes_after_delay(),
