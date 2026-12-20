@@ -490,49 +490,6 @@ async def test_delayed_wifi_refresh_waits_for_cluster_transaction_lock(monkeypat
     assert refresh_started.is_set()
 
 
-async def test_wifi_enable_switch_delayed_refresh_reads_attributes(monkeypatch):
-    """The delayed refresh waits once, then reads current WiFi attributes."""
-    cluster = _FakeCluster()
-    delays = []
-    reads = []
-    state_changes = []
-
-    async def sleep(delay):
-        delays.append(delay)
-
-    async def read_attributes(cluster_arg, attributes, **kwargs):
-        reads.append((cluster_arg, attributes, kwargs))
-
-    async def refresh_wifi_attributes():
-        await read_attributes(
-            cluster,
-            ["enable", "status", "ip"],
-            allow_cache=False,
-            only_cache=False,
-        )
-        state_changes.append(True)
-
-    monkeypatch.setattr(wifi.asyncio, "sleep", sleep)
-    monkeypatch.setattr(wifi, "safe_read", read_attributes)
-    switch = SimpleNamespace(
-        _cluster=cluster,
-        _refresh_wifi_attributes=refresh_wifi_attributes,
-        maybe_emit_state_changed_event=lambda: state_changes.append(True),
-    )
-
-    await wifi.ShellyWiFiEnableSwitch._refresh_wifi_attributes_after_delay(switch)
-
-    assert delays == [wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY]
-    assert reads == [
-        (
-            cluster,
-            ["enable", "status", "ip"],
-            {"allow_cache": False, "only_cache": False},
-        )
-    ]
-    assert state_changes == [True]
-
-
 @pytest.mark.parametrize("recovery_fails", [False, True])
 @pytest.mark.parametrize("readback_fails", [False, True])
 @pytest.mark.parametrize("previous_enabled", [False, None])
@@ -825,7 +782,7 @@ def test_shelly_presence_wifi_entities_registered(zigpy_device_from_v2_quirk):
 
 
 async def test_shelly_wifi_entities_discovered_in_zha():
-    """The Shelly WiFi quirk creates its switch and diagnostic sensors in ZHA."""
+    """The Shelly WiFi switch is created even without an Enable cache value."""
     async with zha_gateway() as gateway:
         ieee = t.EUI64.convert("00:12:4b:00:00:00:00:01")
         device = zigpy.device.Device(
@@ -872,11 +829,7 @@ async def test_shelly_wifi_entities_discovered_in_zha():
         ]
         _patch_cluster(
             wifi_cluster,
-            {
-                0: t.CharacterString("disconnected"),
-                1: t.CharacterString(""),
-                4: t.Bool.false,
-            },
+            {0: t.CharacterString("disconnected"), 1: t.CharacterString("")},
         )
         gateway.application_controller.devices[ieee] = device
         await gateway.async_device_initialized(device)
@@ -892,8 +845,8 @@ async def test_shelly_wifi_entities_discovered_in_zha():
         wifi_ip = zha_device.get_platform_entity(
             Platform.SENSOR, unique_id=f"{ieee}-239-ip"
         )
-
         assert isinstance(wifi_switch, wifi.ShellyWiFiEnableSwitch)
         assert wifi_switch.is_on is False
+        assert not wifi_switch.available
         assert wifi_status.native_value == "disconnected"
         assert wifi_ip.native_value == ""

@@ -4,6 +4,7 @@ import asyncio
 from types import MethodType, SimpleNamespace
 
 import pytest
+from zha.zigbee.cluster_config import aggregate_cluster_configs
 
 from zhaquirks.shelly import wifi
 
@@ -21,6 +22,27 @@ class _TestWiFiSwitch(wifi.ShellyWiFiEnableSwitch):
     @property
     def device(self):
         return self._test_device
+
+
+def test_wifi_startup_hook_does_not_request_a_redundant_attribute_read():
+    """The custom reset/readback hook owns Enable initialization."""
+    cluster = _WeakrefableCluster()
+    switch = object.__new__(_TestWiFiSwitch)
+    switch._cluster = cluster
+    switch._endpoint = SimpleNamespace(
+        id=239,
+        zigpy_endpoint=SimpleNamespace(
+            in_clusters={wifi.SHELLY_WIFI_SETUP_CLUSTER_ID: cluster},
+            out_clusters={},
+        ),
+    )
+    switch._device = SimpleNamespace()
+
+    configs = aggregate_cluster_configs([switch])
+    config = configs[(239, wifi.SHELLY_WIFI_SETUP_CLUSTER_ID, True)]
+
+    assert config.entities == [switch]
+    assert config.attributes == {}
 
 
 async def test_delayed_refresh_uses_production_attribute_reader(monkeypatch):
@@ -224,6 +246,54 @@ async def test_wifi_startup_initialization_is_backgrounded_and_gates_switch(
     assert switch._tracked_tasks == []
 
 
+async def test_rediscovery_initializes_registered_wifi_switch(monkeypatch):
+    """A rediscovery worker marks the live entity available, not its candidate."""
+    cluster = _WeakrefableCluster()
+    background_tasks = []
+    state_changes = []
+
+    async def write_attributes_safe(_cluster, _attributes):
+        pass
+
+    async def safe_read(_cluster, _attributes, **_kwargs):
+        return {"enable": False, "status": "disconnected", "ip": ""}
+
+    def create_background_task(coroutine, name):
+        task = asyncio.create_task(coroutine, name=name)
+        background_tasks.append(task)
+        return task
+
+    device = SimpleNamespace(
+        available=True,
+        gateway=SimpleNamespace(async_create_background_task=create_background_task),
+    )
+    registered = object.__new__(_TestWiFiSwitch)
+    candidate = object.__new__(_TestWiFiSwitch)
+    for switch in (registered, candidate):
+        switch._cluster = cluster
+        switch._tracked_tasks = []
+        switch._unique_id = "rediscovered-wifi-switch"
+        switch._wifi_setup_initialized = False
+        switch.maybe_emit_state_changed_event = lambda current=switch: (
+            state_changes.append(current)
+        )
+        switch._test_device = device
+
+    device.get_platform_entity = lambda _platform, _unique_id: registered
+    monkeypatch.setattr(wifi, "write_attributes_safe", write_attributes_safe)
+    monkeypatch.setattr(wifi, "safe_read", safe_read)
+
+    await wifi.ShellyWiFiEnableSwitch.async_initialize_cluster(candidate, cluster)
+
+    initialization_task = getattr(registered, "_wifi_initialization_task", None)
+    assert initialization_task is not None
+    await initialization_task
+
+    assert registered.available
+    assert not candidate.available
+    assert registered in state_changes
+
+
 async def test_wifi_startup_initialization_retries_when_device_becomes_available(
     monkeypatch,
 ):
@@ -305,7 +375,7 @@ async def test_wifi_startup_retries_when_enable_readback_is_missing(monkeypatch)
         nonlocal read_count
         read_count += 1
         reads.append((cluster_arg, attributes, kwargs))
-        if read_count == 1:
+        if read_count <= 4:
             return {}
         return {"enable": False, "status": "disconnected", "ip": ""}
 
@@ -334,10 +404,64 @@ async def test_wifi_startup_retries_when_enable_readback_is_missing(monkeypatch)
     await wifi.ShellyWiFiEnableSwitch.async_initialize_cluster(switch, cluster)
     await background_tasks[0]
 
-    assert delays == [1]
-    assert len(writes) == 2
-    assert len(reads) == 2
+    assert delays == [1, 2, 4, 8]
+    assert writes == [
+        (cluster, {wifi.ShellyWiFiSetupCluster.AttributeDefs.action.name: 0})
+    ]
+    assert len(reads) == 5
     assert getattr(switch, "available")
+    assert switch._tracked_tasks == []
+
+
+async def test_wifi_startup_retries_reset_after_reset_write_fails(monkeypatch):
+    """An uncertain reset write is retried before the Enable readback."""
+    cluster = _WeakrefableCluster()
+    background_tasks = []
+    delays = []
+    reads = []
+    writes = []
+    real_sleep = asyncio.sleep
+
+    async def write_attributes_safe(cluster_arg, attributes):
+        writes.append((cluster_arg, attributes.copy()))
+        if len(writes) == 1:
+            raise TimeoutError("reset timed out")
+
+    async def safe_read(cluster_arg, attributes, **kwargs):
+        reads.append((cluster_arg, attributes, kwargs))
+        return {"enable": False, "status": "disconnected", "ip": ""}
+
+    async def sleep(delay):
+        delays.append(delay)
+        await real_sleep(0)
+
+    def create_background_task(coroutine, name):
+        task = asyncio.create_task(coroutine, name=name)
+        background_tasks.append(task)
+        return task
+
+    monkeypatch.setattr(wifi, "write_attributes_safe", write_attributes_safe)
+    monkeypatch.setattr(wifi, "safe_read", safe_read)
+    monkeypatch.setattr(wifi.asyncio, "sleep", sleep)
+    switch = object.__new__(_TestWiFiSwitch)
+    switch._cluster = cluster
+    switch._tracked_tasks = []
+    switch._unique_id = "reset-retry-test"
+    switch.maybe_emit_state_changed_event = lambda: None
+    switch.debug = lambda *_args: None
+    switch._test_device = SimpleNamespace(
+        available=True,
+        gateway=SimpleNamespace(async_create_background_task=create_background_task),
+    )
+
+    await wifi.ShellyWiFiEnableSwitch.async_initialize_cluster(switch, cluster)
+    await background_tasks[0]
+
+    reset = {wifi.ShellyWiFiSetupCluster.AttributeDefs.action.name: 0}
+    assert writes == [(cluster, reset), (cluster, reset)]
+    assert delays == [1]
+    assert len(reads) == 1
+    assert switch.available
     assert switch._tracked_tasks == []
 
 

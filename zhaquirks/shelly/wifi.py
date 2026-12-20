@@ -7,7 +7,7 @@ from typing import Any
 from weakref import WeakKeyDictionary
 
 from zha.application.helpers import safe_read, write_attributes_safe
-from zha.application.platforms import AttrConfig, ClusterConfig
+from zha.application.platforms import ClusterConfig
 from zha.application.platforms.switch import ConfigurableAttributeSwitch
 from zha.exceptions import ZHAException
 from zigpy.device import ResponseKey
@@ -25,7 +25,7 @@ SHELLY_WIFI_SETUP_PROFILE_ID = 0xC001
 SHELLY_WIFI_SETUP_CLUSTER_ID = 0xFC02
 SHELLY_RPC_CLUSTER_ID = 0xFC01
 SHELLY_WIFI_STATUS_REFRESH_DELAY = 8
-SHELLY_WIFI_INITIALIZATION_RETRY_DELAYS = (0, 1, 2, 4)
+SHELLY_WIFI_INITIALIZATION_MAX_RETRY_DELAY = 60
 
 
 class ShellyRpcCluster(CustomCluster):
@@ -170,13 +170,7 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
     _attribute_name = ShellyWiFiSetupCluster.AttributeDefs.enable.name
     _unique_id_suffix = "wifi_enabled"
     _server_cluster_config = {
-        SHELLY_WIFI_SETUP_CLUSTER_ID: ClusterConfig(
-            attributes={
-                ShellyWiFiSetupCluster.AttributeDefs.enable: AttrConfig(
-                    read_on_startup=True
-                ),
-            },
-        ),
+        SHELLY_WIFI_SETUP_CLUSTER_ID: ClusterConfig(),
     }
 
     @property
@@ -186,16 +180,27 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
 
     async def async_initialize_cluster(self, cluster: ShellyWiFiSetupCluster) -> None:
         """Schedule a background reload before exposing the staged Enable value."""
-        self._wifi_setup_initialized = False
-        self.maybe_emit_state_changed_event()
+        target = self
+        try:
+            registered_entity = self.device.get_platform_entity(
+                self.PLATFORM, self.unique_id
+            )
+        except (AttributeError, KeyError):
+            pass
+        else:
+            if isinstance(registered_entity, ShellyWiFiEnableSwitch):
+                target = registered_entity
 
-        if not self.device.available:
-            self.debug(
+        target._wifi_setup_initialized = False
+        target.maybe_emit_state_changed_event()
+
+        if not target.device.available:
+            target.debug(
                 "Deferring Shelly Wi-Fi initialization until device is available"
             )
             return
 
-        ShellyWiFiEnableSwitch._schedule_wifi_initialization(self, cluster)
+        ShellyWiFiEnableSwitch._schedule_wifi_initialization(target, cluster)
 
     async def async_turn_on_off(self, state: bool) -> None:
         """Apply a staged WiFi setting, then refresh the reported cluster values."""
@@ -310,9 +315,9 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
 
     async def _initialize_wifi_setup(self, cluster: ShellyWiFiSetupCluster) -> None:
         """Reload stored settings in the background before enabling the switch."""
-        for retry_delay in SHELLY_WIFI_INITIALIZATION_RETRY_DELAYS:
-            if not self.device.available:
-                return
+        retry_delay = 0
+        settings_reloaded = False
+        while self.device.available:
             if retry_delay:
                 await asyncio.sleep(retry_delay)
                 if not self.device.available:
@@ -320,21 +325,29 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
 
             try:
                 async with _get_wifi_setup_lock(cluster):
-                    await write_attributes_safe(
-                        cluster, {ShellyWiFiSetupCluster.AttributeDefs.action.name: 0}
-                    )
+                    if not settings_reloaded:
+                        await write_attributes_safe(
+                            cluster,
+                            {ShellyWiFiSetupCluster.AttributeDefs.action.name: 0},
+                        )
+                        settings_reloaded = True
                     readback = await self._refresh_wifi_attributes()
             except Exception as exc:
                 self.debug("Could not refresh staged Shelly Wi-Fi settings: %s", exc)
-                continue
+            else:
+                if (
+                    readback.get(ShellyWiFiSetupCluster.AttributeDefs.enable.name)
+                    is not None
+                ):
+                    self._wifi_setup_initialized = True
+                    self.maybe_emit_state_changed_event()
+                    return
 
-            if readback.get(ShellyWiFiSetupCluster.AttributeDefs.enable.name) is None:
                 self.debug("Shelly Wi-Fi Enable readback missing during initialization")
-                continue
 
-            self._wifi_setup_initialized = True
-            self.maybe_emit_state_changed_event()
-            return
+            retry_delay = min(
+                retry_delay * 2 or 1, SHELLY_WIFI_INITIALIZATION_MAX_RETRY_DELAY
+            )
 
     async def _refresh_wifi_attributes(self) -> dict[str, Any]:
         """Refresh current WiFi configuration and connection diagnostics."""
@@ -367,6 +380,7 @@ def add_wifi_setup_entities(builder: QuirkBuilder) -> QuirkBuilder:
             cluster_id=SHELLY_WIFI_SETUP_CLUSTER_ID,
             cluster_type=ClusterType.Server,
             attribute_name=ShellyWiFiSetupCluster.AttributeDefs.enable.name,
+            force_create=True,
             unique_id_suffix="wifi_enabled",
             translation_key="wifi_enabled",
             fallback_name="Wi-Fi enabled",
