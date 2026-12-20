@@ -199,7 +199,7 @@ async def test_cancelled_wifi_apply_recovers_before_propagating(monkeypatch):
 async def test_failed_apply_keeps_switch_unavailable_until_recovery_confirms(
     monkeypatch,
 ):
-    """Unconfirmed settings recovery gates the switch until retry readback succeeds."""
+    """Unconfirmed settings recovery gates the switch until Enable readback succeeds."""
     cluster = _WeakrefableCluster()
     apply_error = wifi.ZHAException("apply timed out")
     background_tasks = []
@@ -928,8 +928,14 @@ async def test_delayed_status_refresh_propagates_cancellation(monkeypatch):
     assert delays == [wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY]
 
 
-async def test_delayed_status_refresh_retries_missing_ip(monkeypatch):
-    """A successful Status read with missing IP is retried for reconciliation."""
+@pytest.mark.parametrize(
+    ("initial_status", "initial_ip"),
+    [("got ip", None), ("connected", "")],
+)
+async def test_delayed_status_refresh_retries_incomplete_ip(
+    monkeypatch, initial_status, initial_ip
+):
+    """A partial IP readback is retried until diagnostics are complete."""
     cluster = _WeakrefableCluster()
     delays = []
     reads = []
@@ -939,7 +945,9 @@ async def test_delayed_status_refresh_retries_missing_ip(monkeypatch):
     async def safe_read(cluster_arg, attributes, **kwargs):
         reads.append((cluster_arg, attributes, kwargs))
         if len(reads) == 1:
-            return {"enable": True, "status": "got ip"}
+            if initial_ip is None:
+                return {"enable": True, "status": initial_status}
+            return {"enable": True, "status": initial_status, "ip": initial_ip}
         return {"enable": True, "status": "got ip", "ip": "192.0.2.1"}
 
     async def sleep(delay):
@@ -969,8 +977,14 @@ async def test_delayed_status_refresh_retries_missing_ip(monkeypatch):
     assert state_changes == [True, True]
 
 
-async def test_wifi_startup_reconciles_when_ip_readback_is_missing(monkeypatch):
-    """A partial startup readback with no IP schedules diagnostics reconciliation."""
+@pytest.mark.parametrize(
+    ("initial_status", "initial_ip"),
+    [("got ip", None), ("connected", "")],
+)
+async def test_wifi_startup_reconciles_when_ip_readback_is_incomplete(
+    monkeypatch, initial_status, initial_ip
+):
+    """A partial startup IP readback schedules diagnostics reconciliation."""
     cluster = _WeakrefableCluster()
     background_tasks = []
     delays = []
@@ -984,7 +998,9 @@ async def test_wifi_startup_reconciles_when_ip_readback_is_missing(monkeypatch):
     async def safe_read(cluster_arg, attributes, **kwargs):
         reads.append((cluster_arg, attributes, kwargs))
         if len(reads) == 1:
-            return {"enable": True, "status": "got ip"}
+            if initial_ip is None:
+                return {"enable": True, "status": initial_status}
+            return {"enable": True, "status": initial_status, "ip": initial_ip}
         return {"enable": True, "status": "got ip", "ip": "192.0.2.1"}
 
     async def sleep(delay):

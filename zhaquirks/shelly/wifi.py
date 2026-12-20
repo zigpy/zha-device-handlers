@@ -377,7 +377,7 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
                         not status
                         or status == "connecting"
                         or ip_address is None
-                        or (status == "got ip" and not ip_address)
+                        or (status in ("got ip", "connected") and not ip_address)
                     ):
                         try:
                             self._schedule_wifi_status_refresh()
@@ -441,7 +441,7 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
                 status
                 and status != "connecting"
                 and ip_address is not None
-                and not (status == "got ip" and not ip_address)
+                and not (status in ("got ip", "connected") and not ip_address)
             ):
                 return
 
@@ -449,7 +449,9 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
                 self.debug(
                     "Shelly Wi-Fi Status readback missing during delayed refresh"
                 )
-            elif ip_address is None or (status == "got ip" and not ip_address):
+            elif ip_address is None or (
+                status in ("got ip", "connected") and not ip_address
+            ):
                 self.debug("Shelly Wi-Fi IP readback missing during delayed refresh")
 
             delay = min(delay * 2, SHELLY_WIFI_STATUS_REFRESH_MAX_RETRY_DELAY)
