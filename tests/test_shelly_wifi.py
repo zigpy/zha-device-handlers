@@ -480,4 +480,3 @@ async def test_delayed_refresh_schedule_failure_preserves_readback_error(monkeyp
     assert err.value is read_error
     assert len(debug_messages) == 1
     assert "Could not schedule Shelly Wi-Fi status refresh" in debug_messages[0][0]
-
