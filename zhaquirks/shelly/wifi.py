@@ -213,11 +213,20 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
             )
             try:
                 await set_wifi_enabled(self._cluster, state)
-            except asyncio.CancelledError:
-                await self._recover_wifi_settings(previous_enabled)
-                raise
-            except Exception:
-                await self._recover_wifi_settings(previous_enabled)
+            except (asyncio.CancelledError, Exception):
+                self._wifi_setup_initialized = False
+                self.maybe_emit_state_changed_event()
+                if not await self._recover_wifi_settings(previous_enabled):
+                    try:
+                        if self.device.available:
+                            ShellyWiFiEnableSwitch._schedule_wifi_initialization(
+                                self, self._cluster
+                            )
+                    except Exception as exc:
+                        self.debug(
+                            "Could not schedule Shelly Wi-Fi initialization retry: %s",
+                            exc,
+                        )
                 raise
 
             try:
@@ -230,7 +239,7 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
                         "Could not schedule Shelly Wi-Fi status refresh: %s", exc
                     )
 
-    async def _recover_wifi_settings(self, previous_enabled: bool | None) -> None:
+    async def _recover_wifi_settings(self, previous_enabled: bool | None) -> bool:
         """Reload stored settings and restore the cached Enable value if needed."""
         reset_succeeded = False
         try:
@@ -255,9 +264,16 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
             self.debug(
                 "Shelly Wi-Fi recovery reset failed; restored cached Enable if available"
             )
-        elif readback.get(enable_attribute.name) is None:
+            return False
+
+        if readback.get(enable_attribute.name) is None:
             self._restore_cached_wifi_enabled(previous_enabled)
             self.debug("Shelly Wi-Fi Enable readback missing after recovery")
+            return False
+
+        self._wifi_setup_initialized = True
+        self.maybe_emit_state_changed_event()
+        return True
 
     def _restore_cached_wifi_enabled(self, value: bool | None) -> None:
         """Restore or clear the cached Enable value after an unconfirmed recovery."""

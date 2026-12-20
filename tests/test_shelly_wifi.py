@@ -15,6 +15,9 @@ class _WeakrefableCluster:
     def get(self, attribute_name):
         return False if attribute_name == "enable" else None
 
+    def update_attribute(self, _attribute, value):
+        self.enable = value
+
 
 class _TestWiFiSwitch(wifi.ShellyWiFiEnableSwitch):
     """Switch with an injectable gateway for task-lifecycle tests."""
@@ -184,6 +187,111 @@ async def test_cancelled_wifi_apply_recovers_before_propagating(monkeypatch):
             {"allow_cache": False, "only_cache": False},
         )
     ]
+
+
+async def test_failed_apply_keeps_switch_unavailable_until_recovery_confirms(
+    monkeypatch,
+):
+    """Unconfirmed settings recovery gates the switch until retry readback succeeds."""
+    cluster = _WeakrefableCluster()
+    apply_error = wifi.ZHAException("apply timed out")
+    background_tasks = []
+    writes = []
+    reads = []
+    read_count = 0
+
+    async def fail_apply(_cluster, _enabled):
+        raise apply_error
+
+    async def write_attributes_safe(cluster_arg, attributes):
+        writes.append((cluster_arg, attributes.copy()))
+
+    async def safe_read(cluster_arg, attributes, **kwargs):
+        nonlocal read_count
+        read_count += 1
+        reads.append((cluster_arg, attributes, kwargs))
+        if read_count == 1:
+            return {}
+        return {"enable": False, "status": "disconnected", "ip": ""}
+
+    def create_background_task(coroutine, name):
+        task = asyncio.create_task(coroutine, name=name)
+        background_tasks.append(task)
+        return task
+
+    device = SimpleNamespace(
+        available=True,
+        gateway=SimpleNamespace(async_create_background_task=create_background_task),
+    )
+    switch = object.__new__(_TestWiFiSwitch)
+    switch._cluster = cluster
+    switch._tracked_tasks = []
+    switch._unique_id = "recovery-readback-test"
+    switch._wifi_setup_initialized = True
+    switch.maybe_emit_state_changed_event = lambda: None
+    switch.debug = lambda *_args: None
+    switch._test_device = device
+
+    monkeypatch.setattr(wifi, "set_wifi_enabled", fail_apply)
+    monkeypatch.setattr(wifi, "write_attributes_safe", write_attributes_safe)
+    monkeypatch.setattr(wifi, "safe_read", safe_read)
+
+    with pytest.raises(wifi.ZHAException) as err:
+        await wifi.ShellyWiFiEnableSwitch.async_turn_on_off(switch, True)
+
+    assert err.value is apply_error
+    assert not getattr(switch, "_wifi_setup_initialized")
+    initialization_task = getattr(switch, "_wifi_initialization_task", None)
+    assert initialization_task is not None
+    await initialization_task
+
+    assert switch._wifi_setup_initialized
+    assert len(writes) == 2
+    assert len(reads) == 2
+    assert switch._tracked_tasks == []
+
+
+async def test_recovery_retry_schedule_failure_preserves_apply_error(monkeypatch):
+    """A retry-scheduler failure must not replace the original apply failure."""
+    cluster = _WeakrefableCluster()
+    apply_error = wifi.ZHAException("apply timed out")
+    debug_messages = []
+
+    async def fail_apply(_cluster, _enabled):
+        raise apply_error
+
+    async def write_attributes_safe(_cluster, _attributes):
+        return None
+
+    async def safe_read(_cluster, _attributes, **_kwargs):
+        return {}
+
+    def fail_schedule(_switch, _cluster):
+        raise RuntimeError("gateway shutting down")
+
+    switch = object.__new__(_TestWiFiSwitch)
+    switch._cluster = cluster
+    switch._wifi_setup_initialized = True
+    switch._test_device = SimpleNamespace(available=True)
+    switch.maybe_emit_state_changed_event = lambda: None
+    switch.debug = lambda *args: debug_messages.append(args)
+    monkeypatch.setattr(wifi, "set_wifi_enabled", fail_apply)
+    monkeypatch.setattr(wifi, "write_attributes_safe", write_attributes_safe)
+    monkeypatch.setattr(wifi, "safe_read", safe_read)
+    monkeypatch.setattr(
+        wifi.ShellyWiFiEnableSwitch,
+        "_schedule_wifi_initialization",
+        fail_schedule,
+    )
+
+    with pytest.raises(wifi.ZHAException) as err:
+        await wifi.ShellyWiFiEnableSwitch.async_turn_on_off(switch, True)
+
+    assert err.value is apply_error
+    assert not switch._wifi_setup_initialized
+    assert (
+        "Could not schedule Shelly Wi-Fi initialization retry" in debug_messages[-1][0]
+    )
 
 
 async def test_wifi_startup_initialization_is_backgrounded_and_gates_switch(

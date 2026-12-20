@@ -539,10 +539,14 @@ async def test_wifi_enable_switch_recovers_staged_settings_on_apply_failure(
         _cluster=cluster,
         _tracked_tasks=[],
         unique_id="apply-failure",
+        _wifi_setup_initialized=True,
         maybe_emit_state_changed_event=lambda: None,
         debug=lambda *args: debug_messages.append(args),
         device=SimpleNamespace(
-            gateway=SimpleNamespace(async_create_background_task=create_background_task)
+            available=False,
+            gateway=SimpleNamespace(
+                async_create_background_task=create_background_task
+            ),
         ),
         _refresh_wifi_attributes_after_delay=refresh_after_delay,
     )
@@ -573,6 +577,7 @@ async def test_wifi_enable_switch_recovers_staged_settings_on_apply_failure(
     ]
     assert len(reads) == 1
     if recovery_fails or readback_fails:
+        assert not switch._wifi_setup_initialized
         assert cluster.enable is previous_enabled
         assert cluster.cache_updates[-1] == (
             wifi.ShellyWiFiSetupCluster.AttributeDefs.enable,
@@ -580,6 +585,7 @@ async def test_wifi_enable_switch_recovers_staged_settings_on_apply_failure(
         )
         assert debug_messages
     else:
+        assert switch._wifi_setup_initialized
         assert cluster.enable is False
         assert cluster.cache_updates == []
         assert debug_messages == []
