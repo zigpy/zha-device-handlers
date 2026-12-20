@@ -25,6 +25,7 @@ SHELLY_WIFI_SETUP_PROFILE_ID = 0xC001
 SHELLY_WIFI_SETUP_CLUSTER_ID = 0xFC02
 SHELLY_RPC_CLUSTER_ID = 0xFC01
 SHELLY_WIFI_STATUS_REFRESH_DELAY = 8
+SHELLY_WIFI_STATUS_REFRESH_MAX_RETRY_DELAY = 60
 SHELLY_WIFI_INITIALIZATION_MAX_RETRY_DELAY = 60
 
 
@@ -401,10 +402,24 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
         return result
 
     async def _refresh_wifi_attributes_after_delay(self) -> None:
-        """Refresh status after the Shelly has time to reconnect or disconnect."""
-        await asyncio.sleep(SHELLY_WIFI_STATUS_REFRESH_DELAY)
-        async with _get_wifi_setup_lock(self._cluster):
-            await self._refresh_wifi_attributes()
+        """Refresh diagnostics until a transient Wi-Fi connection completes."""
+        delay = SHELLY_WIFI_STATUS_REFRESH_DELAY
+        while self.device.available:
+            await asyncio.sleep(delay)
+            if not self.device.available:
+                return
+
+            async with _get_wifi_setup_lock(self._cluster):
+                readback = await self._refresh_wifi_attributes()
+
+            if (
+                not self.device.available
+                or readback.get(ShellyWiFiSetupCluster.AttributeDefs.status.name)
+                != "connecting"
+            ):
+                return
+
+            delay = min(delay * 2, SHELLY_WIFI_STATUS_REFRESH_MAX_RETRY_DELAY)
 
 
 def add_wifi_setup_entities(builder: QuirkBuilder) -> QuirkBuilder:

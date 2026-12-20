@@ -66,6 +66,7 @@ async def test_delayed_refresh_uses_production_attribute_reader(monkeypatch):
     monkeypatch.setattr(wifi, "safe_read", safe_read)
     entity = SimpleNamespace(
         _cluster=cluster,
+        device=SimpleNamespace(available=True),
         maybe_emit_state_changed_event=lambda: state_changes.append(True),
     )
     entity._refresh_wifi_attributes = MethodType(
@@ -120,7 +121,8 @@ async def test_repeated_toggles_coalesce_and_release_refresh_tasks(monkeypatch):
     switch._wifi_setup_initialized = True
     switch.maybe_emit_state_changed_event = lambda: None
     switch._test_device = SimpleNamespace(
-        gateway=SimpleNamespace(async_create_background_task=create_background_task)
+        available=True,
+        gateway=SimpleNamespace(async_create_background_task=create_background_task),
     )
 
     await wifi.ShellyWiFiEnableSwitch.async_turn_on_off(switch, True)
@@ -491,7 +493,7 @@ async def test_wifi_startup_initialization_is_backgrounded_and_gates_switch(
 
 
 async def test_rediscovery_initializes_registered_wifi_switch(monkeypatch):
-    """A rediscovery worker marks the live entity available, not a temporary candidate."""
+    """A rediscovery worker marks the live entity available, not its candidate."""
     cluster = _WeakrefableCluster()
     background_tasks = []
     state_changes = []
@@ -658,7 +660,7 @@ async def test_wifi_startup_retries_when_enable_readback_is_missing(monkeypatch)
 
 
 async def test_wifi_startup_refreshes_transient_connection_status(monkeypatch):
-    """A connecting startup read gets one delayed diagnostic reconciliation."""
+    """A connecting startup read is reconciled until the connection completes."""
     cluster = _WeakrefableCluster()
     background_tasks = []
     delays = []
@@ -671,7 +673,7 @@ async def test_wifi_startup_refreshes_transient_connection_status(monkeypatch):
 
     async def safe_read(cluster_arg, attributes, **kwargs):
         reads.append((cluster_arg, attributes, kwargs))
-        if len(reads) == 1:
+        if len(reads) < 3:
             return {"enable": True, "status": "connecting", "ip": ""}
         return {"enable": True, "status": "got ip", "ip": "192.0.2.1"}
 
@@ -707,21 +709,53 @@ async def test_wifi_startup_refreshes_transient_connection_status(monkeypatch):
     await asyncio.gather(*background_tasks)
     await real_sleep(0)
 
-    assert delays == [wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY]
-    assert reads == [
-        (
-            cluster,
-            ["enable", "status", "ip"],
-            {"allow_cache": False, "only_cache": False},
-        ),
-        (
-            cluster,
-            ["enable", "status", "ip"],
-            {"allow_cache": False, "only_cache": False},
-        ),
+    assert delays == [
+        wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY,
+        wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY * 2,
     ]
+    expected_read = (
+        cluster,
+        ["enable", "status", "ip"],
+        {"allow_cache": False, "only_cache": False},
+    )
+    assert reads == [expected_read, expected_read, expected_read]
     assert state_changes
     assert switch._tracked_tasks == []
+
+
+async def test_delayed_status_refresh_stops_when_device_goes_offline(monkeypatch):
+    """Connecting-status refresh retries stop when the device goes offline."""
+    cluster = _WeakrefableCluster()
+    device = SimpleNamespace(available=True)
+    delays = []
+    reads = []
+    real_sleep = asyncio.sleep
+
+    async def safe_read(cluster_arg, attributes, **kwargs):
+        reads.append((cluster_arg, attributes, kwargs))
+        return {"enable": True, "status": "connecting", "ip": ""}
+
+    async def sleep(delay):
+        delays.append(delay)
+        if len(delays) == 2:
+            device.available = False
+        await real_sleep(0)
+
+    monkeypatch.setattr(wifi, "safe_read", safe_read)
+    monkeypatch.setattr(wifi.asyncio, "sleep", sleep)
+    switch = object.__new__(_TestWiFiSwitch)
+    switch._cluster = cluster
+    switch._unique_id = "offline-status-refresh-test"
+    switch.maybe_emit_state_changed_event = lambda: None
+    switch._test_device = device
+
+    await wifi.ShellyWiFiEnableSwitch._refresh_wifi_attributes_after_delay(switch)
+
+    assert delays == [
+        wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY,
+        wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY * 2,
+    ]
+    assert len(reads) == 1
 
 
 async def test_wifi_startup_survives_status_refresh_schedule_failure(monkeypatch):
