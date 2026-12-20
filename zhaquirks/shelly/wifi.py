@@ -412,12 +412,17 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
             async with _get_wifi_setup_lock(self._cluster):
                 readback = await self._refresh_wifi_attributes()
 
-            if (
-                not self.device.available
-                or readback.get(ShellyWiFiSetupCluster.AttributeDefs.status.name)
-                != "connecting"
-            ):
+            status = readback.get(ShellyWiFiSetupCluster.AttributeDefs.status.name)
+            if not self.device.available:
                 return
+
+            if status and status != "connecting":
+                return
+
+            if not status:
+                self.debug(
+                    "Shelly Wi-Fi Status readback missing during delayed refresh"
+                )
 
             delay = min(delay * 2, SHELLY_WIFI_STATUS_REFRESH_MAX_RETRY_DELAY)
 

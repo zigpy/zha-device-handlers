@@ -758,6 +758,47 @@ async def test_delayed_status_refresh_stops_when_device_goes_offline(monkeypatch
     assert len(reads) == 1
 
 
+async def test_delayed_status_refresh_retries_missing_status(monkeypatch):
+    """A missing Status readback is retried until diagnostics are available."""
+    cluster = _WeakrefableCluster()
+    delays = []
+    reads = []
+    state_changes = []
+    real_sleep = asyncio.sleep
+
+    async def safe_read(cluster_arg, attributes, **kwargs):
+        reads.append((cluster_arg, attributes, kwargs))
+        if len(reads) == 1:
+            return {"enable": True, "ip": ""}
+        return {"enable": True, "status": "got ip", "ip": "192.0.2.1"}
+
+    async def sleep(delay):
+        delays.append(delay)
+        await real_sleep(0)
+
+    monkeypatch.setattr(wifi, "safe_read", safe_read)
+    monkeypatch.setattr(wifi.asyncio, "sleep", sleep)
+    switch = object.__new__(_TestWiFiSwitch)
+    switch._cluster = cluster
+    switch._unique_id = "missing-status-refresh-test"
+    switch.maybe_emit_state_changed_event = lambda: state_changes.append(True)
+    switch._test_device = SimpleNamespace(available=True)
+
+    await wifi.ShellyWiFiEnableSwitch._refresh_wifi_attributes_after_delay(switch)
+
+    assert delays == [
+        wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY,
+        wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY * 2,
+    ]
+    expected_read = (
+        cluster,
+        ["enable", "status", "ip"],
+        {"allow_cache": False, "only_cache": False},
+    )
+    assert reads == [expected_read, expected_read]
+    assert state_changes == [True, True]
+
+
 async def test_wifi_startup_survives_status_refresh_schedule_failure(monkeypatch):
     """A refresh-scheduler shutdown does not undo successful initialization."""
     cluster = _WeakrefableCluster()
