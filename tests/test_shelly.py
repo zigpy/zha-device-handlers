@@ -274,12 +274,15 @@ async def test_wifi_switch_transactions_serialize_per_cluster(monkeypatch):
             _cluster=cluster,
             _tracked_tasks=[],
             unique_id=unique_id,
+            _wifi_setup_initialized=True,
+            maybe_emit_state_changed_event=lambda: None,
             _refresh_wifi_attributes=refresh,
             _refresh_wifi_attributes_after_delay=refresh,
             device=SimpleNamespace(
+                available=True,
                 gateway=SimpleNamespace(
                     async_create_background_task=create_background_task
-                )
+                ),
             ),
         )
 
@@ -364,7 +367,7 @@ async def test_wifi_startup_reload_serializes_with_switch_changes(monkeypatch):
         operations.append("switch transaction")
 
     async def refresh():
-        pass
+        return {"enable": False, "status": "disconnected", "ip": ""}
 
     def create_background_task(coroutine, name):
         task = asyncio.create_task(coroutine, name=name)
@@ -379,12 +382,15 @@ async def test_wifi_startup_reload_serializes_with_switch_changes(monkeypatch):
             _cluster=cluster,
             _tracked_tasks=[],
             unique_id=unique_id,
+            _wifi_setup_initialized=True,
+            maybe_emit_state_changed_event=lambda: None,
             _refresh_wifi_attributes=refresh,
             _refresh_wifi_attributes_after_delay=refresh,
             device=SimpleNamespace(
+                available=True,
                 gateway=SimpleNamespace(
                     async_create_background_task=create_background_task
-                )
+                ),
             ),
         )
 
@@ -414,21 +420,39 @@ async def test_wifi_startup_reload_serializes_with_switch_changes(monkeypatch):
 
 
 async def test_wifi_enable_switch_initialization_handles_write_failure(monkeypatch):
-    """A failed Action=0 write is logged and does not trigger a readback."""
+    """A failed background Action=0 write is logged and does not read back."""
     debug_messages = []
     refresh = AsyncMock()
     cluster = _FakeCluster()
+    background_tasks = []
+    device = SimpleNamespace(available=True)
 
     async def fail_write(_cluster, _attributes):
+        device.available = False
         raise TimeoutError("request timed out")
+
+    def create_background_task(coroutine, name):
+        task = asyncio.create_task(coroutine, name=name)
+        background_tasks.append(task)
+        return task
 
     monkeypatch.setattr(wifi, "write_attributes_safe", fail_write)
     switch = SimpleNamespace(
         debug=lambda *args: debug_messages.append(args),
+        _tracked_tasks=[],
+        unique_id="initialization-write-failure",
+        maybe_emit_state_changed_event=lambda: None,
         _refresh_wifi_attributes=refresh,
+        device=device,
+    )
+    device.gateway = SimpleNamespace(
+        async_create_background_task=create_background_task
     )
 
     await wifi.ShellyWiFiEnableSwitch.async_initialize_cluster(switch, cluster)
+    assert not debug_messages
+    assert len(background_tasks) == 1
+    await background_tasks[0]
 
     assert len(debug_messages) == 1
     assert debug_messages[0][0] == "Could not refresh staged Shelly Wi-Fi settings: %s"
@@ -659,9 +683,10 @@ async def test_wifi_recovery_reports_readback_and_cache_failures(
 
 
 async def test_wifi_enable_switch_initializes_from_device_config(monkeypatch):
-    """Refresh staged cluster values before showing the Enable attribute."""
+    """Refresh staged cluster values asynchronously before enabling the switch."""
     writes = []
     reads = []
+    background_tasks = []
     cluster = _FakeCluster()
 
     async def write_attributes_safe(cluster_arg, attributes):
@@ -669,24 +694,39 @@ async def test_wifi_enable_switch_initializes_from_device_config(monkeypatch):
 
     async def read_attributes(cluster_arg, attributes, **kwargs):
         reads.append((cluster_arg, attributes, kwargs))
+        return {"enable": False, "status": "disconnected", "ip": ""}
+
+    def create_background_task(coroutine, name):
+        task = asyncio.create_task(coroutine, name=name)
+        background_tasks.append(task)
+        return task
 
     monkeypatch.setattr(wifi, "write_attributes_safe", write_attributes_safe)
     monkeypatch.setattr(wifi, "safe_read", read_attributes)
-
-    async def refresh_wifi_attributes():
-        await read_attributes(
-            cluster,
-            ["enable", "status", "ip"],
-            allow_cache=False,
-            only_cache=False,
-        )
-
     switch = SimpleNamespace(
         _cluster=cluster,
-        _refresh_wifi_attributes=refresh_wifi_attributes,
+        _tracked_tasks=[],
+        unique_id="device-config-initialization",
+        maybe_emit_state_changed_event=lambda: None,
+        device=SimpleNamespace(
+            available=True,
+            gateway=SimpleNamespace(
+                async_create_background_task=create_background_task
+            ),
+        ),
     )
 
+    async def refresh_wifi_attributes():
+        return await wifi.ShellyWiFiEnableSwitch._refresh_wifi_attributes(switch)
+
+    switch._refresh_wifi_attributes = refresh_wifi_attributes
+
     await wifi.ShellyWiFiEnableSwitch.async_initialize_cluster(switch, cluster)
+
+    assert writes == []
+    assert reads == []
+    assert len(background_tasks) == 1
+    await background_tasks[0]
 
     assert writes == [
         (cluster, {wifi.ShellyWiFiSetupCluster.AttributeDefs.action.name: 0})
