@@ -491,7 +491,7 @@ async def test_wifi_startup_initialization_is_backgrounded_and_gates_switch(
 
 
 async def test_rediscovery_initializes_registered_wifi_switch(monkeypatch):
-    """A rediscovery worker marks the live entity available, not its candidate."""
+    """A rediscovery worker marks the live entity available, not a temporary candidate."""
     cluster = _WeakrefableCluster()
     background_tasks = []
     state_changes = []
@@ -654,6 +654,122 @@ async def test_wifi_startup_retries_when_enable_readback_is_missing(monkeypatch)
     ]
     assert len(reads) == 5
     assert getattr(switch, "available")
+    assert switch._tracked_tasks == []
+
+
+async def test_wifi_startup_refreshes_transient_connection_status(monkeypatch):
+    """A connecting startup read gets one delayed diagnostic reconciliation."""
+    cluster = _WeakrefableCluster()
+    background_tasks = []
+    delays = []
+    reads = []
+    state_changes = []
+    real_sleep = asyncio.sleep
+
+    async def write_attributes_safe(_cluster, _attributes):
+        pass
+
+    async def safe_read(cluster_arg, attributes, **kwargs):
+        reads.append((cluster_arg, attributes, kwargs))
+        if len(reads) == 1:
+            return {"enable": True, "status": "connecting", "ip": ""}
+        return {"enable": True, "status": "got ip", "ip": "192.0.2.1"}
+
+    async def sleep(delay):
+        delays.append(delay)
+        await real_sleep(0)
+
+    def create_background_task(coroutine, name):
+        task = asyncio.create_task(coroutine, name=name)
+        background_tasks.append(task)
+        return task
+
+    monkeypatch.setattr(wifi, "write_attributes_safe", write_attributes_safe)
+    monkeypatch.setattr(wifi, "safe_read", safe_read)
+    monkeypatch.setattr(wifi.asyncio, "sleep", sleep)
+    switch = object.__new__(_TestWiFiSwitch)
+    switch._cluster = cluster
+    switch._tracked_tasks = []
+    switch._unique_id = "connecting-startup-refresh-test"
+    switch.maybe_emit_state_changed_event = lambda: state_changes.append(True)
+    switch._test_device = SimpleNamespace(
+        available=True,
+        gateway=SimpleNamespace(async_create_background_task=create_background_task),
+    )
+
+    await wifi.ShellyWiFiEnableSwitch.async_initialize_cluster(switch, cluster)
+    initialization_task = switch._wifi_initialization_task
+    assert initialization_task is not None
+    await initialization_task
+
+    assert switch._wifi_setup_initialized
+    assert len(background_tasks) == 2
+    await asyncio.gather(*background_tasks)
+    await real_sleep(0)
+
+    assert delays == [wifi.SHELLY_WIFI_STATUS_REFRESH_DELAY]
+    assert reads == [
+        (
+            cluster,
+            ["enable", "status", "ip"],
+            {"allow_cache": False, "only_cache": False},
+        ),
+        (
+            cluster,
+            ["enable", "status", "ip"],
+            {"allow_cache": False, "only_cache": False},
+        ),
+    ]
+    assert state_changes
+    assert switch._tracked_tasks == []
+
+
+async def test_wifi_startup_survives_status_refresh_schedule_failure(monkeypatch):
+    """A refresh-scheduler shutdown does not undo successful initialization."""
+    cluster = _WeakrefableCluster()
+    background_tasks = []
+    debug_messages = []
+
+    async def write_attributes_safe(_cluster, _attributes):
+        pass
+
+    async def safe_read(_cluster, _attributes, **_kwargs):
+        return {"enable": True, "status": "connecting", "ip": ""}
+
+    def create_background_task(coroutine, name):
+        task = asyncio.create_task(coroutine, name=name)
+        background_tasks.append(task)
+        return task
+
+    def fail_schedule(_switch):
+        raise RuntimeError("gateway shutting down")
+
+    monkeypatch.setattr(wifi, "write_attributes_safe", write_attributes_safe)
+    monkeypatch.setattr(wifi, "safe_read", safe_read)
+    monkeypatch.setattr(
+        wifi.ShellyWiFiEnableSwitch,
+        "_schedule_wifi_status_refresh",
+        fail_schedule,
+    )
+    switch = object.__new__(_TestWiFiSwitch)
+    switch._cluster = cluster
+    switch._tracked_tasks = []
+    switch._unique_id = "startup-refresh-schedule-failure"
+    switch.maybe_emit_state_changed_event = lambda: None
+    switch.debug = lambda *args: debug_messages.append(args)
+    switch._test_device = SimpleNamespace(
+        available=True,
+        gateway=SimpleNamespace(async_create_background_task=create_background_task),
+    )
+
+    await wifi.ShellyWiFiEnableSwitch.async_initialize_cluster(switch, cluster)
+    await background_tasks[0]
+
+    assert switch._wifi_setup_initialized
+    assert len(background_tasks) == 1
+    assert len(debug_messages) == 1
+    assert debug_messages[0][0] == "Could not schedule Shelly Wi-Fi status refresh: %s"
+    assert str(debug_messages[0][1]) == "gateway shutting down"
     assert switch._tracked_tasks == []
 
 

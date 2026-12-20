@@ -366,6 +366,17 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
                 ):
                     self._wifi_setup_initialized = True
                     self.maybe_emit_state_changed_event()
+                    if (
+                        readback.get(ShellyWiFiSetupCluster.AttributeDefs.status.name)
+                        == "connecting"
+                    ):
+                        try:
+                            self._schedule_wifi_status_refresh()
+                        except Exception as exc:
+                            self.debug(
+                                "Could not schedule Shelly Wi-Fi status refresh: %s",
+                                exc,
+                            )
                     return
 
                 self.debug("Shelly Wi-Fi Enable readback missing during initialization")
