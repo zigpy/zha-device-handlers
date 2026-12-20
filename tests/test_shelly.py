@@ -472,9 +472,14 @@ async def test_delayed_wifi_refresh_waits_for_cluster_transaction_lock(monkeypat
 
     async def refresh():
         refresh_started.set()
+        return {"status": "disconnected"}
 
     monkeypatch.setattr(wifi, "asyncio", SimpleNamespace(sleep=no_sleep), raising=False)
-    switch = SimpleNamespace(_cluster=cluster, _refresh_wifi_attributes=refresh)
+    switch = SimpleNamespace(
+        _cluster=cluster,
+        device=SimpleNamespace(available=True),
+        _refresh_wifi_attributes=refresh,
+    )
 
     async with lock:
         refresh_task = asyncio.create_task(
