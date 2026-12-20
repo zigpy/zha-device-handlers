@@ -763,15 +763,25 @@ async def test_fetch_times_out_when_transport_suppresses_cancellation(
     cluster = schedule_cluster
     temperature = cluster.AttributeDefs.schedule_period_1_temperature
     await cluster.write_attributes({temperature.name: 2150})
+    clock = mock.Mock(wraps=time)
+    clock.monotonic.return_value = 1000.0
+    monkeypatch.setattr(trvzbl, "time", clock)
+    # Trigger the real timeout only after the simulated response has been handled.
+    transport_timeout = asyncio.timeout(None)
+    asyncio_proxy = SimpleNamespace(**vars(asyncio))
+    asyncio_proxy.timeout = lambda delay: transport_timeout
+    monkeypatch.setattr(trvzbl, "asyncio", asyncio_proxy)
 
     async def send(**kwargs):
         if response_during_send:
             _dispatch_schedule_response(
                 cluster, bytes.fromhex("01 00 02 01 02 01 00 00 d0 07")
             )
+        transport_timeout.reschedule(asyncio.get_running_loop().time())
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
+            clock.monotonic.return_value = 1001.0
             return foundation.Status.SUCCESS, None
 
     async def delayed_expiry(state):
