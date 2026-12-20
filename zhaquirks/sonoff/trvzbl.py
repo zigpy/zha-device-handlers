@@ -2216,7 +2216,6 @@ class CustomSonoffCluster(CustomCluster):
             type=t.int16s,
             manufacturer_code=None,
         )
-        # 0x6012 is missing from TRV-ZBL.js, but the protocol documentation defines it as the valve-close trigger differential.
         temperature_trigger_of_valve_closing = ZCLAttributeDef(
             id=0x6012,
             type=t.int16s,
