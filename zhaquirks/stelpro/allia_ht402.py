@@ -25,6 +25,8 @@ from zhaquirks.builder import (
 )
 from zhaquirks.clusters import CustomCluster
 
+STELLO_MANUFACTURER_ID = 4759
+
 # ──────────────────────────────────────────────────────────────
 # Custom Thermostat cluster
 # ──────────────────────────────────────────────────────────────
@@ -32,6 +34,8 @@ from zhaquirks.clusters import CustomCluster
 
 class AlliaThermostatCluster(Thermostat, CustomCluster):
     """Thermostat cluster extended with Stello/Allia manufacturer attributes."""
+
+    manufacturer_id_override = STELLO_MANUFACTURER_ID
 
     class AttributeDefs(Thermostat.AttributeDefs):
         """Vendor-specific attributes added to the Thermostat cluster.
@@ -44,19 +48,31 @@ class AlliaThermostatCluster(Thermostat, CustomCluster):
 
         # 0x4001: Outdoor temperature (int16, read/write)
         outdoor_temperature = ZCLAttributeDef(
-            id=0x4001, type=t.int16s, access="rpw", manufacturer_code=0x1297
+            id=0x4001,
+            type=t.int16s,
+            access="rpw",
+            manufacturer_code=None,
         )
         # 0x4008: Instant power in Watts (uint16)
         power_w = ZCLAttributeDef(
-            id=0x4008, type=t.uint16_t, access="rp", manufacturer_code=0x1297
+            id=0x4008,
+            type=t.uint16_t,
+            access="rp",
+            manufacturer_code=None,
         )
         # 0x4009: Cumulative energy in Watt-hours (uint32)
         energy_wh = ZCLAttributeDef(
-            id=0x4009, type=t.uint32_t, access="rp", manufacturer_code=0x1297
+            id=0x4009,
+            type=t.uint32_t,
+            access="rp",
+            manufacturer_code=None,
         )
         # 0x4105: Peak demand event icon, read/write
         peak_demand_event_icon = ZCLAttributeDef(
-            id=0x4105, type=t.uint16_t, access="rpw", manufacturer_code=0x1297
+            id=0x4105,
+            type=t.uint16_t,
+            access="rpw",
+            manufacturer_code=None,
         )
 
 
