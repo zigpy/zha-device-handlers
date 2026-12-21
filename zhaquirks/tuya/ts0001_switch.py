@@ -12,7 +12,14 @@ from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
 from zigpy.zcl.clusters.smartenergy import Metering
 
 from zhaquirks.clusters import CustomCluster
-from zhaquirks.tuya import TuyaZBExternalSwitchTypeCluster, TuyaZBOnOffAttributeCluster
+from zhaquirks.tuya import (
+    ExternalSwitchType,
+    TuyaZBE000Cluster,
+    TuyaZBElectricalMeasurement,
+    TuyaZBExternalSwitchTypeCluster,
+    TuyaZBMeteringCluster,
+    TuyaZBOnOffAttributeCluster,
+)
 from zhaquirks.tuya.builder import TuyaQuirkBuilder
 
 
@@ -57,6 +64,28 @@ class CustomMetering(Metering, CustomCluster):
     .replaces(TuyaZBOnOffAttributeCluster)
     .replaces(TuyaZBExternalSwitchTypeCluster)
     .exposes_feature(TUYA_PLUG_ONOFF)
+    .tuya_enchantment()
+    .add_to_registry()
+)
+
+
+# 1 gang switch module with an external switch input.
+# Same clusters as ts000x.Switch_1G_Metering, plus the external switch type.
+(
+    TuyaQuirkBuilder("_TZ3000_tqlv4ug4", "TS0001")
+    .replaces(TuyaZBOnOffAttributeCluster)
+    .replaces(TuyaZBMeteringCluster)
+    .replaces(TuyaZBElectricalMeasurement)
+    .replaces(TuyaZBE000Cluster)
+    .replaces(TuyaZBExternalSwitchTypeCluster)
+    .exposes_feature(TUYA_PLUG_ONOFF)
+    .enum(
+        attribute_name=TuyaZBExternalSwitchTypeCluster.AttributeDefs.external_switch_type.name,
+        enum_class=ExternalSwitchType,
+        cluster_id=TuyaZBExternalSwitchTypeCluster.cluster_id,
+        translation_key="external_switch_type",
+        fallback_name="External switch type",
+    )
     .tuya_enchantment()
     .add_to_registry()
 )
