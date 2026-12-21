@@ -147,6 +147,15 @@ class TuyaHumanMotionStateV02(t.enum8):
     Static = 0x03
 
 
+class TuyaMotionLuxThreshold(t.enum8):
+    """Tuya motion illuminance threshold enum."""
+
+    Lux_10 = 0x00
+    Lux_20 = 0x01
+    Lux_50 = 0x02
+    Always_24h = 0x03
+
+
 class TuyaMotionWorkMode(t.enum8):
     """Tuya motion working mode enum."""
 
@@ -1045,6 +1054,7 @@ base_tuya_motion = (
 # NEO NAS-PS10B2
 (
     TuyaQuirkBuilder("_TZE204_1youk3hj", "TS0601")
+    .applies_to("_TZE284_1youk3hj", "TS0601")
     .tuya_dp(
         dp_id=1,
         ep_attribute=TuyaOccupancySensing.ep_attribute,
@@ -1124,9 +1134,12 @@ base_tuya_motion = (
         translation_key="work_mode",
         fallback_name="Work mode",
     )
-    .tuya_illuminance(
+    .tuya_enum(
         dp_id=102,
-        converter=lambda x: {0: 10, 1: 20, 2: 50, 3: 100}[x],
+        attribute_name="lux_threshold",
+        enum_class=TuyaMotionLuxThreshold,
+        translation_key="illuminance_threshold",
+        fallback_name="Illuminance threshold",
     )
     .tuya_number(
         dp_id=103,
