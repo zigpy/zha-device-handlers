@@ -4,6 +4,7 @@ from zigpy.profiles import zha
 import zigpy.types as t
 from zigpy.zcl.clusters.general import Basic, Groups, Identify, OnOff, Ota, Scenes, Time
 
+from zhaquirks.builder import BinarySensorDeviceClass
 from zhaquirks.const import (
     DEVICE_TYPE,
     ENDPOINTS,
@@ -702,6 +703,30 @@ class BorderSetting(t.enum8):
         unique_id_suffix="border_remove_all",
         translation_key="delete_all_limits",
         fallback_name="Delete all limits",
+    )
+    .skip_configuration()
+    .add_to_registry()
+)
+
+
+(
+    # Zemismart ZM90E window opener. It has no stroke-limit datapoints, its end
+    # stops are set on the motor itself.
+    TuyaQuirkBuilder("_TZE284_fzo2pocs", "TS0601")
+    .tuya_cover(control_dp=1, position_state_dp=3, position_control_dp=2)
+    .tuya_enum(
+        dp_id=5,
+        attribute_name="motor_direction",
+        enum_class=MotorDirection,
+        translation_key="motor_direction",
+        fallback_name="Motor direction",
+    )
+    .tuya_binary_sensor(
+        dp_id=12,
+        attribute_name="motor_fault",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        translation_key="motor_fault",
+        fallback_name="Motor fault",
     )
     .skip_configuration()
     .add_to_registry()
