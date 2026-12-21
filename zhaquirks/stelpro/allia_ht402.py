@@ -44,17 +44,19 @@ class AlliaThermostatCluster(Thermostat, CustomCluster):
 
         # 0x4001: Outdoor temperature (int16, read/write)
         outdoor_temperature = ZCLAttributeDef(
-            id=0x4001,
-            type=t.int16s,
-            access="rpw",
+            id=0x4001, type=t.int16s, access="rpw", manufacturer_code=0x1297
         )
         # 0x4008: Instant power in Watts (uint16)
-        power_w = ZCLAttributeDef(id=0x4008, type=t.uint16_t, access="rp")
+        power_w = ZCLAttributeDef(
+            id=0x4008, type=t.uint16_t, access="rp", manufacturer_code=0x1297
+        )
         # 0x4009: Cumulative energy in Watt-hours (uint32)
-        energy_wh = ZCLAttributeDef(id=0x4009, type=t.uint32_t, access="rp")
+        energy_wh = ZCLAttributeDef(
+            id=0x4009, type=t.uint32_t, access="rp", manufacturer_code=0x1297
+        )
         # 0x4105: Peak demand event icon, read/write
         peak_demand_event_icon = ZCLAttributeDef(
-            id=0x4105, type=t.uint16_t, access="rpw"
+            id=0x4105, type=t.uint16_t, access="rpw", manufacturer_code=0x1297
         )
 
 
