@@ -1,7 +1,10 @@
 """Tests for Tuya Sensor quirks."""
 
+from unittest import mock
+
 import pytest
-from zigpy.zcl import foundation
+import zigpy.types as t
+from zigpy.zcl import ClusterType, foundation
 from zigpy.zcl.clusters.general import Basic, PowerConfiguration
 from zigpy.zcl.clusters.measurement import RelativeHumidity, TemperatureMeasurement
 
@@ -9,6 +12,7 @@ import zhaquirks
 from zhaquirks.const import BatterySize
 from zhaquirks.tuya import TuyaCommand, TuyaData, TuyaDatapointData, TuyaLocalCluster
 from zhaquirks.tuya.mcu import TuyaMCUCluster
+from zhaquirks.tuya.tuya_sensor import AY303ZRelativeHumidity
 
 # Temp DP 1, Humidity DP 2, Battery DP 3
 TUYA_TEMP01_HUM02_BAT03 = b"\x09\xe0\x02\x0b\x33\x01\x02\x00\x04\x00\x00\x00\xfd\x02\x02\x00\x04\x00\x00\x00\x47\x03\x02\x00\x04\x00\x00\x00\x01"
@@ -231,3 +235,115 @@ def test_valid_attributes(zigpy_device_from_v2_quirk):
     assert {temperature_attr_id} == temperature_cluster._VALID_ATTRIBUTES
     assert {humidity_attr_id} == humidity_cluster._VALID_ATTRIBUTES
     assert {power_attr_id} == power_config_cluster._VALID_ATTRIBUTES
+
+
+async def test_aoyan_ay303z_native_humidity_reports_ignored(
+    zigpy_device_from_v2_quirk,
+):
+    """Test the AY-303Z ignores native humidity reports carrying soil moisture.
+
+    The device reports its soil moisture value on the standard Relative
+    Humidity cluster. The quirk must drop those reports (acknowledging them
+    unless the default response is disabled) so they cannot overwrite the
+    real humidity fed from datapoint 109, while other general commands
+    still reach the standard cluster handling.
+    """
+    quirked = zigpy_device_from_v2_quirk(
+        "AOYAN  ",
+        "AY-303Z",
+        cluster_ids={
+            1: {
+                RelativeHumidity.cluster_id: ClusterType.Server,
+                TemperatureMeasurement.cluster_id: ClusterType.Server,
+                PowerConfiguration.cluster_id: ClusterType.Server,
+                TuyaMCUCluster.cluster_id: ClusterType.Server,
+            }
+        },
+    )
+    ep = quirked.endpoints[1]
+    humidity = ep.humidity
+    assert isinstance(humidity, AY303ZRelativeHumidity)
+
+    def report_packet(disable_default_response: bool) -> t.ZigbeePacket:
+        hdr = foundation.ZCLHeader.general(
+            tsn=0x10,
+            command_id=foundation.GeneralCommand.Report_Attributes,
+            manufacturer=None,
+            direction=foundation.Direction.Server_to_Client,
+        )
+        hdr = hdr.replace(
+            frame_control=hdr.frame_control.replace(
+                disable_default_response=disable_default_response
+            )
+        )
+        payload = foundation.GENERAL_COMMANDS[
+            foundation.GeneralCommand.Report_Attributes
+        ].schema(
+            attribute_reports=[
+                foundation.Attribute(
+                    attrid=RelativeHumidity.AttributeDefs.measured_value.id,
+                    value=foundation.TypeValue(type=0x21, value=t.uint16_t(5600)),
+                )
+            ]
+        )
+        return t.ZigbeePacket(
+            profile_id=260,
+            cluster_id=RelativeHumidity.cluster_id,
+            src_ep=1,
+            dst_ep=1,
+            data=t.SerializableBytes(hdr.serialize() + payload.serialize()),
+        )
+
+    # A native report is dropped, but acknowledged with a default response
+    with mock.patch.object(humidity, "send_default_rsp") as send_default_rsp:
+        quirked.packet_received(report_packet(disable_default_response=False))
+
+    assert humidity.get("measured_value") is None
+    send_default_rsp.assert_called_once()
+    assert send_default_rsp.call_args.args[1] == foundation.Status.SUCCESS
+
+    # With the default response disabled, no acknowledgement is sent
+    with mock.patch.object(humidity, "send_default_rsp") as send_default_rsp:
+        quirked.packet_received(report_packet(disable_default_response=True))
+
+    assert humidity.get("measured_value") is None
+    send_default_rsp.assert_not_called()
+
+    # Real humidity arrives via datapoint 109 and is scaled by 100
+    ep.tuya_manufacturer.handle_get_data(
+        TuyaCommand(
+            status=0,
+            tsn=1,
+            datapoints=[TuyaDatapointData(109, TuyaData(47))],
+        )
+    )
+    assert humidity.get("measured_value") == 4700
+
+    # A later native report still cannot overwrite the real humidity
+    with mock.patch.object(humidity, "send_default_rsp"):
+        quirked.packet_received(report_packet(disable_default_response=False))
+    assert humidity.get("measured_value") == 4700
+
+    # Other general commands fall through to the standard handling:
+    # a Read Attributes request is answered from the attribute cache
+    hdr = foundation.ZCLHeader.general(
+        tsn=0x11,
+        command_id=foundation.GeneralCommand.Read_Attributes,
+        manufacturer=None,
+        direction=foundation.Direction.Client_to_Server,
+    )
+    payload = foundation.GENERAL_COMMANDS[
+        foundation.GeneralCommand.Read_Attributes
+    ].schema(
+        attribute_ids=[RelativeHumidity.AttributeDefs.measured_value.id],
+    )
+    quirked.packet_received(
+        t.ZigbeePacket(
+            profile_id=260,
+            cluster_id=RelativeHumidity.cluster_id,
+            src_ep=1,
+            dst_ep=1,
+            data=t.SerializableBytes(hdr.serialize() + payload.serialize()),
+        )
+    )
+    assert humidity.get("measured_value") == 4700

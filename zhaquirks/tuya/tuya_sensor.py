@@ -4,16 +4,20 @@ import datetime
 
 import zigpy.types as t
 from zigpy.zcl import foundation
+from zigpy.zcl.clusters.general import PowerConfiguration
+from zigpy.zcl.clusters.measurement import RelativeHumidity, TemperatureMeasurement
 
 from zhaquirks.builder import (
     LIGHT_LUX,
     PERCENTAGE,
+    BinarySensorDeviceClass,
     EntityPlatform,
     EntityType,
     NumberDeviceClass,
     UnitOfTemperature,
     UnitOfTime,
 )
+from zhaquirks.clusters import CustomCluster
 from zhaquirks.const import BatterySize
 from zhaquirks.tuya import (
     TUYA_SET_TIME,
@@ -504,6 +508,147 @@ class NoManufTimeTuyaMCUCluster(TuyaMCUCluster):
     )
     .adds(TuyaPowerConfigurationCluster2AAA)
     .tuya_enchantment(data_query_spell=True)
+    .skip_configuration()
+    .add_to_registry()
+)
+
+
+class AY303ZRelativeHumidity(CustomCluster, RelativeHumidity):
+    """Ignore native humidity reports, which contain soil moisture."""
+
+    def handle_cluster_general_request(
+        self,
+        hdr: foundation.ZCLHeader,
+        args: list,
+        *,
+        dst_addressing: t.AddrMode | None = None,
+    ) -> None:
+        """Ignore misleading native humidity reports."""
+        if hdr.command_id == foundation.GeneralCommand.Report_Attributes:
+            if not hdr.frame_control.disable_default_response:
+                self.send_default_rsp(hdr, foundation.Status.SUCCESS)
+            return
+
+        super().handle_cluster_general_request(hdr, args, dst_addressing=dst_addressing)
+
+
+(
+    TuyaQuirkBuilder("AOYAN  ", "AY-303Z")
+    .replaces(AY303ZRelativeHumidity)
+    .tuya_dp(
+        dp_id=5,
+        ep_attribute=TemperatureMeasurement.ep_attribute,
+        attribute_name=TemperatureMeasurement.AttributeDefs.measured_value.name,
+        converter=lambda x: x * 10,
+    )
+    .tuya_dp(
+        dp_id=109,
+        ep_attribute=RelativeHumidity.ep_attribute,
+        attribute_name=RelativeHumidity.AttributeDefs.measured_value.name,
+        converter=lambda x: x * 100,
+    )
+    .tuya_dp(
+        dp_id=15,
+        ep_attribute=PowerConfiguration.ep_attribute,
+        attribute_name=(
+            PowerConfiguration.AttributeDefs.battery_percentage_remaining.name
+        ),
+        converter=lambda x: x * 2,
+    )
+    .tuya_soil_moisture(dp_id=3)
+    .tuya_binary_sensor(
+        dp_id=106,
+        attribute_name="dry",
+        entity_type=EntityType.STANDARD,
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        translation_key="dry",
+        fallback_name="Dry",
+    )
+    .tuya_enum(
+        dp_id=9,
+        attribute_name="temperature_unit",
+        enum_class=TuyaTempUnitConvert,
+        entity_type=EntityType.CONFIG,
+        translation_key="temperature_unit",
+        fallback_name="Temperature unit",
+    )
+    .tuya_number(
+        dp_id=104,
+        attribute_name="temperature_calibration",
+        type=t.int32s,
+        min_value=-2,
+        max_value=2,
+        step=0.1,
+        multiplier=0.1,
+        unit=UnitOfTemperature.CELSIUS,
+        device_class=NumberDeviceClass.TEMPERATURE_DELTA,
+        entity_type=EntityType.CONFIG,
+        translation_key="temperature_offset",
+        fallback_name="Temperature offset",
+    )
+    .tuya_number(
+        dp_id=105,
+        attribute_name="humidity_calibration",
+        type=t.int32s,
+        min_value=-30,
+        max_value=30,
+        step=1,
+        unit=PERCENTAGE,
+        entity_type=EntityType.CONFIG,
+        translation_key="humidity_offset",
+        fallback_name="Humidity offset",
+    )
+    .tuya_number(
+        dp_id=102,
+        attribute_name="soil_calibration",
+        type=t.int32s,
+        min_value=-30,
+        max_value=30,
+        step=1,
+        unit=PERCENTAGE,
+        entity_type=EntityType.CONFIG,
+        translation_key="soil_moisture_calibration",
+        fallback_name="Soil moisture calibration",
+    )
+    .tuya_number(
+        dp_id=111,
+        attribute_name="temperature_sampling",
+        type=t.uint32_t,
+        min_value=5,
+        max_value=3600,
+        step=1,
+        unit=UnitOfTime.SECONDS,
+        device_class=NumberDeviceClass.DURATION,
+        entity_type=EntityType.CONFIG,
+        translation_key="temperature_sampling_interval",
+        fallback_name="Temperature and humidity sampling interval",
+    )
+    .tuya_number(
+        dp_id=112,
+        attribute_name="soil_sampling",
+        type=t.uint32_t,
+        min_value=5,
+        max_value=3600,
+        step=1,
+        unit=UnitOfTime.SECONDS,
+        device_class=NumberDeviceClass.DURATION,
+        entity_type=EntityType.CONFIG,
+        translation_key="soil_sampling_interval",
+        fallback_name="Soil sampling interval",
+    )
+    .tuya_number(
+        dp_id=110,
+        attribute_name="soil_warning",
+        type=t.uint16_t,
+        min_value=0,
+        max_value=100,
+        step=1,
+        unit=PERCENTAGE,
+        device_class=NumberDeviceClass.MOISTURE,
+        entity_type=EntityType.CONFIG,
+        translation_key="soil_warning_threshold",
+        fallback_name="Soil warning threshold",
+    )
     .skip_configuration()
     .add_to_registry()
 )
