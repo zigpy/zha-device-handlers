@@ -1,12 +1,21 @@
 """Aqara led strip T1."""
 
-from typing import Final
+from typing import Any, Final
 
 from zigpy import types as t
-from zigpy.zcl.foundation import DataTypeId, ZCLAttributeDef
+from zigpy.zcl.clusters.general import DeviceTemperature
+from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, ZCLAttributeDef
 
-from zhaquirks.builder import PERCENTAGE, NumberDeviceClass, QuirkBuilder, UnitOfLength
-from zhaquirks.xiaomi import XiaomiAqaraE1Cluster
+from zhaquirks import LocalDataCluster
+from zhaquirks.builder import (
+    PERCENTAGE,
+    EntityType,
+    NumberDeviceClass,
+    QuirkBuilder,
+    SensorStateClass,
+    UnitOfLength,
+)
+from zhaquirks.xiaomi import XIAOMI_ATTR_5, XiaomiAqaraE1Cluster
 
 
 class LedStripT1PowerOnStateMode(t.enum8):
@@ -53,6 +62,29 @@ class LedStripT1Preset(t.enum32):
     ReversedRainbow = 0x05
     Colorful = 0x06
     Scan = 0x07
+
+
+class LedStripT1DeviceTemperature(LocalDataCluster, DeviceTemperature):
+    """Device temperature, filled from the Aqara heartbeat."""
+
+    _VALID_ATTRIBUTES = {DeviceTemperature.AttributeDefs.current_temperature.id}
+
+
+class LedStripT1Diagnostics(LocalDataCluster):
+    """Local cluster for heartbeat values without a standard ZCL attribute."""
+
+    cluster_id = 0xFCF7
+    name = "LedStripT1Diagnostics"
+    ep_attribute = "aqara_led_strip_diagnostics"
+
+    class AttributeDefs(BaseAttributeDefs):
+        """Attribute definitions."""
+
+        power_outage_count: Final = ZCLAttributeDef(
+            id=0x0000, type=t.uint16_t, access="r"
+        )
+
+    _VALID_ATTRIBUTES = {AttributeDefs.power_outage_count.id}
 
 
 class AqaraLedStripT1(XiaomiAqaraE1Cluster):
@@ -120,11 +152,26 @@ class AqaraLedStripT1(XiaomiAqaraE1Cluster):
             is_manufacturer_specific=True,
         )
 
+    def _parse_aqara_attributes(self, value: bytes) -> dict[str, Any]:
+        """Parse the heartbeat and pick up the power outage counter."""
+        attributes = super()._parse_aqara_attributes(value)
+
+        # The strip counts power-ups, so the first one is not an outage
+        if (power_ups := attributes.get(XIAOMI_ATTR_5)) is not None:
+            self.endpoint.aqara_led_strip_diagnostics.update_attribute(
+                LedStripT1Diagnostics.AttributeDefs.power_outage_count.id,
+                max(0, power_ups - 1),
+            )
+
+        return attributes
+
 
 (
     QuirkBuilder("Aqara", "lumi.light.acn132")
     .friendly_name(manufacturer="Aqara", model="Led strip T1")
     .replaces(AqaraLedStripT1)
+    .adds(LedStripT1DeviceTemperature)
+    .adds(LedStripT1Diagnostics)
     .number(
         AqaraLedStripT1.AttributeDefs.min_brightness.name,
         AqaraLedStripT1.cluster_id,
@@ -200,6 +247,15 @@ class AqaraLedStripT1(XiaomiAqaraE1Cluster):
         step=1,
         translation_key="speed",
         fallback_name="Speed",
+    )
+    .sensor(
+        LedStripT1Diagnostics.AttributeDefs.power_outage_count.name,
+        LedStripT1Diagnostics.cluster_id,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_type=EntityType.DIAGNOSTIC,
+        suggested_display_precision=0,
+        translation_key="power_outage_count",
+        fallback_name="Power outage count",
     )
     .add_to_registry()
 )
