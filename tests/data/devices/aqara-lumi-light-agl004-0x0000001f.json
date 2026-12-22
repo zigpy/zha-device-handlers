@@ -1,0 +1,288 @@
+{
+ "ieee": "ab:cd:ef:12:81:8a:da:20",
+ "nwk": "0x05CC",
+ "manufacturer": "Aqara",
+ "model": "lumi.light.agl004",
+ "last_seen": "2026-12-22T11:34:19.346453+00:00",
+ "node_descriptor": {
+  "logical_type": 1,
+  "complex_descriptor_available": 0,
+  "user_descriptor_available": 0,
+  "reserved": 0,
+  "aps_flags": 0,
+  "frequency_band": 8,
+  "mac_capability_flags": 142,
+  "manufacturer_code": 4447,
+  "maximum_buffer_size": 82,
+  "maximum_incoming_transfer_size": 82,
+  "server_mask": 11264,
+  "maximum_outgoing_transfer_size": 82,
+  "descriptor_capability_field": 0
+ },
+ "original_signature": {
+  "endpoints": {
+   "1": {
+    "profile_id": "0x0104",
+    "device_type": "0x0102",
+    "input_clusters": [
+     "0x0005",
+     "0x0004",
+     "0x0003",
+     "0x0000",
+     "0x0300",
+     "0x0008",
+     "0x0006",
+     "0x0b04",
+     "0x0702",
+     "0xfcc0"
+    ],
+    "output_clusters": [
+     "0x0019",
+     "0x000a"
+    ]
+   },
+   "21": {
+    "profile_id": "0x0104",
+    "device_type": "0x0000",
+    "input_clusters": [
+     "0x000c"
+    ],
+    "output_clusters": []
+   }
+  }
+ },
+ "endpoints": {
+  "1": {
+   "in_clusters": [
+    {
+     "cluster_id": "0x0000",
+     "attributes": [
+      {
+       "id": "0x1",
+       "value": 31
+      },
+      {
+       "id": "0x4",
+       "value": "Aqara"
+      },
+      {
+       "id": "0x5",
+       "value": "lumi.light.agl004"
+      }
+     ]
+    },
+    {
+     "cluster_id": "0x0006",
+     "attributes": [
+      {
+       "id": "0x0",
+       "value": 1
+      },
+      {
+       "id": "0x4003",
+       "unsupported": true
+      }
+     ]
+    },
+    {
+     "cluster_id": "0x0008",
+     "attributes": [
+      {
+       "id": "0x0",
+       "value": 254
+      },
+      {
+       "id": "0x13",
+       "value": 15
+      },
+      {
+       "id": "0x11",
+       "value": 254
+      },
+      {
+       "id": "0x10",
+       "value": 15
+      },
+      {
+       "id": "0x12",
+       "value": 15
+      },
+      {
+       "id": "0x14",
+       "unsupported": true
+      },
+      {
+       "id": "0x4000",
+       "unsupported": true
+      }
+     ]
+    },
+    {
+     "cluster_id": "0x0300",
+     "attributes": [
+      {
+       "id": "0x400a",
+       "value": 16
+      },
+      {
+       "id": "0x8",
+       "value": 2
+      },
+      {
+       "id": "0x400c",
+       "value": 370
+      },
+      {
+       "id": "0x400b",
+       "value": 153
+      },
+      {
+       "id": "0x7",
+       "value": 370
+      },
+      {
+       "id": "0x3",
+       "value": 0
+      },
+      {
+       "id": "0x4",
+       "value": 0
+      },
+      {
+       "id": "0xf",
+       "value": 0
+      },
+      {
+       "id": "0x4010",
+       "value": 370
+      }
+     ]
+    },
+    {
+     "cluster_id": "0x0702",
+     "attributes": [
+      {
+       "id": "0x0",
+       "value": 0
+      },
+      {
+       "id": "0x302",
+       "value": 1000
+      },
+      {
+       "id": "0x306",
+       "value": 0
+      },
+      {
+       "id": "0x301",
+       "value": 1
+      },
+      {
+       "id": "0x303",
+       "value": 159
+      },
+      {
+       "id": "0x300",
+       "value": 0
+      }
+     ]
+    },
+    {
+     "cluster_id": "0x0b04",
+     "attributes": [
+      {
+       "id": "0x605",
+       "value": 10
+      },
+      {
+       "id": "0x604",
+       "value": 1
+      },
+      {
+       "id": "0x50b",
+       "value": 0
+      },
+      {
+       "id": "0x0",
+       "value": 1
+      }
+     ]
+    },
+    {
+     "cluster_id": "0xfcc0",
+     "attributes": [
+      {
+       "id": "0x515",
+       "value": 1
+      },
+      {
+       "id": "0x516",
+       "value": 100
+      },
+      {
+       "id": "0x517",
+       "value": 1
+      },
+      {
+       "id": "0x528",
+       "value": 1.0
+      },
+      {
+       "id": "0x52c",
+       "value": 0
+      }
+     ]
+    }
+   ],
+   "out_clusters": [
+    {
+     "cluster_id": "0x0019",
+     "attributes": [
+      {
+       "id": "0x2",
+       "value": 31
+      }
+     ]
+    },
+    {
+     "cluster_id": "0x000a",
+     "attributes": []
+    }
+   ]
+  },
+  "21": {
+   "in_clusters": [
+    {
+     "cluster_id": "0x000c",
+     "attributes": [
+      {
+       "id": "0x51",
+       "value": 0
+      },
+      {
+       "id": "0x55",
+       "value": 0.0
+      },
+      {
+       "id": "0x6f",
+       "value": 0
+      },
+      {
+       "id": "0x100",
+       "unsupported": true
+      },
+      {
+       "id": "0x1c",
+       "unsupported": true
+      },
+      {
+       "id": "0x75",
+       "unsupported": true
+      }
+     ]
+    }
+   ],
+   "out_clusters": []
+  }
+ }
+}
