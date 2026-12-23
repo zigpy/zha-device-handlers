@@ -108,11 +108,6 @@ class CustomHeimanCluster(CustomCluster):
             type=t.uint16_t,
             manufacturer_code=0x120B,
         )
-        temperature_offset = ZCLAttributeDef(
-            id=0x100D,
-            type=t.int16s,
-            manufacturer_code=0x120B,
-        )
         shielding_sensor_detection = ZCLAttributeDef(
             id=0x002D,
             type=t.uint16_t,
