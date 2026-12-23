@@ -671,7 +671,9 @@ async def test_wifi_startup_retries_when_enable_readback_is_missing(monkeypatch)
     await background_tasks[0]
 
     assert delays == [1, 2, 4, 8]
-    assert writes == [(cluster, {wifi.SHELLY_WIFI_SETUP_CLUSTER_ID: 0})]
+    assert writes == [
+        (cluster, {wifi.ShellyWiFiSetupCluster.AttributeDefs.action.name: 0})
+    ]
     assert len(reads) == 5
     assert getattr(switch, "available")
     assert switch._tracked_tasks == []
