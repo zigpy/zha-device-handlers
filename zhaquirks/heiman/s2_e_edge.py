@@ -218,18 +218,6 @@ class CustomHeimanCluster(CustomCluster):
         fallback_name="Tamper",
     )
     .number(
-        attribute_name=CustomHeimanCluster.AttributeDefs.temperature_offset.name,
-        cluster_id=CustomHeimanCluster.cluster_id,
-        min_value=-15,
-        max_value=15,
-        step=0.1,
-        device_class=NumberDeviceClass.TEMPERATURE_DELTA,
-        unit=UnitOfTemperature.CELSIUS,
-        multiplier=0.01,
-        translation_key="temperature_offset",
-        fallback_name="Temperature offset",
-    )
-    .number(
         attribute_name=CustomHeimanCluster.AttributeDefs.shielding_sensor_detection.name,
         cluster_id=CustomHeimanCluster.cluster_id,
         min_value=0,
