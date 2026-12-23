@@ -27,6 +27,26 @@ class _TestWiFiSwitch(wifi.ShellyWiFiEnableSwitch):
         return self._test_device
 
 
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("connecting", True),
+        ("connected", True),
+        ("got ip", True),
+        ("disconnected", False),
+        ("", False),
+    ],
+)
+def test_wifi_enable_switch_uses_active_status_when_enable_is_false(status, expected):
+    """An active Wi-Fi connection must not display as disabled."""
+    attributes = {"enable": False, "status": status}
+    cluster = SimpleNamespace(get=attributes.get)
+    switch = object.__new__(_TestWiFiSwitch)
+    switch._cluster = cluster
+
+    assert switch.is_on is expected
+
+
 def test_wifi_startup_hook_does_not_request_a_redundant_attribute_read():
     """The custom reset/readback hook owns Enable initialization."""
     cluster = _WeakrefableCluster()
@@ -652,7 +672,7 @@ async def test_wifi_startup_retries_when_enable_readback_is_missing(monkeypatch)
 
     assert delays == [1, 2, 4, 8]
     assert writes == [
-        (cluster, {wifi.ShellyWiFiSetupCluster.AttributeDefs.action.name: 0})
+        (cluster, {wifi.SHELLY_WIFI_SETUP_CLUSTER_ID: 0})
     ]
     assert len(reads) == 5
     assert getattr(switch, "available")

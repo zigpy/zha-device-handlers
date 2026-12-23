@@ -179,6 +179,12 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
         """Keep the switch unavailable until saved Wi-Fi settings are reloaded."""
         return super().available and self._wifi_setup_initialized
 
+    @property
+    def is_on(self) -> bool:
+        """Reflect an active or connecting Wi-Fi link despite a stale Enable value."""
+        status = self._cluster.get(ShellyWiFiSetupCluster.AttributeDefs.status.name)
+        return super().is_on or status in {"connecting", "connected", "got ip"}
+
     async def async_initialize_cluster(self, cluster: ShellyWiFiSetupCluster) -> None:
         """Schedule a background reload before exposing the staged Enable value."""
         target = self
