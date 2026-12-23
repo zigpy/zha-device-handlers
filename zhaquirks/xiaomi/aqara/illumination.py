@@ -1,9 +1,12 @@
 """Quirk for Aqara illumination sensor."""
 
+from typing import Final
+
 from zigpy import types
 from zigpy.profiles import zha
 from zigpy.zcl.clusters.general import Basic, Identify, PowerConfiguration
 from zigpy.zcl.clusters.measurement import IlluminanceMeasurement
+from zigpy.zcl.foundation import ZCLAttributeDef
 from zigpy.zdo.types import NodeDescriptor
 
 from zhaquirks.const import (
@@ -77,9 +80,12 @@ class Illumination(XiaomiCustomDevice):
 class OppleCluster(XiaomiAqaraE1Cluster):
     """Opple cluster with configurable detection interval."""
 
-    attributes = {
-        0x0000: ("detection_interval", types.uint16_t, True),
-    }
+    class AttributeDefs(XiaomiAqaraE1Cluster.AttributeDefs):
+        """Attribute definitions."""
+
+        detection_interval: Final = ZCLAttributeDef(
+            id=0x0000, type=types.uint16_t, is_manufacturer_specific=True
+        )
 
 
 class IlluminationT1(XiaomiCustomDevice):
