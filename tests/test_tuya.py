@@ -307,6 +307,7 @@ def _ts0601_switch_clusters(
         ("_TZE200_9mahtqtg", 6),
         ("_TZE200_wnp4d4va", 6),
         ("_TZE200_emxxanvi", 6),
+        ("_TZE204_w1wwxoja", 6),
         ("_TZE200_wktrysab", 8),
         ("_TZE204_wktrysab", 8),
         ("_TZE204_dqolcpcp", 12),
