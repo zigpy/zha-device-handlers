@@ -164,6 +164,26 @@ async def set_wifi_enabled(cluster: ShellyWiFiSetupCluster, enabled: bool) -> No
     )
 
 
+def _wifi_diagnostics_are_complete(
+    readback: dict[str, Any], cached_enable: bool | None = None
+) -> bool:
+    """Return whether Status and IP form a settled Wi-Fi state."""
+    status = readback.get(ShellyWiFiSetupCluster.AttributeDefs.status.name)
+    ip_address = readback.get(ShellyWiFiSetupCluster.AttributeDefs.ip.name)
+    enabled = readback.get(ShellyWiFiSetupCluster.AttributeDefs.enable.name)
+    if enabled is None:
+        enabled = cached_enable
+
+    if not status or status == "connecting" or ip_address is None:
+        return False
+    if status in ("got ip", "connected") and ip_address in ("", "0.0.0.0"):
+        return False
+    if status == "disconnected" and (enabled is None or bool(enabled)):
+        return False
+
+    return True
+
+
 class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
     """Configuration switch for the Shelly WiFi setup cluster."""
 
@@ -383,18 +403,7 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
                 ):
                     self._wifi_setup_initialized = True
                     self.maybe_emit_state_changed_event()
-                    status = readback.get(
-                        ShellyWiFiSetupCluster.AttributeDefs.status.name
-                    )
-                    ip_address = readback.get(
-                        ShellyWiFiSetupCluster.AttributeDefs.ip.name
-                    )
-                    if (
-                        not status
-                        or status == "connecting"
-                        or ip_address is None
-                        or (status in ("got ip", "connected") and not ip_address)
-                    ):
+                    if not _wifi_diagnostics_are_complete(readback):
                         try:
                             self._schedule_wifi_status_refresh()
                         except Exception as exc:
@@ -448,27 +457,34 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
                 delay = min(delay * 2, SHELLY_WIFI_STATUS_REFRESH_MAX_RETRY_DELAY)
                 continue
 
-            status = readback.get(ShellyWiFiSetupCluster.AttributeDefs.status.name)
-            ip_address = readback.get(ShellyWiFiSetupCluster.AttributeDefs.ip.name)
-            if not self.device.available:
+            cached_enable = self._cluster.get(
+                ShellyWiFiSetupCluster.AttributeDefs.enable.name
+            )
+            if _wifi_diagnostics_are_complete(readback, cached_enable):
                 return
 
-            if (
-                status
-                and status != "connecting"
-                and ip_address is not None
-                and not (status in ("got ip", "connected") and not ip_address)
-            ):
+            status = readback.get(ShellyWiFiSetupCluster.AttributeDefs.status.name)
+            ip_address = readback.get(ShellyWiFiSetupCluster.AttributeDefs.ip.name)
+            enable = readback.get(ShellyWiFiSetupCluster.AttributeDefs.enable.name)
+            if enable is None:
+                enable = cached_enable
+            if not self.device.available:
                 return
 
             if not status:
                 self.debug(
                     "Shelly Wi-Fi Status readback missing during delayed refresh"
                 )
+            elif status == "disconnected" and (enable is None or bool(enable)):
+                self.debug(
+                    "Shelly Wi-Fi remains enabled but disconnected during delayed refresh"
+                )
             elif ip_address is None or (
-                status in ("got ip", "connected") and not ip_address
+                status in ("got ip", "connected") and ip_address in ("", "0.0.0.0")
             ):
-                self.debug("Shelly Wi-Fi IP readback missing during delayed refresh")
+                self.debug(
+                    "Shelly Wi-Fi IP readback missing or unassigned during delayed refresh"
+                )
 
             delay = min(delay * 2, SHELLY_WIFI_STATUS_REFRESH_MAX_RETRY_DELAY)
 

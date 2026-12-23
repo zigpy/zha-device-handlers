@@ -983,7 +983,13 @@ async def test_delayed_status_refresh_propagates_cancellation(monkeypatch):
 
 @pytest.mark.parametrize(
     ("initial_status", "initial_ip"),
-    [("got ip", None), ("connected", "")],
+    [
+        ("got ip", None),
+        ("connected", ""),
+        ("connected", "0.0.0.0"),
+        ("disconnected", ""),
+        ("disconnected", "0.0.0.0"),
+    ],
 )
 async def test_delayed_status_refresh_retries_incomplete_ip(
     monkeypatch, initial_status, initial_ip
@@ -1032,7 +1038,13 @@ async def test_delayed_status_refresh_retries_incomplete_ip(
 
 @pytest.mark.parametrize(
     ("initial_status", "initial_ip"),
-    [("got ip", None), ("connected", "")],
+    [
+        ("got ip", None),
+        ("connected", ""),
+        ("connected", "0.0.0.0"),
+        ("disconnected", ""),
+        ("disconnected", "0.0.0.0"),
+    ],
 )
 async def test_wifi_startup_reconciles_when_ip_readback_is_incomplete(
     monkeypatch, initial_status, initial_ip
