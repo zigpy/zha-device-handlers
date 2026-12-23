@@ -218,7 +218,7 @@ class CustomHeimanCluster(CustomCluster):
         step=1,
         unit=UnitOfTime.MINUTES,
         translation_key="shielding_sensor_detection",
-        fallback_name="Shielding sensor detection duration",
+        fallback_name="Sensor shielding duration",
     )
     # Zigbee debug sensors:
     .sensor(
