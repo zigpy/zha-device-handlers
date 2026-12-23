@@ -36,12 +36,12 @@ from zhaquirks.legrand import LEGRAND, LegrandPowerConfigurationCluster
             (SHORT_PRESS, TURN_ON): {COMMAND: COMMAND_ON},
             (LONG_PRESS, TURN_ON): {
                 COMMAND: COMMAND_MOVE,
-                PARAMS: {"move_mode": 0, "rate": 255},
+                PARAMS: {"move_mode": 0},
             },
             (SHORT_PRESS, TURN_OFF): {COMMAND: COMMAND_OFF},
             (LONG_PRESS, TURN_OFF): {
                 COMMAND: COMMAND_MOVE,
-                PARAMS: {"move_mode": 1, "rate": 255},
+                PARAMS: {"move_mode": 1},
             },
             (LONG_RELEASE, BUTTON): {COMMAND: COMMAND_STOP},
         }
@@ -50,7 +50,7 @@ from zhaquirks.legrand import LEGRAND, LegrandPowerConfigurationCluster
     # Koenkk/zigbee2mqtt#32608 shows no on/off before a hold's move, so on/off is
     # sent once a press is known to be short, at release. A hold sends move and the
     # release after it a stop shared by both halves. The move is matched by its mode
-    # only, as that device sends a different rate than the triggers expect.
+    # only, here and in the triggers, as the rate can differ (that device sends 100).
     .button_event(
         events=[
             ButtonEvent(
@@ -116,39 +116,39 @@ from zhaquirks.legrand import LEGRAND, LegrandPowerConfigurationCluster
             (DIM_UP, BUTTON_1): {
                 COMMAND: COMMAND_MOVE,
                 ENDPOINT_ID: 1,
-                PARAMS: {"move_mode": 0, "rate": 255},
+                PARAMS: {"move_mode": 0},
             },
             (TURN_OFF, BUTTON_1): {COMMAND: COMMAND_OFF},
             (DIM_DOWN, BUTTON_1): {
                 COMMAND: COMMAND_MOVE,
                 ENDPOINT_ID: 1,
-                PARAMS: {"move_mode": 1, "rate": 255},
+                PARAMS: {"move_mode": 1},
             },
             (LONG_RELEASE, BUTTON_1): {COMMAND: COMMAND_STOP, ENDPOINT_ID: 1},
             (TURN_ON, BUTTON_2): {COMMAND: COMMAND_ON, ENDPOINT_ID: 2},
             (DIM_UP, BUTTON_2): {
                 COMMAND: COMMAND_MOVE,
                 ENDPOINT_ID: 2,
-                PARAMS: {"move_mode": 0, "rate": 255},
+                PARAMS: {"move_mode": 0},
             },
             (TURN_OFF, BUTTON_2): {COMMAND: COMMAND_OFF},
             (DIM_DOWN, BUTTON_2): {
                 COMMAND: COMMAND_MOVE,
                 ENDPOINT_ID: 2,
-                PARAMS: {"move_mode": 1, "rate": 255},
+                PARAMS: {"move_mode": 1},
             },
             (LONG_RELEASE, BUTTON_2): {COMMAND: COMMAND_STOP, ENDPOINT_ID: 2},
             (TURN_ON, BUTTON_3): {COMMAND: COMMAND_ON, ENDPOINT_ID: 3},
             (DIM_UP, BUTTON_3): {
                 COMMAND: COMMAND_MOVE,
                 ENDPOINT_ID: 3,
-                PARAMS: {"move_mode": 0, "rate": 255},
+                PARAMS: {"move_mode": 0},
             },
             (TURN_OFF, BUTTON_3): {COMMAND: COMMAND_OFF},
             (DIM_DOWN, BUTTON_3): {
                 COMMAND: COMMAND_MOVE,
                 ENDPOINT_ID: 3,
-                PARAMS: {"move_mode": 1, "rate": 255},
+                PARAMS: {"move_mode": 1},
             },
             (LONG_RELEASE, BUTTON_3): {COMMAND: COMMAND_STOP, ENDPOINT_ID: 3},
         }
@@ -166,26 +166,26 @@ from zhaquirks.legrand import LEGRAND, LegrandPowerConfigurationCluster
             (DIM_UP, BUTTON_1): {
                 COMMAND: COMMAND_MOVE,
                 ENDPOINT_ID: 1,
-                PARAMS: {"move_mode": 0, "rate": 255},
+                PARAMS: {"move_mode": 0},
             },
             (TURN_OFF, BUTTON_1): {COMMAND: COMMAND_OFF},
             (DIM_DOWN, BUTTON_1): {
                 COMMAND: COMMAND_MOVE,
                 ENDPOINT_ID: 1,
-                PARAMS: {"move_mode": 1, "rate": 255},
+                PARAMS: {"move_mode": 1},
             },
             (LONG_RELEASE, BUTTON_1): {COMMAND: COMMAND_STOP, ENDPOINT_ID: 1},
             (TURN_ON, BUTTON_2): {COMMAND: COMMAND_ON, ENDPOINT_ID: 2},
             (DIM_UP, BUTTON_2): {
                 COMMAND: COMMAND_MOVE,
                 ENDPOINT_ID: 2,
-                PARAMS: {"move_mode": 0, "rate": 255},
+                PARAMS: {"move_mode": 0},
             },
             (TURN_OFF, BUTTON_2): {COMMAND: COMMAND_OFF},
             (DIM_DOWN, BUTTON_2): {
                 COMMAND: COMMAND_MOVE,
                 ENDPOINT_ID: 2,
-                PARAMS: {"move_mode": 1, "rate": 255},
+                PARAMS: {"move_mode": 1},
             },
             (LONG_RELEASE, BUTTON_2): {COMMAND: COMMAND_STOP, ENDPOINT_ID: 2},
         }
