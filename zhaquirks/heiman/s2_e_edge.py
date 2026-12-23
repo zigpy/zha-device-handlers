@@ -9,10 +9,8 @@ from zhaquirks.builder import (
     BinarySensorDeviceClass,
     EntityPlatform,
     EntityType,
-    NumberDeviceClass,
     QuirkBuilder,
     ReportingConfig,
-    UnitOfTemperature,
     UnitOfTime,
 )
 from zhaquirks.clusters import CustomCluster
