@@ -385,7 +385,8 @@ def _add_gangs(
     _add_gangs(
         QuirkBuilder("_TZE200_9mahtqtg", "TS0601")
         .applies_to("_TZE200_wnp4d4va", "TS0601")
-        .applies_to("_TZE200_emxxanvi", "TS0601"),
+        .applies_to("_TZE200_emxxanvi", "TS0601")
+        .applies_to("_TZE204_w1wwxoja", "TS0601"),
         gangs=6,
         onoff_cluster=TuyaOnOffNM,
     )
