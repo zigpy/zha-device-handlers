@@ -1,11 +1,12 @@
 """Quirk for LUMI lumi.sensor_smoke.acn03 smoke sensor."""
 
-from typing import Any
+from typing import Any, Final
 
 from zigpy import types
 from zigpy.profiles import zha
 from zigpy.zcl.clusters.general import Basic, Identify, Ota, PowerConfiguration
 from zigpy.zcl.clusters.security import IasZone
+from zigpy.zcl.foundation import ZCLAttributeDef
 from zigpy.zdo.types import NodeDescriptor
 
 from zhaquirks import LocalDataCluster
@@ -51,18 +52,39 @@ SMOKE_DENSITY_DBM_MAP = {
 class OppleCluster(XiaomiAqaraE1Cluster):
     """Opple cluster."""
 
-    attributes = {
-        BUZZER_MANUAL_MUTE: ("buzzer_manual_mute", types.uint8_t, True),
-        SELF_TEST: ("self_test", types.Bool, True),
-        SMOKE: ("smoke", types.uint8_t, True),
-        SMOKE_DENSITY: ("smoke_density", types.uint8_t, True),
-        HEARTBEAT_INDICATOR: ("heartbeat_indicator", types.uint8_t, True),
-        BUZZER_MANUAL_ALARM: ("buzzer_manual_alarm", types.uint8_t, True),
-        BUZZER: ("buzzer", types.uint32_t, True),
-        LINKAGE_ALARM: ("linkage_alarm", types.uint8_t, True),
-        LINKAGE_ALARM_STATE: ("linkage_alarm_state", types.uint8_t, True),
-        SMOKE_DENSITY_DBM: ("smoke_density_dbm", types.Single, True),
-    }
+    class AttributeDefs(XiaomiAqaraE1Cluster.AttributeDefs):
+        """Attribute definitions."""
+
+        buzzer_manual_mute: Final = ZCLAttributeDef(
+            id=BUZZER_MANUAL_MUTE, type=types.uint8_t, is_manufacturer_specific=True
+        )
+        self_test: Final = ZCLAttributeDef(
+            id=SELF_TEST, type=types.Bool, is_manufacturer_specific=True
+        )
+        smoke: Final = ZCLAttributeDef(
+            id=SMOKE, type=types.uint8_t, is_manufacturer_specific=True
+        )
+        smoke_density: Final = ZCLAttributeDef(
+            id=SMOKE_DENSITY, type=types.uint8_t, is_manufacturer_specific=True
+        )
+        heartbeat_indicator: Final = ZCLAttributeDef(
+            id=HEARTBEAT_INDICATOR, type=types.uint8_t, is_manufacturer_specific=True
+        )
+        buzzer_manual_alarm: Final = ZCLAttributeDef(
+            id=BUZZER_MANUAL_ALARM, type=types.uint8_t, is_manufacturer_specific=True
+        )
+        buzzer: Final = ZCLAttributeDef(
+            id=BUZZER, type=types.uint32_t, is_manufacturer_specific=True
+        )
+        linkage_alarm: Final = ZCLAttributeDef(
+            id=LINKAGE_ALARM, type=types.uint8_t, is_manufacturer_specific=True
+        )
+        linkage_alarm_state: Final = ZCLAttributeDef(
+            id=LINKAGE_ALARM_STATE, type=types.uint8_t, is_manufacturer_specific=True
+        )
+        smoke_density_dbm: Final = ZCLAttributeDef(
+            id=SMOKE_DENSITY_DBM, type=types.Single, is_manufacturer_specific=True
+        )
 
     def _update_attribute(self, attrid: int, value: Any) -> None:
         """Pass attribute update to another cluster if necessary."""

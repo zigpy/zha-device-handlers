@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 
 from zigpy import types
 from zigpy.profiles import zha
 from zigpy.zcl import AttributeReportedEvent, AttributeUpdatedEvent
 from zigpy.zcl.clusters.general import Basic, DeviceTemperature, Identify, Ota
 from zigpy.zcl.clusters.measurement import OccupancySensing
+from zigpy.zcl.foundation import ZCLAttributeDef
 
 from zhaquirks.const import (
     COMMAND,
@@ -56,13 +57,26 @@ class AqaraPresenceEvents(types.enum8):
 class OppleCluster(XiaomiAqaraE1Cluster):
     """Opple cluster."""
 
-    attributes = {
-        PRESENCE: ("presence", types.uint8_t, True),
-        MONITORING_MODE: ("monitoring_mode", types.uint8_t, True),
-        MOTION_SENSITIVITY: ("motion_sensitivity", types.uint8_t, True),
-        APPROACH_DISTANCE: ("approach_distance", types.uint8_t, True),
-        RESET_NO_PRESENCE_STATUS: ("reset_no_presence_status", types.uint8_t, True),
-    }
+    class AttributeDefs(XiaomiAqaraE1Cluster.AttributeDefs):
+        """Attribute definitions."""
+
+        presence: Final = ZCLAttributeDef(
+            id=PRESENCE, type=types.uint8_t, is_manufacturer_specific=True
+        )
+        monitoring_mode: Final = ZCLAttributeDef(
+            id=MONITORING_MODE, type=types.uint8_t, is_manufacturer_specific=True
+        )
+        motion_sensitivity: Final = ZCLAttributeDef(
+            id=MOTION_SENSITIVITY, type=types.uint8_t, is_manufacturer_specific=True
+        )
+        approach_distance: Final = ZCLAttributeDef(
+            id=APPROACH_DISTANCE, type=types.uint8_t, is_manufacturer_specific=True
+        )
+        reset_no_presence_status: Final = ZCLAttributeDef(
+            id=RESET_NO_PRESENCE_STATUS,
+            type=types.uint8_t,
+            is_manufacturer_specific=True,
+        )
 
     def _handle_attribute_event(
         self, event: AttributeReportedEvent | AttributeUpdatedEvent
