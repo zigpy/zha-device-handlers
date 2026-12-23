@@ -47,6 +47,39 @@ def test_wifi_enable_switch_uses_active_status_when_enable_is_false(status, expe
     assert switch.is_on is expected
 
 
+@pytest.mark.parametrize(
+    "schedule_initialization", [False, True], ids=["status-refresh", "startup"]
+)
+def test_wifi_scheduler_closes_coroutine_when_gateway_rejects_task(
+    schedule_initialization,
+):
+    """A task-creation failure closes the coroutine instead of leaking it."""
+    cluster = _WeakrefableCluster()
+    scheduled_coroutines = []
+
+    def reject_task(coroutine, name):
+        scheduled_coroutines.append(coroutine)
+        raise RuntimeError("gateway shutting down")
+
+    switch = object.__new__(_TestWiFiSwitch)
+    switch._cluster = cluster
+    switch._tracked_tasks = []
+    switch._unique_id = "scheduler-rejection-test"
+    switch._test_device = SimpleNamespace(
+        gateway=SimpleNamespace(async_create_background_task=reject_task)
+    )
+
+    with pytest.raises(RuntimeError, match="gateway shutting down"):
+        if schedule_initialization:
+            switch._schedule_wifi_initialization(cluster)
+        else:
+            switch._schedule_wifi_status_refresh()
+
+    assert len(scheduled_coroutines) == 1
+    assert scheduled_coroutines[0].cr_frame is None
+    assert switch._tracked_tasks == []
+
+
 def test_wifi_startup_hook_does_not_request_a_redundant_attribute_read():
     """The custom reset/readback hook owns Enable initialization."""
     cluster = _WeakrefableCluster()

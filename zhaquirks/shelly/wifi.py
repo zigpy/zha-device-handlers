@@ -306,10 +306,15 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
         if previous_task is not None and not previous_task.done():
             previous_task.cancel()
 
-        task = self.device.gateway.async_create_background_task(
-            self._refresh_wifi_attributes_after_delay(),
-            name=f"shelly_wifi_status_refresh_{self.unique_id}",
-        )
+        coroutine = self._refresh_wifi_attributes_after_delay()
+        try:
+            task = self.device.gateway.async_create_background_task(
+                coroutine,
+                name=f"shelly_wifi_status_refresh_{self.unique_id}",
+            )
+        except Exception:
+            coroutine.close()
+            raise
         ShellyWiFiEnableSwitch._track_wifi_task(self, task, "_wifi_status_refresh_task")
 
     def _schedule_wifi_initialization(self, cluster: ShellyWiFiSetupCluster) -> None:
@@ -318,10 +323,15 @@ class ShellyWiFiEnableSwitch(ConfigurableAttributeSwitch):
         if previous_task is not None and not previous_task.done():
             previous_task.cancel()
 
-        task = self.device.gateway.async_create_background_task(
-            ShellyWiFiEnableSwitch._initialize_wifi_setup(self, cluster),
-            name=f"shelly_wifi_initialize_{self.unique_id}",
-        )
+        coroutine = ShellyWiFiEnableSwitch._initialize_wifi_setup(self, cluster)
+        try:
+            task = self.device.gateway.async_create_background_task(
+                coroutine,
+                name=f"shelly_wifi_initialize_{self.unique_id}",
+            )
+        except Exception:
+            coroutine.close()
+            raise
         ShellyWiFiEnableSwitch._track_wifi_task(self, task, "_wifi_initialization_task")
 
     def _track_wifi_task(self, task: asyncio.Task, task_attribute: str) -> None:
