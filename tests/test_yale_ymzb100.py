@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -20,6 +21,9 @@ zhaquirks.setup()
 NWK = 0x1E48
 CHALLENGE = bytes.fromhex("254a944af6ecd3ad5ad6c5e3cdf38f1e")
 EXPECTED_DIGEST = "6ded3eff93c99e0f30ee8acb3582a135c8390e60b59405879bc9a10fc40268f6"
+EXPECTED_FUTUREHOME_DIGEST = (
+    "0fdd95329c01b4a894ac323da46f7b195d99818acd09b84b33f817de52564ecd"
+)
 
 # Frames captured on the wire: `09`, the TSN, then the command id and its payload.
 CHALLENGE_FRAME = bytes.fromhex("0915fe254a944af6ecd3ad5ad6c5e3cdf38f1e")
@@ -98,30 +102,6 @@ def test_digest_covers_the_challenge_the_network_address_and_the_quirk_key():
 
     assert digest.hex() == EXPECTED_DIGEST
     assert ymzb100.compute_auth_digest(CHALLENGE, 0x481E, key) != digest
-
-
-@pytest.mark.parametrize(
-    ("manufacturer_code", "expected"),
-    (
-        (0x101D, ymzb100.EVA_ENABLE_KEY),
-        (0x1337, ymzb100.FUTUREHOME_ENABLE_KEY),
-        (0x133D, ymzb100.FUTUREHOME_ENABLE_KEY),
-        (0x1234, ymzb100.EVA_ENABLE_KEY),
-        (None, ymzb100.EVA_ENABLE_KEY),
-    ),
-)
-def test_enable_key_follows_the_build(manufacturer_code, expected):
-    """The key a unit was provisioned with is not readable, so the manufacturer code picks it."""
-    device = SimpleNamespace(
-        node_desc=SimpleNamespace(manufacturer_code=manufacturer_code)
-    )
-
-    assert ymzb100.enable_key(device) == expected
-
-
-def test_enable_key_falls_back_to_the_eva_key():
-    """A unit with no node descriptor gets the EVA key, the only one verified on hardware."""
-    assert ymzb100.enable_key(SimpleNamespace(node_desc=None)) == ymzb100.EVA_ENABLE_KEY
 
 
 @pytest.mark.parametrize(
@@ -204,6 +184,31 @@ async def test_challenge_is_answered_with_the_digest(
     assert all(frame[0] == 0x11 for frame in parameter_reads)
 
 
+async def test_challenge_is_answered_with_every_known_key(
+    doorman_cluster, MockAppController
+):
+    """One `0x19` frame per known key, each holding that key's digest."""
+    hdr, args = doorman_cluster.deserialize(CHALLENGE_FRAME)
+    doorman_cluster.handle_message(hdr, args)
+    await wait_for_zigpy_tasks()
+
+    acks = [
+        frame
+        for frame in _sent_frames(MockAppController)
+        if frame[2] == ymzb100.Ymzb100EaccCluster.ServerCommandDefs.auth_response.id
+    ]
+
+    assert len(acks) == len(ymzb100.ENABLE_KEYS)
+    assert [ack[3:] for ack in acks] == [
+        bytes.fromhex(EXPECTED_DIGEST),
+        bytes.fromhex(EXPECTED_FUTUREHOME_DIGEST),
+    ]
+    assert acks == [
+        ymzb100.build_auth_response_frame(ack[1], CHALLENGE, NWK, key)
+        for ack, key in zip(acks, ymzb100.ENABLE_KEYS, strict=True)
+    ]
+
+
 async def test_short_challenge_is_not_answered(doorman_cluster, MockAppController):
     """A `0xFE` that is not 16 bytes leaves the gate closed."""
     hdr, _ = doorman_cluster.deserialize(CHALLENGE_FRAME)
@@ -265,6 +270,50 @@ async def test_door_state_alarms_leave_the_state_to_the_read_back(
     assert door_lock.get(DoorLock.AttributeDefs.door_state.name) == (
         DoorLock.DoorState.Closed
     )
+
+
+@pytest.mark.parametrize(
+    ("alarm_type", "alarm_level", "lock_state", "door_state"),
+    (
+        (0x12, 0x00, DoorLock.LockState.Locked, DoorLock.DoorState.Undefined),
+        (0x21, 0x00, DoorLock.LockState.Unlocked, DoorLock.DoorState.Undefined),
+        (0x23, 0x00, DoorLock.LockState.Not_fully_locked, DoorLock.DoorState.Open),
+        (0x23, 0x01, DoorLock.LockState.Not_fully_locked, DoorLock.DoorState.Closed),
+        (
+            0x09,
+            0x00,
+            DoorLock.LockState.Not_fully_locked,
+            DoorLock.DoorState.Error_jammed,
+        ),
+        (
+            0xA1,
+            0x03,
+            DoorLock.LockState.Not_fully_locked,
+            DoorLock.DoorState.Error_forced_open,
+        ),
+    ),
+)
+async def test_an_alarm_pair_writes_the_door_lock_cache(
+    doorman_cluster, monkeypatch, alarm_type, alarm_level, lock_state, door_state
+):
+    """The alarm's own pair goes straight into the DoorLock cache, before any read answers."""
+    monkeypatch.setattr(ymzb100, "DOOR_STATE_READ_DELAY", 0)
+    door_lock = doorman_cluster.endpoint.add_input_cluster(DoorLock.cluster_id)
+    monkeypatch.setattr(door_lock, "read_attributes", AsyncMock(return_value=({}, {})))
+    monkeypatch.setattr(door_lock, "configure_reporting", AsyncMock(return_value=[]))
+    door_lock.update_attribute(
+        DoorLock.AttributeDefs.lock_state.id, DoorLock.LockState.Not_fully_locked
+    )
+    door_lock.update_attribute(
+        DoorLock.AttributeDefs.door_state.id, DoorLock.DoorState.Undefined
+    )
+
+    hdr, args = doorman_cluster.deserialize(_alarm_frame(alarm_type, alarm_level))
+    doorman_cluster.handle_message(hdr, args)
+    await wait_for_zigpy_tasks()
+
+    assert door_lock.get(DoorLock.AttributeDefs.lock_state.name) == lock_state
+    assert door_lock.get(DoorLock.AttributeDefs.door_state.name) == door_state
 
 
 @pytest.mark.parametrize("frame", LINK_STATUS_FRAMES)
@@ -839,11 +888,12 @@ async def test_a_failed_auth_response_send_does_not_escape(
     assert doorman_cluster.get("action") == "unknown"
 
 
-async def test_a_failed_door_state_read_leaves_the_cached_state_alone(
+async def test_a_failed_door_state_read_leaves_the_alarm_state_in_the_cache(
     doorman_cluster, monkeypatch
 ):
-    """A sleeping module answers no read; the cache keeps the value it had."""
+    """A sleeping module answers no read; the cache keeps the state the alarm wrote."""
     monkeypatch.setattr(ymzb100, "DOOR_STATE_READ_DELAY", 0)
+    monkeypatch.setattr(ymzb100, "DOOR_STATE_READ_RETRY_DELAY", 0)
     _fake_door_lock(doorman_cluster, monkeypatch, lock_state=DoorLock.LockState.Locked)
     door_lock = doorman_cluster.endpoint.door_lock
 
@@ -859,11 +909,41 @@ async def test_a_failed_door_state_read_leaves_the_cached_state_alone(
     doorman_cluster.handle_message(hdr, args)
     await wait_for_zigpy_tasks()
 
-    # The alarm is still named, and the state it would have unlocked stays what it was.
+    # The alarm is still named, and the state it wrote stays in the cache.
     assert doorman_cluster.get("action") == "tag_unlock"
     assert door_lock.get(DoorLock.AttributeDefs.lock_state.name) == (
-        DoorLock.LockState.Locked
+        DoorLock.LockState.Unlocked
     )
+
+
+async def test_a_failed_door_state_read_is_retried_once(doorman_cluster, monkeypatch):
+    """A raise on the read is retried once, like a value that contradicts the alarm."""
+    monkeypatch.setattr(ymzb100, "DOOR_STATE_READ_DELAY", 0)
+    monkeypatch.setattr(ymzb100, "DOOR_STATE_READ_RETRY_DELAY", 0)
+    reads = _fake_door_lock(
+        doorman_cluster, monkeypatch, lock_state=DoorLock.LockState.Locked
+    )
+
+    hdr, args = doorman_cluster.deserialize(HEARTBEAT_FRAME)
+    doorman_cluster.handle_message(hdr, args)
+    await wait_for_zigpy_tasks()
+    wake_reads = reads.await_count
+
+    reads.side_effect = [
+        asyncio.TimeoutError,
+        (
+            {
+                DoorLock.AttributeDefs.lock_state.id: DoorLock.LockState.Unlocked,
+                DoorLock.AttributeDefs.door_state.id: DoorLock.DoorState.Closed,
+            },
+            {},
+        ),
+    ]
+    hdr, args = doorman_cluster.deserialize(ALARM_TAG_UNLOCK_FRAME)
+    doorman_cluster.handle_message(hdr, args)
+    await wait_for_zigpy_tasks()
+
+    assert reads.await_count == wake_reads + 2
 
 
 async def test_a_failed_door_state_re_read_stops_there(doorman_cluster, monkeypatch):
@@ -983,6 +1063,7 @@ async def test_a_frame_after_a_minute_refreshes_the_door_state(
 async def test_an_alarm_burst_is_one_door_state_read(doorman_cluster, monkeypatch):
     """Alarms arrive in bursts; the debounce keeps a burst to a single read."""
     monkeypatch.setattr(ymzb100, "DOOR_STATE_READ_DELAY", 0)
+    monkeypatch.setattr(ymzb100, "DOOR_STATE_READ_DEBOUNCE", 0.01)
     reads = _fake_door_lock(
         doorman_cluster, monkeypatch, lock_state=DoorLock.LockState.Unlocked
     )
@@ -995,9 +1076,38 @@ async def test_an_alarm_burst_is_one_door_state_read(doorman_cluster, monkeypatc
     for _ in range(3):
         hdr, args = doorman_cluster.deserialize(ALARM_TAG_UNLOCK_FRAME)
         doorman_cluster.handle_message(hdr, args)
-        await wait_for_zigpy_tasks()
+    await wait_for_zigpy_tasks()
 
     assert reads.await_count == wake_reads + 1
+
+
+async def test_a_second_alarm_inside_the_debounce_window_is_read(
+    doorman_cluster, monkeypatch
+):
+    """An event inside the window moves the read to the window's end instead of losing it."""
+    monkeypatch.setattr(ymzb100, "DOOR_STATE_READ_DELAY", 0)
+    monkeypatch.setattr(ymzb100, "DOOR_STATE_READ_DEBOUNCE", 0.01)
+    reads = _fake_door_lock(
+        doorman_cluster, monkeypatch, lock_state=DoorLock.LockState.Unlocked
+    )
+
+    hdr, args = doorman_cluster.deserialize(HEARTBEAT_FRAME)
+    doorman_cluster.handle_message(hdr, args)
+    await wait_for_zigpy_tasks()
+    wake_reads = reads.await_count
+
+    hdr, args = doorman_cluster.deserialize(ALARM_TAG_UNLOCK_FRAME)
+    doorman_cluster.handle_message(hdr, args)
+    await wait_for_zigpy_tasks()
+    assert reads.await_count == wake_reads + 1
+
+    # Open a window right before the second alarm, so it lands inside the window.
+    doorman_cluster._door_state_read_at = time.monotonic()
+    hdr, args = doorman_cluster.deserialize(ALARM_TAG_UNLOCK_FRAME)
+    doorman_cluster.handle_message(hdr, args)
+    await wait_for_zigpy_tasks()
+
+    assert reads.await_count == wake_reads + 2
 
 
 async def test_an_alarm_without_a_door_lock_cluster_reads_nothing(

@@ -5,9 +5,8 @@ it. `0xEACC` has no attribute table: every attribute of `Ymzb100EaccCluster` is 
 filled by the module's reports or by the quirk itself.
 
 Until its 16-byte `0xFE` challenge is answered the module ignores all traffic, so the quirk answers
-every challenge with `SHA256(challenge || BE16(nwk) || enable key)` for its build, and binding
-and configuration
-are skipped: until the gate is open, nothing answers a read.
+every challenge with `SHA256(challenge || BE16(nwk) || enable key)` for each known key, and binding
+and configuration are skipped: until the gate is open, nothing answers a read.
 
 The one thing the module needs from the user is the door code, sent as `0x25` (`slot, 0x00, code,
 0xff x12`) through `zha.issue_zigbee_cluster_command`. The quirk records that request and re-sends
@@ -42,8 +41,6 @@ from zhaquirks.clusters import CustomCluster
 MANUFACTURER_NAME = "ASSA ABLOY"
 MODEL_NAME = "Yale YMZB-100"
 MANUFACTURER_CODE = 0x101D
-DATEK_MANUFACTURER_CODE = 0x1337
-FUTUREHOME_MANUFACTURER_CODE = 0x133D
 ENDPOINT_ID = 1
 
 DOORMAN_CLUSTER_ID = 0xEACC
@@ -51,20 +48,16 @@ DOORMAN_EP_ATTRIBUTE = "doorman_eacc"
 
 CHALLENGE_LENGTH = 16
 AUTH_RESPONSE_LENGTH = 32
-# Module enable keys by build: the same 32 bytes on every unit of that build, not per installation
-# and not per network. The key a unit was provisioned with cannot be read over the air, and a wrong
-# one only fails the gate.
+# One key per build: the same 32 bytes on every unit of that build, not per installation and not
+# per network. The key a unit was provisioned with cannot be read over the air, so every key is
+# sent.
 EVA_ENABLE_KEY: Final[bytes] = bytes.fromhex(
     "D7A532FA1DA83B937B9FDD1C899EA763DE2407704DE9DD447024FA9EA73FE484"
 )
 FUTUREHOME_ENABLE_KEY: Final[bytes] = bytes.fromhex(
     "101112131404050607081a1b1c1d15161718191e1f00010203090a0b0c0d0e0f"
 )
-ENABLE_KEYS: Final[dict[int, bytes]] = {
-    MANUFACTURER_CODE: EVA_ENABLE_KEY,
-    DATEK_MANUFACTURER_CODE: FUTUREHOME_ENABLE_KEY,
-    FUTUREHOME_MANUFACTURER_CODE: FUTUREHOME_ENABLE_KEY,
-}
+ENABLE_KEYS: Final[tuple[bytes, ...]] = (EVA_ENABLE_KEY, FUTUREHOME_ENABLE_KEY)
 
 INTEGRATION_PAYLOAD_LENGTH = 17
 INTEGRATION_CODE_BYTES = 3
@@ -166,8 +159,8 @@ UNLOCK_ALARMS = frozenset({0x13, 0x16, 0x19, 0x21})
 # not lock activity: it must not drive `action`, which would otherwise flip once a minute.
 LINK_STATUS_ALARMS = frozenset({0xB1, 0xB3, 0xB4})
 
-# The lock never reports DoorLock attributes 0/3, it only answers reads, so HA's own lock entity
-# follows a cache that goes stale. These are the alarms that change those attributes.
+# The lock never reports DoorLock attributes 0/3, it only answers reads, so the alarm handler
+# writes them from the alarm and re-reads them afterwards. These are the alarms that imply either.
 DOOR_STATE_ALARM_TYPES = frozenset(LOCK_ALARMS | UNLOCK_ALARMS | {0x23, 0xA1, 0x09})
 DOOR_STATE_SLOW_REFRESH = 60.0
 DOOR_STATE_READ_DELAY = 0.6
@@ -227,15 +220,6 @@ class IntegrationRequest(NamedTuple):
 
     slot: int
     code: str
-
-
-def enable_key(device: Any) -> bytes:
-    """Return the key this unit was provisioned with, told apart by its manufacturer code."""
-    node_descriptor = getattr(device, "node_desc", None)
-    return ENABLE_KEYS.get(
-        getattr(node_descriptor, "manufacturer_code", None),
-        ENABLE_KEYS[MANUFACTURER_CODE],
-    )
 
 
 def compute_auth_digest(challenge: bytes, nwk: int, key: bytes) -> bytes:
@@ -302,6 +286,24 @@ def lock_state_from_alarm(alarm_type: int) -> int | None:
     if alarm_type in UNLOCK_ALARMS:
         return int(DoorLock.LockState.Unlocked)
     return None
+
+
+DOOR_STATES_BY_ALARM = {
+    (0x23, 0): DoorLock.DoorState.Open,
+    (0x23, 1): DoorLock.DoorState.Closed,
+    (0x09, 0): DoorLock.DoorState.Error_jammed,
+    (0xA1, 3): DoorLock.DoorState.Error_forced_open,
+}
+
+
+def door_state_from_alarm(alarm_type: int, alarm_level: int) -> int | None:
+    """Return the DoorLock attribute 3 value an alarm pair implies, or `None`.
+
+    The module writes 2 for both error pairs, so the alarm pair is the only place the jammed and
+    force-open distinction exists.
+    """
+    state = DOOR_STATES_BY_ALARM.get((alarm_type, alarm_level))
+    return None if state is None else int(state)
 
 
 DOOR_STATE_LABELS = {
@@ -614,6 +616,9 @@ class Ymzb100EaccCluster(LocalDataCluster):
         self._integration_request: IntegrationRequest | None = None
         self._integration_sent_at = 0.0
         self._door_state_read_at = 0.0
+        self._door_state_read_deadline = 0.0
+        self._door_state_expected: int | None = None
+        self._door_state_read_pending = False
         # Not zero: the wake pass reads the door state anyway, so the slow refresh starts a minute in.
         self._door_state_slow_at = time.monotonic()
 
@@ -659,7 +664,7 @@ class Ymzb100EaccCluster(LocalDataCluster):
         self._request_initial_state_once()
 
     def _handle_challenge(self, args: Any) -> None:
-        """`0xFE`: answer the challenge with its digest."""
+        """`0xFE`: answer the challenge with each known key's digest."""
         try:
             challenge = bytes(args.payload)
         except AttributeError:
@@ -672,16 +677,20 @@ class Ymzb100EaccCluster(LocalDataCluster):
         self.create_catching_task(self._send_auth_response(challenge))
 
     async def _send_auth_response(self, challenge: bytes) -> None:
-        """Send the `0x19` frame holding the digest of the challenge."""
-        tsn = self.endpoint.device.get_sequence()
-        frame = build_auth_response_frame(
-            tsn, challenge, self.endpoint.device.nwk, enable_key(self.endpoint.device)
-        )
-        try:
-            await self._send_frame(frame, self.ServerCommandDefs.auth_response.id, tsn)
-        except Exception as err:  # noqa: BLE001 - a sleepy end device may not be reachable
-            # The exception never carries the frame, and so never the key.
-            self.debug("0xFE auth response not sent: %s", type(err).__name__)
+        """Send one `0x19` frame per known enable key, each holding that key's digest."""
+        # A wrong digest is consumed with no side effect and the challenge kept, so the matching key lands.
+        for key in ENABLE_KEYS:
+            tsn = self.endpoint.device.get_sequence()
+            frame = build_auth_response_frame(
+                tsn, challenge, self.endpoint.device.nwk, key
+            )
+            try:
+                await self._send_frame(
+                    frame, self.ServerCommandDefs.auth_response.id, tsn
+                )
+            except Exception as err:  # noqa: BLE001 - a sleepy end device may not be reachable
+                # The exception never carries the frame, and so never the key.
+                self.debug("0xFE auth response not sent: %s", type(err).__name__)
 
     def _apply_report_status(self, args: Any) -> None:
         """Publish the status prefix every report carries: only its battery bit has an entity."""
@@ -704,7 +713,20 @@ class Ymzb100EaccCluster(LocalDataCluster):
                 self._update_attribute(_ATTR.battery_low.name, True)
 
         if alarm_type in DOOR_STATE_ALARM_TYPES:
+            self._update_door_lock_state(alarm_type, alarm_level)
             self._schedule_door_state_read(expected=lock_state_from_alarm(alarm_type))
+
+    def _update_door_lock_state(self, alarm_type: int, alarm_level: int) -> None:
+        """Put the alarm's state into the DoorLock cache, so the entities follow the alarm."""
+        cluster = getattr(self.endpoint, "door_lock", None)
+        if cluster is None:
+            return
+        lock_state = lock_state_from_alarm(alarm_type)
+        if lock_state is not None:
+            cluster.update_attribute(DoorLock.AttributeDefs.lock_state.id, lock_state)
+        door_state = door_state_from_alarm(alarm_type, alarm_level)
+        if door_state is not None:
+            cluster.update_attribute(DoorLock.AttributeDefs.door_state.id, door_state)
 
     def _handle_parameter_response(self, args: Any) -> None:
         """`0x19`: the answer to a `0xFC` read."""
@@ -765,53 +787,89 @@ class Ymzb100EaccCluster(LocalDataCluster):
         self._schedule_door_state_read()
 
     def _schedule_door_state_read(self, expected: int | None = None) -> None:
-        """Start a debounced door-state read."""
+        """Schedule a door-state read, at the debounce window's end when one is open."""
         now = time.monotonic()
         if now - self._door_state_read_at < DOOR_STATE_READ_DEBOUNCE:
+            # Inside the window: move the read to the window's end instead of dropping it.
+            self._door_state_read_deadline = (
+                self._door_state_read_at + DOOR_STATE_READ_DEBOUNCE
+            )
+        else:
+            self._door_state_read_at = now
+            self._door_state_read_deadline = now + DOOR_STATE_READ_DELAY
+        if expected is not None:
+            self._door_state_expected = expected
+        if self._door_state_read_pending:
             return
-        self._door_state_read_at = now
-        self.create_catching_task(self._read_door_state(expected))
+        self._door_state_read_pending = True
+        self.create_catching_task(self._read_door_state())
 
-    async def _read_door_state(self, expected: int | None = None) -> None:
-        """Re-read DoorLock attributes 0/3 after an event that changes them.
+    async def _read_door_state(self) -> None:
+        """Read DoorLock attributes 0/3 once the debounce window has closed.
+
+        An event that lands while the read or its retry is in flight moves the deadline out, so the
+        loop reads again rather than returning with that event unreconciled.
+        """
+        try:
+            while True:
+                while (delay := self._door_state_read_deadline - time.monotonic()) > 0:
+                    await asyncio.sleep(delay)
+                started = time.monotonic()
+                await self._reconcile_door_state()
+                if self._door_state_read_deadline <= started:
+                    return
+        finally:
+            self._door_state_read_pending = False
+
+    async def _reconcile_door_state(self) -> None:
+        """Read attributes 0/3, reading once more if the read failed or contradicts the alarm.
 
         The read can race the lock, whose serial status reaches the module after the alarm, so a
         value that contradicts the alarm that triggered it is read once more before giving up.
         """
-        await asyncio.sleep(DOOR_STATE_READ_DELAY)
         cluster = getattr(self.endpoint, "door_lock", None)
         if cluster is None:
             return
+        expected = self._door_state_expected
+        self._door_state_expected = None
         attributes = [
             DoorLock.AttributeDefs.lock_state.id,
             DoorLock.AttributeDefs.door_state.id,
         ]
+        success = await self._read_door_state_attributes(cluster, attributes)
+        value = (
+            None
+            if success is None
+            else success.get(DoorLock.AttributeDefs.lock_state.id)
+        )
+        if success is not None and (
+            expected is None or value is None or int(value) == expected
+        ):
+            return
+        if success is None:
+            self.debug("DoorLock state read failed; reading once more")
+        else:
+            self.debug(
+                "DoorLock state read %s contradicts the expected %s; reading once more",
+                int(value),
+                expected,
+            )
+        await asyncio.sleep(DOOR_STATE_READ_RETRY_DELAY)
+        await self._read_door_state_attributes(cluster, attributes)
+
+    async def _read_door_state_attributes(
+        self, cluster: Any, attributes: list[int]
+    ) -> dict[int, Any] | None:
+        """Read the attributes into their cache; `None` when the read raised."""
         try:
             success, failure = await cluster.read_attributes(
                 attributes, allow_cache=False
             )
         except Exception as err:  # noqa: BLE001 - a sleeping module answers nothing
             self.debug("DoorLock state read failed: %s", type(err).__name__)
-            return
+            return None
         self.debug("DoorLock state read: %s (failed: %s)", success, failure)
-
-        value = success.get(DoorLock.AttributeDefs.lock_state.id)
-        if expected is None or value is None or int(value) == expected:
-            return
-        self.debug(
-            "DoorLock state read %s contradicts the expected %s; reading once more",
-            int(value),
-            expected,
-        )
-        await asyncio.sleep(DOOR_STATE_READ_RETRY_DELAY)
-        try:
-            again, failure = await cluster.read_attributes(
-                attributes, allow_cache=False
-            )
-        except Exception as err:  # noqa: BLE001 - a sleeping module answers nothing
-            self.debug("DoorLock state re-read failed: %s", type(err).__name__)
-            return
-        self.debug("DoorLock state re-read: %s (failed: %s)", again, failure)
+        return success
 
     def _request_initial_state_once(self) -> None:
         """Read what the module answers, once per session, after its first frame.
