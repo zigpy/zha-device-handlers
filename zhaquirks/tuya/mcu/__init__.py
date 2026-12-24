@@ -9,7 +9,7 @@ from typing import Any, Final
 
 import zigpy.types as t
 from zigpy.typing import UNDEFINED, UndefinedType
-from zigpy.zcl import foundation
+from zigpy.zcl import Cluster, foundation
 from zigpy.zcl.clusters.closures import WindowCovering
 from zigpy.zcl.clusters.general import LevelControl, OnOff
 from zigpy.zcl.foundation import ZCLAttributeDef
@@ -30,6 +30,7 @@ from zhaquirks.tuya import (
     TuyaLocalCluster,
     TuyaNewManufCluster,
     TuyaTimePayload,
+    default_response,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -72,6 +73,28 @@ class TuyaClusterData(t.Struct):
     attr_value: int  # Maybe also others types?
     expect_reply: bool
     manufacturer: int | UndefinedType | None
+
+
+def send_mcu_write(
+    cluster: Cluster,
+    attribute_name: str,
+    value: Any,
+    manufacturer: int | UndefinedType | None,
+    *,
+    expect_reply: bool,
+) -> None:
+    """Ask the device's `TuyaMCUCluster` to write an attribute's datapoint."""
+    cluster.endpoint.device.command_bus.listener_event(
+        TUYA_MCU_COMMAND,
+        TuyaClusterData(
+            endpoint_id=cluster.endpoint.endpoint_id,
+            cluster_name=cluster.ep_attribute,
+            cluster_attr=attribute_name,
+            attr_value=value,
+            expect_reply=expect_reply,
+            manufacturer=manufacturer,
+        ),
+    )
 
 
 class MoesBacklight(t.enum8):
@@ -122,17 +145,12 @@ class TuyaAttributesCluster(TuyaLocalCluster):
         for record in records:
             self.debug("write_attributes --> record: %s", record)
 
-            cluster_data = TuyaClusterData(
-                endpoint_id=self.endpoint.endpoint_id,
-                cluster_name=self.ep_attribute,
-                cluster_attr=self.attributes[record.attrid].name,
-                attr_value=record.value.value,
+            send_mcu_write(
+                self,
+                self.attributes[record.attrid].name,
+                record.value.value,
+                manufacturer,
                 expect_reply=False,
-                manufacturer=manufacturer,
-            )
-            self.endpoint.device.command_bus.listener_event(
-                TUYA_MCU_COMMAND,
-                cluster_data,
             )
 
         return [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
@@ -354,17 +372,9 @@ class TuyaMCUCluster(TuyaAttributesCluster, TuyaNewManufCluster):
         """Handle set_time requests (0x24)."""
 
         self.debug("handle_set_time_request payload: %s", payload)
-        payload_rsp = TuyaTimePayload()
-
-        utc_timestamp = int(
-            (datetime.datetime.now(datetime.UTC) - self.set_time_offset).total_seconds()
+        payload_rsp = TuyaTimePayload.now(
+            self.set_time_offset, self.set_time_local_offset
         )
-        local_timestamp = int(
-            (datetime.datetime.now() - self.set_time_local_offset).total_seconds()
-        )
-
-        payload_rsp.extend(utc_timestamp.to_bytes(4, "big", signed=False))
-        payload_rsp.extend(local_timestamp.to_bytes(4, "big", signed=False))
 
         self.debug("handle_set_time_request response: %s", payload_rsp)
         self.create_catching_task(
@@ -423,26 +433,17 @@ class TuyaOnOff(OnOff, TuyaLocalCluster):
 
         # (off, on)
         if command_id in (0x0000, 0x0001):
-            cluster_data = TuyaClusterData(
-                endpoint_id=self.endpoint.endpoint_id,
-                cluster_name=self.ep_attribute,
-                cluster_attr="on_off",
-                attr_value=bool(command_id),
+            send_mcu_write(
+                self,
+                "on_off",
+                bool(command_id),
+                manufacturer,
                 expect_reply=expect_reply,
-                manufacturer=manufacturer,
             )
-            self.endpoint.device.command_bus.listener_event(
-                TUYA_MCU_COMMAND,
-                cluster_data,
-            )
-            return foundation.GENERAL_COMMANDS[
-                foundation.GeneralCommand.Default_Response
-            ].schema(command_id=command_id, status=foundation.Status.SUCCESS)
+            return default_response(command_id)
 
         self.warning("Unsupported command_id: %s", command_id)
-        return foundation.GENERAL_COMMANDS[
-            foundation.GeneralCommand.Default_Response
-        ].schema(command_id=command_id, status=foundation.Status.UNSUP_CLUSTER_COMMAND)
+        return default_response(command_id, foundation.Status.UNSUP_CLUSTER_COMMAND)
 
 
 class TuyaOnOffNM(NoManufacturerCluster, TuyaOnOff):
@@ -459,6 +460,12 @@ class TuyaCoverControl(t.enum8):
 
 class TuyaWindowCovering(WindowCovering, TuyaLocalCluster):
     """Tuya MCU WindowCovering cluster."""
+
+    _COVER_CONTROLS = {
+        WindowCovering.ServerCommandDefs.up_open.id: TuyaCoverControl.Open,
+        WindowCovering.ServerCommandDefs.down_close.id: TuyaCoverControl.Close,
+        WindowCovering.ServerCommandDefs.stop.id: TuyaCoverControl.Stop,
+    }
 
     class AttributeDefs(WindowCovering.AttributeDefs):
         """Attribute definitions."""
@@ -484,187 +491,38 @@ class TuyaWindowCovering(WindowCovering, TuyaLocalCluster):
             args,
         )
 
-        # up_open
-        if command_id == WindowCovering.ServerCommandDefs.up_open.id:
-            cluster_data = TuyaClusterData(
-                endpoint_id=self.endpoint.endpoint_id,
-                cluster_name=self.ep_attribute,
-                cluster_attr=self.AttributeDefs.tuya_cover_command.name,
-                attr_value=TuyaCoverControl.Open,
-                expect_reply=expect_reply,
-                manufacturer=manufacturer,
+        if command_id in self._COVER_CONTROLS:
+            attribute_name = self.AttributeDefs.tuya_cover_command.name
+            value = self._COVER_CONTROLS[command_id]
+        elif command_id == WindowCovering.ServerCommandDefs.go_to_lift_percentage.id:
+            attribute_name = (
+                WindowCovering.AttributeDefs.current_position_lift_percentage.name
             )
-            self.endpoint.device.command_bus.listener_event(
-                TUYA_MCU_COMMAND,
-                cluster_data,
-            )
-            return foundation.GENERAL_COMMANDS[
-                foundation.GeneralCommand.Default_Response
-            ].schema(command_id=command_id, status=foundation.Status.SUCCESS)
+            value = args[0] if args else kwargs["percentage_lift_value"]
+        else:
+            self.warning("Unsupported command_id: %s", command_id)
+            return default_response(command_id, foundation.Status.UNSUP_CLUSTER_COMMAND)
 
-        # down_close
-        if command_id == WindowCovering.ServerCommandDefs.down_close.id:
-            cluster_data = TuyaClusterData(
-                endpoint_id=self.endpoint.endpoint_id,
-                cluster_name=self.ep_attribute,
-                cluster_attr=self.AttributeDefs.tuya_cover_command.name,
-                attr_value=TuyaCoverControl.Close,
-                expect_reply=expect_reply,
-                manufacturer=manufacturer,
-            )
-            self.endpoint.device.command_bus.listener_event(
-                TUYA_MCU_COMMAND,
-                cluster_data,
-            )
-            return foundation.GENERAL_COMMANDS[
-                foundation.GeneralCommand.Default_Response
-            ].schema(command_id=command_id, status=foundation.Status.SUCCESS)
-
-        # stop
-        if command_id == WindowCovering.ServerCommandDefs.stop.id:
-            cluster_data = TuyaClusterData(
-                endpoint_id=self.endpoint.endpoint_id,
-                cluster_name=self.ep_attribute,
-                cluster_attr=self.AttributeDefs.tuya_cover_command.name,
-                attr_value=TuyaCoverControl.Stop,
-                expect_reply=expect_reply,
-                manufacturer=manufacturer,
-            )
-            self.endpoint.device.command_bus.listener_event(
-                TUYA_MCU_COMMAND,
-                cluster_data,
-            )
-            return foundation.GENERAL_COMMANDS[
-                foundation.GeneralCommand.Default_Response
-            ].schema(command_id=command_id, status=foundation.Status.SUCCESS)
-
-        # go_to_lift_percentage
-        if command_id == WindowCovering.ServerCommandDefs.go_to_lift_percentage.id:
-            cluster_data = TuyaClusterData(
-                endpoint_id=self.endpoint.endpoint_id,
-                cluster_name=self.ep_attribute,
-                cluster_attr=WindowCovering.AttributeDefs.current_position_lift_percentage.name,
-                attr_value=args[0] if args else kwargs["percentage_lift_value"],
-                expect_reply=expect_reply,
-                manufacturer=manufacturer,
-            )
-            self.endpoint.device.command_bus.listener_event(
-                TUYA_MCU_COMMAND,
-                cluster_data,
-            )
-            return foundation.GENERAL_COMMANDS[
-                foundation.GeneralCommand.Default_Response
-            ].schema(command_id=command_id, status=foundation.Status.SUCCESS)
-
-        self.warning("Unsupported command_id: %s", command_id)
-        return foundation.GENERAL_COMMANDS[
-            foundation.GeneralCommand.Default_Response
-        ].schema(command_id=command_id, status=foundation.Status.UNSUP_CLUSTER_COMMAND)
+        send_mcu_write(
+            self, attribute_name, value, manufacturer, expect_reply=expect_reply
+        )
+        return default_response(command_id)
 
 
 class TuyaOnOffManufCluster(TuyaMCUCluster):
     """Tuya with On/Off data points."""
 
+    # Datapoints 1-6 are the gangs on endpoints 1-6, 0x65-0x6E those on 7-16
     dp_to_attribute: dict[int, DPToAttributeMapping] = {
-        1: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-        ),
-        2: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-            endpoint_id=2,
-        ),
-        3: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-            endpoint_id=3,
-        ),
-        4: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-            endpoint_id=4,
-        ),
-        5: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-            endpoint_id=5,
-        ),
-        6: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-            endpoint_id=6,
-        ),
-        0x65: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-            endpoint_id=7,
-        ),
-        0x66: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-            endpoint_id=8,
-        ),
-        0x67: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-            endpoint_id=9,
-        ),
-        0x68: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-            endpoint_id=10,
-        ),
-        0x69: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-            endpoint_id=11,
-        ),
-        0x6A: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-            endpoint_id=12,
-        ),
-        0x6B: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-            endpoint_id=13,
-        ),
-        0x6C: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-            endpoint_id=14,
-        ),
-        0x6D: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-            endpoint_id=15,
-        ),
-        0x6E: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-            endpoint_id=16,
-        ),
+        1: DPToAttributeMapping(TuyaOnOff.ep_attribute, "on_off")
+    } | {
+        dp: DPToAttributeMapping(
+            TuyaOnOff.ep_attribute, "on_off", endpoint_id=endpoint_id
+        )
+        for endpoint_id, dp in enumerate((*range(2, 7), *range(0x65, 0x6F)), start=2)
     }
 
-    data_point_handlers = {
-        1: "_dp_2_attr_update",
-        2: "_dp_2_attr_update",
-        3: "_dp_2_attr_update",
-        4: "_dp_2_attr_update",
-        5: "_dp_2_attr_update",
-        6: "_dp_2_attr_update",
-        0x65: "_dp_2_attr_update",
-        0x66: "_dp_2_attr_update",
-        0x67: "_dp_2_attr_update",
-        0x68: "_dp_2_attr_update",
-        0x69: "_dp_2_attr_update",
-        0x6A: "_dp_2_attr_update",
-        0x6B: "_dp_2_attr_update",
-        0x6C: "_dp_2_attr_update",
-        0x6D: "_dp_2_attr_update",
-        0x6E: "_dp_2_attr_update",
-    }
+    data_point_handlers = dict.fromkeys(dp_to_attribute, "_dp_2_attr_update")
 
 
 class MoesSwitchManufCluster(TuyaOnOffManufCluster):
@@ -738,47 +596,27 @@ class TuyaLevelControl(LevelControl, TuyaLocalCluster):
 
         # (move_to_level_with_on_off --> send the on_off command first, but only if needed)
         if command_id == 0x0004 and self.endpoint.on_off.get("on_off") != on_off:
-            cluster_data = TuyaClusterData(
-                endpoint_id=self.endpoint.endpoint_id,
-                cluster_name="on_off",
-                cluster_attr="on_off",
-                attr_value=on_off,
+            send_mcu_write(
+                self.endpoint.on_off,
+                "on_off",
+                on_off,
+                manufacturer,
                 expect_reply=expect_reply,
-                manufacturer=manufacturer,
-            )
-            self.endpoint.device.command_bus.listener_event(
-                TUYA_MCU_COMMAND,
-                cluster_data,
             )
 
         # level 0 --> switched off
         if command_id == 0x0004 and not on_off:
-            return foundation.GENERAL_COMMANDS[
-                foundation.GeneralCommand.Default_Response
-            ].schema(command_id=command_id, status=foundation.Status.SUCCESS)
+            return default_response(command_id)
 
         # (move_to_level, move, move_to_level_with_on_off)
         if command_id in (0x0000, 0x0001, 0x0004):
-            cluster_data = TuyaClusterData(
-                endpoint_id=self.endpoint.endpoint_id,
-                cluster_name=self.ep_attribute,
-                cluster_attr="current_level",
-                attr_value=level,
-                expect_reply=expect_reply,
-                manufacturer=manufacturer,
+            send_mcu_write(
+                self, "current_level", level, manufacturer, expect_reply=expect_reply
             )
-            self.endpoint.device.command_bus.listener_event(
-                TUYA_MCU_COMMAND,
-                cluster_data,
-            )
-            return foundation.GENERAL_COMMANDS[
-                foundation.GeneralCommand.Default_Response
-            ].schema(command_id=command_id, status=foundation.Status.SUCCESS)
+            return default_response(command_id)
 
         self.warning("Unsupported command_id: %s", command_id)
-        return foundation.GENERAL_COMMANDS[
-            foundation.GeneralCommand.Default_Response
-        ].schema(command_id=command_id, status=foundation.Status.UNSUP_CLUSTER_COMMAND)
+        return default_response(command_id, foundation.Status.UNSUP_CLUSTER_COMMAND)
 
 
 class TuyaInWallLevelControl(TuyaAttributesCluster, TuyaLevelControl):
@@ -795,91 +633,39 @@ class TuyaInWallLevelControl(TuyaAttributesCluster, TuyaLevelControl):
         )
 
 
+def _dimmer_channel(
+    first_dp: int, endpoint_id: int | None = None
+) -> dict[int, DPToAttributeMapping]:
+    """Return the datapoint mappings of one channel of a Tuya dimmer."""
+
+    def level(attribute_name: str) -> DPToAttributeMapping:
+        return DPToAttributeMapping(
+            TuyaLevelControl.ep_attribute,
+            attribute_name,
+            converter=lambda x: (x * 255) // 1000,
+            dp_converter=lambda x: (x * 1000) // 255,
+            endpoint_id=endpoint_id,
+        )
+
+    return {
+        first_dp: DPToAttributeMapping(
+            TuyaOnOff.ep_attribute, "on_off", endpoint_id=endpoint_id
+        ),
+        first_dp + 1: level("current_level"),
+        first_dp + 2: level("minimum_level"),
+        first_dp + 3: DPToAttributeMapping(
+            TuyaLevelControl.ep_attribute, "bulb_type", endpoint_id=endpoint_id
+        ),
+    }
+
+
 class TuyaLevelControlManufCluster(TuyaMCUCluster):
     """Tuya with Level Control data points."""
 
     dp_to_attribute: dict[int, DPToAttributeMapping] = {
-        1: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-        ),
-        2: DPToAttributeMapping(
-            TuyaLevelControl.ep_attribute,
-            "current_level",
-            converter=lambda x: (x * 255) // 1000,
-            dp_converter=lambda x: (x * 1000) // 255,
-        ),
-        3: DPToAttributeMapping(
-            TuyaLevelControl.ep_attribute,
-            "minimum_level",
-            converter=lambda x: (x * 255) // 1000,
-            dp_converter=lambda x: (x * 1000) // 255,
-        ),
-        4: DPToAttributeMapping(
-            TuyaLevelControl.ep_attribute,
-            "bulb_type",
-        ),
-        7: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-            endpoint_id=2,
-        ),
-        8: DPToAttributeMapping(
-            TuyaLevelControl.ep_attribute,
-            "current_level",
-            converter=lambda x: (x * 255) // 1000,
-            dp_converter=lambda x: (x * 1000) // 255,
-            endpoint_id=2,
-        ),
-        9: DPToAttributeMapping(
-            TuyaLevelControl.ep_attribute,
-            "minimum_level",
-            converter=lambda x: (x * 255) // 1000,
-            dp_converter=lambda x: (x * 1000) // 255,
-            endpoint_id=2,
-        ),
-        10: DPToAttributeMapping(
-            TuyaLevelControl.ep_attribute,
-            "bulb_type",
-            endpoint_id=2,
-        ),
-        15: DPToAttributeMapping(
-            TuyaOnOff.ep_attribute,
-            "on_off",
-            endpoint_id=3,
-        ),
-        16: DPToAttributeMapping(
-            TuyaLevelControl.ep_attribute,
-            "current_level",
-            converter=lambda x: (x * 255) // 1000,
-            dp_converter=lambda x: (x * 1000) // 255,
-            endpoint_id=3,
-        ),
-        17: DPToAttributeMapping(
-            TuyaLevelControl.ep_attribute,
-            "minimum_level",
-            converter=lambda x: (x * 255) // 1000,
-            dp_converter=lambda x: (x * 1000) // 255,
-            endpoint_id=3,
-        ),
-        18: DPToAttributeMapping(
-            TuyaLevelControl.ep_attribute,
-            "bulb_type",
-            endpoint_id=3,
-        ),
+        **_dimmer_channel(1),
+        **_dimmer_channel(7, endpoint_id=2),
+        **_dimmer_channel(15, endpoint_id=3),
     }
 
-    data_point_handlers = {
-        1: "_dp_2_attr_update",
-        2: "_dp_2_attr_update",
-        3: "_dp_2_attr_update",
-        4: "_dp_2_attr_update",
-        7: "_dp_2_attr_update",
-        8: "_dp_2_attr_update",
-        9: "_dp_2_attr_update",
-        10: "_dp_2_attr_update",
-        15: "_dp_2_attr_update",
-        16: "_dp_2_attr_update",
-        17: "_dp_2_attr_update",
-        18: "_dp_2_attr_update",
-    }
+    data_point_handlers = dict.fromkeys(dp_to_attribute, "_dp_2_attr_update")
