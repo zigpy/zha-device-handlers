@@ -3561,6 +3561,87 @@ async def test_aqara_t1_mini_switch_event_mode_write_failure(zigpy_device_from_q
         await device.apply_custom_configuration()
 
 
+CUBE = zhaquirks.xiaomi.aqara.cube.Cube
+CUBE_AQGL01 = zhaquirks.xiaomi.aqara.cube_aqgl01.CubeAQGL01
+
+
+@pytest.mark.parametrize(
+    ("quirk", "value", "action", "args"),
+    [
+        (CUBE, 2, "wake", {}),
+        # The two cubes number their faces differently
+        *(
+            (quirk, base + offset, action, {"activated_face": face})
+            for quirk, offsets in (
+                (CUBE, (0, 4, 5, 3, 1, 2)),
+                (CUBE_AQGL01, (0, 1, 2, 3, 4, 5)),
+            )
+            for base, action in ((256, "slide"), (512, "knock"))
+            for face, offset in enumerate(offsets, start=1)
+        ),
+        *(
+            (quirk, value, action, args)
+            for quirk in (CUBE, CUBE_AQGL01)
+            for value, action, args in (
+                (0, "shake", {}),
+                (3, "drop", {}),
+                # 0b01fffttt: 90 degrees from face f to face t, zero-based
+                *(
+                    (
+                        value,
+                        "flip",
+                        {
+                            "flip_degrees": 90,
+                            "deactivated_face": f,
+                            "activated_face": t,
+                        },
+                    )
+                    for value, f, t in (
+                        (0b01_000_001, 1, 2),
+                        (0b01_010_101, 3, 6),
+                        (0b01_101_100, 6, 5),
+                    )
+                ),
+                # 0b10000ttt: 180 degrees to face t
+                *(
+                    (value, "flip", {"flip_degrees": 180, "activated_face": t})
+                    for value, t in ((0b10_000_000, 1), (0b10_000_101, 6))
+                ),
+            )
+        ),
+    ],
+)
+def test_aqara_cube_actions(zigpy_device_from_quirk, quirk, value, action, args):
+    """Test that the movements of the Aqara cubes send their events."""
+    cluster = zigpy_device_from_quirk(quirk).endpoints[2].multistate_input
+    listener = mock.MagicMock()
+    cluster.add_listener(listener)
+
+    cluster.update_attribute(MultistateInput.AttributeDefs.present_value.id, value)
+
+    ((event, event_args),) = (c.args for c in listener.zha_send_event.mock_calls)
+    event_args.pop("description", None)
+    assert event == action
+    assert event_args == {"value": value, **args}
+
+
+@pytest.mark.parametrize("quirk", [CUBE, CUBE_AQGL01])
+@pytest.mark.parametrize(
+    ("degrees", "action"), [(90.5, "rotate_right"), (-45.0, "rotate_left")]
+)
+def test_aqara_cube_rotation(zigpy_device_from_quirk, quirk, degrees, action):
+    """Test that rotating the Aqara cubes sends an event with the angle."""
+    cluster = zigpy_device_from_quirk(quirk).endpoints[3].analog_input
+    listener = mock.MagicMock()
+    cluster.add_listener(listener)
+
+    cluster.update_attribute(AnalogInput.AttributeDefs.present_value.id, degrees)
+
+    assert listener.zha_send_event.mock_calls == [
+        mock.call(action, {"relative_degrees": degrees})
+    ]
+
+
 @pytest.mark.parametrize(
     "present_value, command",
     [(0, "hold"), (1, "single"), (2, "double"), (255, "release")],
