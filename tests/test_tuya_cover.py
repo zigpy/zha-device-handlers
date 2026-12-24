@@ -2,15 +2,26 @@
 
 from unittest import mock
 
+import pytest
 from zigpy.zcl import foundation
 from zigpy.zcl.clusters.closures import WindowCovering
 
 from tests.common import ClusterListener, wait_for_zigpy_tasks
 import zhaquirks
 from zhaquirks.device import CustomZigpyDevice
-from zhaquirks.tuya import TuyaCommand, TuyaData, TuyaDatapointData
+from zhaquirks.tuya import (
+    ATTR_COVER_INVERTED,
+    ATTR_COVER_POSITION,
+    TuyaCommand,
+    TuyaData,
+    TuyaDatapointData,
+)
 from zhaquirks.tuya.mcu import TuyaMCUCluster, TuyaWindowCovering
-from zhaquirks.tuya.ts0601_cover import TuyaMoesCover0601
+from zhaquirks.tuya.ts0601_cover import (
+    TuyaMoesCover0601,
+    TuyaZemismartSmartCover0601,
+    TuyaZemismartSmartCover0601_inv_position,
+)
 from zhaquirks.tuya.ts130f import TuyaTS130FTI
 
 zhaquirks.setup()
@@ -290,3 +301,35 @@ async def test_tuya_legacy_cover_go_to_lift_percentage(zigpy_device_from_quirk):
         # the same frame, apart from the ZCL sequence number
         assert request.call_args.kwargs["data"][2:] == positional_data[2:]
         assert request.call_args.kwargs["data"][-1] == 70
+
+
+@pytest.mark.parametrize(
+    ("quirk", "motor_inverted", "inverted"),
+    (
+        (TuyaZemismartSmartCover0601, 0, False),
+        (TuyaZemismartSmartCover0601, 1, True),
+        (TuyaZemismartSmartCover0601_inv_position, 0, True),
+        (TuyaZemismartSmartCover0601_inv_position, 1, False),
+    ),
+)
+async def test_v1_cover_position_direction(
+    zigpy_device_from_quirk, quirk, motor_inverted, inverted
+):
+    """Test v1 covers invert positions the same way when reading and writing them."""
+    device = zigpy_device_from_quirk(quirk)
+    cover = device.endpoints[1].window_covering
+    cover.cover_event(ATTR_COVER_INVERTED, motor_inverted)
+
+    cover.cover_event(ATTR_COVER_POSITION, 30)
+    assert cover.get("current_position_lift_percentage") == (30 if inverted else 70)
+
+    with mock.patch.object(
+        device.endpoints[1].tuya_manufacturer, "command", mock.AsyncMock()
+    ) as command:
+        await cover.command(
+            WindowCovering.ServerCommandDefs.go_to_lift_percentage.id, 30
+        )
+
+    payload = command.mock_calls[0].args[1]
+    assert payload.command_id == 0x0202
+    assert list(payload.data[:]) == [4, 0, 0, 0, 30 if inverted else 70]
