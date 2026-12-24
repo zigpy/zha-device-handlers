@@ -1,0 +1,446 @@
+"""ZHA quirk (v2) for the Danfoss Icon Zigbee module, model 0x0200.
+
+Replaces the Thermostat and Diagnostic clusters on every endpoint that has
+them, so it keeps working if rooms are added or removed. On top of the
+standard climate entities it exposes, per room:
+
+- Battery (the room thermostat's battery; ZHA hides this by default because
+  the Icon module itself is mains powered)
+- Heating output (on/off), with reporting configured for 0x4110
+- Room status (no_error, missing_rt, floor_sensor_disconnected, ...)
+- Floor sensor mode
+- Floor min/max temperature (writable)
+
+and for the main controller (endpoint 232):
+
+- System status, water status, multimaster role, application
+
+Thermostat 0x4110 (output status) is also mapped to the standard
+running_state, so the climate entities show hvac_action heating/idle.
+
+Attribute IDs, types and value tables follow the Danfoss Icon Zigbee spec as
+implemented in zigbee-herdsman-converters (Zigbee2MQTT).
+"""
+
+from typing import Final
+
+from zigpy import types as t
+import zigpy.exceptions
+from zigpy.zcl.clusters.general import PowerConfiguration
+from zigpy.zcl.clusters.homeautomation import Diagnostic
+from zigpy.zcl.clusters.hvac import Thermostat
+from zigpy.zcl.foundation import DataTypeId, ZCLAttributeDef
+
+from zhaquirks.builder import (
+    PERCENTAGE,
+    BinarySensorDeviceClass,
+    EntityPlatform,
+    EntityType,
+    QuirkBuilder,
+    ReportingConfig,
+    SensorDeviceClass,
+    SensorStateClass,
+    UnitOfTemperature,
+)
+from zhaquirks.clusters import UNDEFINED, CustomCluster
+from zhaquirks.danfoss.thermostat import DANFOSS
+
+DANFOSS_MANUFACTURER_CODE: Final = 0x1246
+
+# Only configured rooms are present on the device. ZHA skips entities whose
+# endpoint doesn't exist.
+ROOM_ENDPOINTS: Final = range(1, 16)
+MAIN_CONTROLLER_ENDPOINT: Final = 232
+
+
+# --- Value tables -----------------------------------------------------------
+
+
+class DanfossOutputStatus(t.enum8):
+    """Thermostat 0x4110: room actuator output."""
+
+    Inactive = 0x00
+    Active = 0x01
+
+
+class DanfossRoomStatusCode(t.enum16):
+    """Thermostat 0x4100 (bitmap16 on the wire, used as a status code)."""
+
+    No_error = 0x0000
+    Missing_rt = 0x0101
+    Rt_touch_error = 0x0201
+    Floor_sensor_short_circuit = 0x0401
+    Floor_sensor_disconnected = 0x0801
+    Battery_low = 0x1001
+    Battery_critical = 0x2001
+
+
+class DanfossFloorSensorMode(t.enum8):
+    """Thermostat 0x4120."""
+
+    Comfort = 0x00
+    Floor_only = 0x01
+    Dual_mode = 0x02
+
+
+class DanfossScheduleType(t.enum8):
+    """Thermostat 0x4130."""
+
+    Regular = 0x00
+    Vacation = 0x01
+
+
+class DanfossSystemStatusCode(t.enum16):
+    """Diagnostic 0x4000 (bitmap16 on the wire, used as a status code)."""
+
+    No_error = 0x0000
+    Missing_expansion_board = 0x0101
+    Error_on_one_or_more_outputs = 0x0102
+    Missing_radio_module = 0x0201
+    Missing_command_module = 0x0401
+    Missing_master_rail = 0x0801
+    Missing_slave_rail_1 = 0x1001
+    Missing_slave_rail_2 = 0x2001
+    Pt1000_input_short_circuit = 0x4001
+    Pt1000_input_open_circuit = 0x8001
+
+
+class DanfossSystemStatusWater(t.enum8):
+    """Diagnostic 0x4200."""
+
+    Hot_water_flow = 0x00
+    Cool_water_flow = 0x01
+
+
+class DanfossMultimasterRole(t.enum8):
+    """Diagnostic 0x4201."""
+
+    Invalid_unused = 0x00
+    Master = 0x01
+    Slave_1 = 0x02
+    Slave_2 = 0x03
+
+
+class DanfossForcedHeatingCooling(t.enum8):
+    """Diagnostic 0x4220."""
+
+    Force_heating = 0x00
+    Force_cooling = 0x01
+    No_force = 0x02
+
+
+# --- Clusters ---------------------------------------------------------------
+
+
+class DanfossIconThermostatCluster(CustomCluster, Thermostat):
+    """Thermostat cluster with Danfoss Icon attributes and running_state."""
+
+    class AttributeDefs(Thermostat.AttributeDefs):
+        """Standard Thermostat attributes plus Danfoss Icon attributes."""
+
+        danfoss_room_status_code: Final = ZCLAttributeDef(
+            id=0x4100,
+            type=DanfossRoomStatusCode,
+            zcl_type=DataTypeId.map16,
+            access="rp",
+            manufacturer_code=DANFOSS_MANUFACTURER_CODE,
+        )
+        danfoss_output_status: Final = ZCLAttributeDef(
+            id=0x4110,
+            type=DanfossOutputStatus,
+            access="rp",
+            manufacturer_code=DANFOSS_MANUFACTURER_CODE,
+        )
+        danfoss_room_floor_sensor_mode: Final = ZCLAttributeDef(
+            id=0x4120,
+            type=DanfossFloorSensorMode,
+            access="rp",
+            manufacturer_code=DANFOSS_MANUFACTURER_CODE,
+        )
+        danfoss_floor_min_setpoint: Final = ZCLAttributeDef(
+            id=0x4121,
+            type=t.int16s,
+            access="rwp",
+            manufacturer_code=DANFOSS_MANUFACTURER_CODE,
+        )
+        danfoss_floor_max_setpoint: Final = ZCLAttributeDef(
+            id=0x4122,
+            type=t.int16s,
+            access="rwp",
+            manufacturer_code=DANFOSS_MANUFACTURER_CODE,
+        )
+        danfoss_schedule_type_used: Final = ZCLAttributeDef(
+            id=0x4130,
+            type=DanfossScheduleType,
+            access="rp",
+            manufacturer_code=DANFOSS_MANUFACTURER_CODE,
+        )
+
+    _OUTPUT_STATUS: Final = 0x4110
+    _RUNNING_STATE: Final = Thermostat.AttributeDefs.running_state.id
+
+    @staticmethod
+    def _to_running_state(output_status):
+        """Translate Danfoss output status to standard running_state."""
+        if output_status is None:
+            return None
+        if int(output_status) == DanfossOutputStatus.Active:
+            return Thermostat.RunningState.Heat_State_On
+        if int(output_status) == DanfossOutputStatus.Inactive:
+            return Thermostat.RunningState.Idle
+        return None
+
+    def _update_attribute(self, attrid, value):
+        """Cache reports and synthesize running_state from 0x4110."""
+        super()._update_attribute(attrid, value)
+        if isinstance(attrid, ZCLAttributeDef):
+            attrid = attrid.id
+        if attrid == self._OUTPUT_STATUS:
+            running_state = self._to_running_state(value)
+            if running_state is not None:
+                super()._update_attribute(self._RUNNING_STATE, running_state)
+
+    async def read_attributes(
+        self,
+        attributes,
+        allow_cache=False,
+        only_cache=False,
+        manufacturer=UNDEFINED,
+        **kwargs,
+    ):
+        """Serve running_state from 0x4110; the device has no 0x0029."""
+        requested = list(attributes)
+        rs_keys = [a for a in requested if a in (self._RUNNING_STATE, "running_state")]
+        if not rs_keys:
+            return await super().read_attributes(
+                requested,
+                allow_cache=allow_cache,
+                only_cache=only_cache,
+                manufacturer=manufacturer,
+                **kwargs,
+            )
+
+        rest = [a for a in requested if a not in rs_keys]
+        success, failure = {}, {}
+        if rest:
+            ok, bad = await super().read_attributes(
+                rest,
+                allow_cache=allow_cache,
+                only_cache=only_cache,
+                manufacturer=manufacturer,
+                **kwargs,
+            )
+            success.update(ok)
+            failure.update(bad)
+
+        running_state = None
+        error = "No value"
+
+        # Cached 0x4110 survives restarts (zigpy persists the attribute cache).
+        if allow_cache or only_cache:
+            ok, _ = await super().read_attributes(
+                [self._OUTPUT_STATUS], allow_cache=True, only_cache=True
+            )
+            running_state = self._to_running_state(ok.get(self._OUTPUT_STATUS))
+
+        if running_state is None and not only_cache:
+            try:
+                ok, bad = await super().read_attributes(
+                    [self._OUTPUT_STATUS], allow_cache=False, **kwargs
+                )
+            except (TimeoutError, zigpy.exceptions.ZigbeeException) as exc:
+                error = repr(exc)
+            else:
+                running_state = self._to_running_state(ok.get(self._OUTPUT_STATUS))
+                error = bad.get(self._OUTPUT_STATUS, error)
+
+        for key in rs_keys:
+            if running_state is not None:
+                success[key] = running_state
+            else:
+                failure[key] = error
+
+        if running_state is not None:
+            super()._update_attribute(self._RUNNING_STATE, running_state)
+
+        return success, failure
+
+
+class DanfossIconDiagnosticsCluster(CustomCluster, Diagnostic):
+    """Standard Diagnostics (0x0B05) plus Danfoss Icon system attributes."""
+
+    class AttributeDefs(Diagnostic.AttributeDefs):
+        """Standard Diagnostic attributes plus Danfoss Icon attributes."""
+
+        danfoss_system_status_code: Final = ZCLAttributeDef(
+            id=0x4000,
+            type=DanfossSystemStatusCode,
+            zcl_type=DataTypeId.map16,
+            access="rp",
+            manufacturer_code=DANFOSS_MANUFACTURER_CODE,
+        )
+        danfoss_system_status_water: Final = ZCLAttributeDef(
+            id=0x4200,
+            type=DanfossSystemStatusWater,
+            access="rp",
+            manufacturer_code=DANFOSS_MANUFACTURER_CODE,
+        )
+        danfoss_multimaster_role: Final = ZCLAttributeDef(
+            id=0x4201,
+            type=DanfossMultimasterRole,
+            access="rp",
+            manufacturer_code=DANFOSS_MANUFACTURER_CODE,
+        )
+        danfoss_icon_application: Final = ZCLAttributeDef(
+            id=0x4210,
+            type=t.uint8_t,
+            access="rp",
+            manufacturer_code=DANFOSS_MANUFACTURER_CODE,
+        )
+        danfoss_icon_forced_heating_cooling: Final = ZCLAttributeDef(
+            id=0x4220,
+            type=DanfossForcedHeatingCooling,
+            access="rp",
+            manufacturer_code=DANFOSS_MANUFACTURER_CODE,
+        )
+
+
+# --- Quirk ------------------------------------------------------------------
+
+TH: Final = Thermostat.cluster_id
+DIAG: Final = Diagnostic.cluster_id
+HOURLY_ON_CHANGE: Final = ReportingConfig(
+    min_interval=0, max_interval=3600, reportable_change=1
+)
+
+builder = (
+    QuirkBuilder(DANFOSS, "0x0200")
+    .friendly_name(manufacturer=DANFOSS, model="Icon main controller")
+    .replace_cluster_occurrences(
+        DanfossIconThermostatCluster, replace_client_instances=False
+    )
+    .replace_cluster_occurrences(
+        DanfossIconDiagnosticsCluster, replace_client_instances=False
+    )
+)
+
+for ep in ROOM_ENDPOINTS:
+    builder = (
+        builder.sensor(
+            PowerConfiguration.AttributeDefs.battery_percentage_remaining.name,
+            PowerConfiguration.cluster_id,
+            endpoint_id=ep,
+            divisor=2,
+            suggested_display_precision=0,
+            unit=PERCENTAGE,
+            device_class=SensorDeviceClass.BATTERY,
+            state_class=SensorStateClass.MEASUREMENT,
+            entity_type=EntityType.DIAGNOSTIC,
+            reporting_config=ReportingConfig(
+                min_interval=3600, max_interval=21600, reportable_change=2
+            ),
+            translation_key="battery",
+            fallback_name="Battery",
+        )
+        .binary_sensor(
+            DanfossIconThermostatCluster.AttributeDefs.danfoss_output_status.name,
+            TH,
+            endpoint_id=ep,
+            device_class=BinarySensorDeviceClass.HEAT,
+            entity_type=EntityType.STANDARD,
+            reporting_config=HOURLY_ON_CHANGE,
+            translation_key="heating_output",
+            fallback_name="Heating output",
+        )
+        .enum(
+            DanfossIconThermostatCluster.AttributeDefs.danfoss_room_status_code.name,
+            DanfossRoomStatusCode,
+            TH,
+            endpoint_id=ep,
+            entity_platform=EntityPlatform.SENSOR,
+            entity_type=EntityType.DIAGNOSTIC,
+            reporting_config=HOURLY_ON_CHANGE,
+            translation_key="room_status",
+            fallback_name="Room status",
+        )
+        .enum(
+            DanfossIconThermostatCluster.AttributeDefs.danfoss_room_floor_sensor_mode.name,
+            DanfossFloorSensorMode,
+            TH,
+            endpoint_id=ep,
+            entity_platform=EntityPlatform.SENSOR,
+            entity_type=EntityType.DIAGNOSTIC,
+            translation_key="floor_sensor_mode",
+            fallback_name="Floor sensor mode",
+        )
+        .number(
+            DanfossIconThermostatCluster.AttributeDefs.danfoss_floor_min_setpoint.name,
+            TH,
+            endpoint_id=ep,
+            min_value=5,
+            max_value=35,
+            step=0.5,
+            multiplier=0.01,
+            unit=UnitOfTemperature.CELSIUS,
+            translation_key="floor_min_temperature",
+            fallback_name="Floor min temperature",
+        )
+        .number(
+            DanfossIconThermostatCluster.AttributeDefs.danfoss_floor_max_setpoint.name,
+            TH,
+            endpoint_id=ep,
+            min_value=18,
+            max_value=35,
+            step=0.5,
+            multiplier=0.01,
+            unit=UnitOfTemperature.CELSIUS,
+            translation_key="floor_max_temperature",
+            fallback_name="Floor max temperature",
+        )
+    )
+
+builder = (
+    builder.enum(
+        DanfossIconDiagnosticsCluster.AttributeDefs.danfoss_system_status_code.name,
+        DanfossSystemStatusCode,
+        DIAG,
+        endpoint_id=MAIN_CONTROLLER_ENDPOINT,
+        entity_platform=EntityPlatform.SENSOR,
+        entity_type=EntityType.DIAGNOSTIC,
+        reporting_config=HOURLY_ON_CHANGE,
+        translation_key="system_status",
+        fallback_name="System status",
+    )
+    .enum(
+        DanfossIconDiagnosticsCluster.AttributeDefs.danfoss_system_status_water.name,
+        DanfossSystemStatusWater,
+        DIAG,
+        endpoint_id=MAIN_CONTROLLER_ENDPOINT,
+        entity_platform=EntityPlatform.SENSOR,
+        entity_type=EntityType.DIAGNOSTIC,
+        translation_key="water_status",
+        fallback_name="Water status",
+    )
+    .enum(
+        DanfossIconDiagnosticsCluster.AttributeDefs.danfoss_multimaster_role.name,
+        DanfossMultimasterRole,
+        DIAG,
+        endpoint_id=MAIN_CONTROLLER_ENDPOINT,
+        entity_platform=EntityPlatform.SENSOR,
+        entity_type=EntityType.DIAGNOSTIC,
+        initially_disabled=True,
+        translation_key="multimaster_role",
+        fallback_name="Multimaster role",
+    )
+    .sensor(
+        DanfossIconDiagnosticsCluster.AttributeDefs.danfoss_icon_application.name,
+        DIAG,
+        endpoint_id=MAIN_CONTROLLER_ENDPOINT,
+        entity_type=EntityType.DIAGNOSTIC,
+        initially_disabled=True,
+        translation_key="icon_application",
+        fallback_name="Icon application",
+    )
+)
+
+builder.add_to_registry()
