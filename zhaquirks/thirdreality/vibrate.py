@@ -2,15 +2,13 @@
 
 from typing import Final
 
+from zha.application.platforms.number.device_class import NumberDeviceClass
+from zha.application.platforms.sensor.device_class import SensorStateClass
+from zha.units import UnitOfTime
 import zigpy.types as t
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
-from zhaquirks.builder import (
-    NumberDeviceClass,
-    QuirkBuilder,
-    SensorStateClass,
-    UnitOfTime,
-)
+from zhaquirks.builder import QuirkBuilder
 from zhaquirks.clusters import CustomCluster
 
 
@@ -46,6 +44,12 @@ class ThirdRealityVibrationSensorCluster(CustomCluster):
             access="rwp",
             manufacturer_code=None,
         )
+        siren_zone_id: Final = ZCLAttributeDef(
+            id=0x0008,
+            type=t.uint8_t,
+            access="rwp",
+            manufacturer_code=None,
+        )
 
 
 (
@@ -58,35 +62,42 @@ class ThirdRealityVibrationSensorCluster(CustomCluster):
         max_value=7200,
         unit=UnitOfTime.SECONDS,
         device_class=NumberDeviceClass.DURATION,
-        translation_key="detection_interval",
-        fallback_name="Detection interval",
+        translation_key="cool_down_time",
+        fallback_name="Cool down time",
     )
     .sensor(
         attribute_name=ThirdRealityVibrationSensorCluster.AttributeDefs.x_acceleration.name,
         cluster_id=ThirdRealityVibrationSensorCluster.cluster_id,
         state_class=SensorStateClass.MEASUREMENT,
-        unit="g",  # g-force
-        divisor=1000,
-        translation_key="acceleration_x",
-        fallback_name="Acceleration X",
+        unit="mg",
+        translation_key="x_acceleration",
+        fallback_name="X acceleration",
     )
     .sensor(
         attribute_name=ThirdRealityVibrationSensorCluster.AttributeDefs.y_acceleration.name,
         cluster_id=ThirdRealityVibrationSensorCluster.cluster_id,
         state_class=SensorStateClass.MEASUREMENT,
-        unit="g",  # g-force
-        divisor=1000,
-        translation_key="acceleration_y",
-        fallback_name="Acceleration Y",
+        unit="mg",
+        translation_key="y_acceleration",
+        fallback_name="Y acceleration",
     )
     .sensor(
         attribute_name=ThirdRealityVibrationSensorCluster.AttributeDefs.z_acceleration.name,
         cluster_id=ThirdRealityVibrationSensorCluster.cluster_id,
         state_class=SensorStateClass.MEASUREMENT,
-        unit="g",  # g-force
-        divisor=1000,
-        translation_key="acceleration_z",
-        fallback_name="Acceleration Z",
+        unit="mg",
+        translation_key="z_acceleration",
+        fallback_name="Z acceleration",
+    )
+    .number(
+        attribute_name=ThirdRealityVibrationSensorCluster.AttributeDefs.siren_zone_id.name,
+        cluster_id=ThirdRealityVibrationSensorCluster.cluster_id,
+        min_value=0,
+        max_value=255,
+        # unit="",
+        # device_class=NumberDeviceClass.INTEGER,
+        translation_key="siren_zone_id",
+        fallback_name="Siren zone ID",
     )
     .add_to_registry()
 )
