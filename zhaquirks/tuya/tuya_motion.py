@@ -1,6 +1,7 @@
 """BlitzWolf IS-3/Tuya motion rechargeable occupancy sensor."""
 
 import asyncio
+import math
 from typing import Any
 
 import zigpy.types as t
@@ -753,7 +754,11 @@ base_tuya_motion = (
         fallback_name="Fading time",
     )
     # 103 cline, z2m doesn't expose
-    .tuya_illuminance(dp_id=104)
+    # 104 is in 0.1 lx, values below 1 lx are too low for the ZCL attribute
+    .tuya_illuminance(
+        dp_id=104,
+        converter=lambda x: 10000 * math.log10(x / 10) + 1 if x >= 10 else 0,
+    )
     .tuya_number(
         dp_id=105,
         attribute_name="entry_sensitivity",

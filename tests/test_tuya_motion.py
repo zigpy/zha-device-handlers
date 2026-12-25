@@ -176,6 +176,40 @@ async def test_tuya_motion_quirk_enum_illum(
     assert illum_listener.attribute_updates[0][1] == exp_value
 
 
+@pytest.mark.parametrize(
+    "raw,exp_value",
+    [
+        (0, 0),
+        (9, 0),  # 0.9 lx, below the 1 lx minimum of the ZCL attribute
+        (10, 1),  # 1 lx
+        (194, 12879),  # 19.4 lx
+        (4200, 26233),  # 420 lx
+    ],
+)
+async def test_tuya_motion_quirk_illum_tenths(
+    zigpy_device_from_v2_quirk, raw, exp_value
+):
+    """Test the MTG075-ZB-RL family, which reports illuminance in 0.1 lx."""
+    quirked_device = zigpy_device_from_v2_quirk("_TZE204_clrdrnya", "TS0601")
+    ep = quirked_device.endpoints[1]
+
+    illum_listener = ClusterListener(ep.illuminance)
+
+    # DP 104, value
+    hdr, data = ep.tuya_manufacturer.deserialize(
+        b"\tL\x01\x00\x05\x68\x02\x00\x04" + raw.to_bytes(4, "big")
+    )
+    status = ep.tuya_manufacturer.handle_get_data(data.data)
+
+    assert status == foundation.Status.SUCCESS
+
+    zcl_illum_id = IlluminanceMeasurement.AttributeDefs.measured_value.id
+
+    assert len(illum_listener.attribute_updates) == 1
+    assert illum_listener.attribute_updates[0][0] == zcl_illum_id
+    assert illum_listener.attribute_updates[0][1] == pytest.approx(exp_value, abs=1)
+
+
 @pytest.mark.asyncio
 async def test_hobeian_zg204zl_config_dps(zigpy_device_from_v2_quirk):
     """Test the HOBEIAN ZG-204ZL configuration datapoints.
