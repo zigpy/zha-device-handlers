@@ -295,13 +295,10 @@ def test_dev_from_signature(
 
 @pytest.mark.parametrize(
     "quirk",
-    (q for q in ALL_QUIRK_CLASSES if issubclass(q, zhaquirks.QuickInitDevice)),
+    [q for q in ALL_QUIRK_CLASSES if issubclass(q, zhaquirks.QuickInitDevice)],
 )
 def test_quirk_quickinit(quirk: CustomDevice) -> None:
     """Make sure signature in QuickInit Devices have all required attributes."""
-
-    if not issubclass(quirk, zhaquirks.QuickInitDevice):
-        return
 
     assert quirk.signature.get(MODELS_INFO) or quirk.signature[MANUFACTURER]
     assert quirk.signature[NODE_DESCRIPTOR]
@@ -437,16 +434,6 @@ def test_signature_model_info_given(quirk: CustomDevice) -> None:
             f"Quirk {quirk} does not have MODELS_INFO, MODEL or MANUFACTURER in its signature. "
             f"At least one of these is required."
         )
-
-
-@pytest.mark.parametrize("quirk", ALL_QUIRK_CLASSES)
-def test_quirk_importable(quirk: CustomDevice) -> None:
-    """Ensure all quirks can be imported with a normal Python `import` statement."""
-
-    path = f"{quirk.__module__}.{quirk.__name__}"
-    assert all(
-        m and m.isidentifier() and not keyword.iskeyword(m) for m in path.split(".")
-    ), f"{path} is not importable"
 
 
 def test_quirk_modules_importable() -> None:

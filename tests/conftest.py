@@ -1,7 +1,7 @@
 """Fixtures for all tests."""
 
 import logging
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, sentinel
 
 import pytest
 from zha.quirks import DEVICE_REGISTRY
@@ -25,8 +25,6 @@ from zhaquirks.const import (
 )
 from zhaquirks.legacy import get_device
 
-from .async_mock import sentinel
-
 
 class MockApp(zigpy.application.ControllerApplication):
     """App Controller."""
@@ -36,6 +34,7 @@ class MockApp(zigpy.application.ControllerApplication):
         super().__init__(*args, **kwargs)
         self._ieee = zigpy.types.EUI64(b"Zigbee78")
         self._nwk = zigpy.types.NWK(0x0000)
+        self.request = AsyncMock(return_value=(foundation.Status.SUCCESS, None))
 
     async def probe(self, *args):
         """Probe method."""
@@ -85,9 +84,6 @@ class MockApp(zigpy.application.ControllerApplication):
 
     async def add_endpoint(self, descriptor):
         """Mock add_endpoint."""
-
-    mrequest = AsyncMock()
-    request = AsyncMock(return_value=(foundation.Status.SUCCESS, None))
 
 
 @pytest.fixture(name="MockAppController")
@@ -174,7 +170,6 @@ def zigpy_device_from_v2_quirk(MockAppController, ieee_mock):
         cluster_ids: dict[int, dict[int, ClusterType]] = {},
         ieee=None,
         nwk=zigpy.types.NWK(0x1234),
-        apply_quirk=True,
         firmware_version: int | None = None,
     ) -> Device:
         """Create zigpy device for v2 quirks test by manufacturer and model.
@@ -188,7 +183,6 @@ def zigpy_device_from_v2_quirk(MockAppController, ieee_mock):
             Example: `cluster_ids={2: {OnOff.cluster_id: ClusterType.Client}}`
         :param ieee: IEEE address of the device.
         :param nwk: Network address of the device.
-        :param apply_quirk: Whether to apply the quirk to the device.
         :param firmware_version: If set, add an OTA client cluster on ep 1 reporting
             this `current_file_version`, so quirks using `firmware_version_filter`
             can be selected. `None` leaves the device without a reported version.
@@ -236,20 +230,6 @@ def zigpy_device_from_v2_quirk(MockAppController, ieee_mock):
             )
 
         quirked = DEVICE_REGISTRY.resolve(raw_device)
-
-        if not apply_quirk:
-            for ep_id, ep_data in quirked.endpoints.items():
-                if ep_id != 0:
-                    ep = raw_device.add_endpoint(ep_id)
-                    ep.profile_id = ep_data.get(PROFILE_ID, 0x0260)
-                    ep.device_type = ep_data.get(DEVICE_TYPE, 0xFEDB)
-                    in_clusters = ep_data.get(INPUT_CLUSTERS, [])
-                    for cluster_id in in_clusters:
-                        ep.add_input_cluster(cluster_id)
-                    out_clusters = ep_data.get(OUTPUT_CLUSTERS, [])
-                    for cluster_id in out_clusters:
-                        ep.add_output_cluster(cluster_id)
-            return raw_device
 
         MockAppController.devices[ieee] = quirked
 
