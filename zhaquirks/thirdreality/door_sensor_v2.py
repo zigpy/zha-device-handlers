@@ -2,11 +2,11 @@
 
 from typing import Final
 
+from zigpy.quirks import CustomCluster
+from zigpy.quirks.v2 import QuirkBuilder
+from zigpy.quirks.v2.homeassistant import UnitOfTime
 import zigpy.types as t
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
-
-from zhaquirks.builder import NumberDeviceClass, QuirkBuilder, UnitOfTime
-from zhaquirks.clusters import CustomCluster
 
 
 class ThirdRealityDoorCluster(CustomCluster):
@@ -20,7 +20,13 @@ class ThirdRealityDoorCluster(CustomCluster):
         open_delay_time: Final = ZCLAttributeDef(
             id=0x0000,
             type=t.uint16_t,
-            manufacturer_code=0x1233,
+            is_manufacturer_specific=True,
+        )
+        siren_zone_id: Final = ZCLAttributeDef(
+            id=0x0004,
+            type=t.uint8_t,
+            access="rwp",
+            manufacturer_code=None,
         )
 
 
@@ -29,13 +35,22 @@ class ThirdRealityDoorCluster(CustomCluster):
     .replaces(ThirdRealityDoorCluster)
     .number(
         attribute_name=ThirdRealityDoorCluster.AttributeDefs.open_delay_time.name,
-        cluster_id=ThirdRealityDoorCluster.cluster_id,
         min_value=0,
         max_value=3600,
         unit=UnitOfTime.SECONDS,
-        device_class=NumberDeviceClass.DURATION,
+        cluster_id=ThirdRealityDoorCluster.cluster_id,
         translation_key="open_delay_time",
-        fallback_name="Open delay time",
+        fallback_name="Open Delay Time",
+    )
+    .number(
+        attribute_name=ThirdRealityDoorCluster.AttributeDefs.siren_zone_id.name,
+        cluster_id=ThirdRealityDoorCluster.cluster_id,
+        min_value=0,
+        max_value=255,
+        # unit="",
+        # device_class=NumberDeviceClass.INTEGER,
+        translation_key="siren_zone_id",
+        fallback_name="Siren zone ID",
     )
     .add_to_registry()
 )
