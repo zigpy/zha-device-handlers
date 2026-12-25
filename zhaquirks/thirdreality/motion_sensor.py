@@ -22,6 +22,12 @@ class ThirdRealityMotionCluster(CustomCluster):
             type=t.uint16_t,
             is_manufacturer_specific=True,
         )
+        siren_zone_id: Final = ZCLAttributeDef(
+            id=0x0004,
+            type=t.uint8_t,
+            access="rwp",
+            manufacturer_code=None,
+        )
 
 
 (
@@ -35,6 +41,14 @@ class ThirdRealityMotionCluster(CustomCluster):
         cluster_id=ThirdRealityMotionCluster.cluster_id,
         translation_key="detection_interval",
         fallback_name="Detection interval",
+    )
+    .number(
+        attribute_name=ThirdRealityMotionCluster.AttributeDefs.siren_zone_id.name,
+        cluster_id=ThirdRealityMotionCluster.cluster_id,
+        min_value=0,
+        max_value=255,
+        translation_key="siren_zone_id",
+        fallback_name="Siren zone ID",
     )
     .add_to_registry()
 )
