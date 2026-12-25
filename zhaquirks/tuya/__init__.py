@@ -144,6 +144,28 @@ _LOGGER = logging.getLogger(__name__)
 class TuyaTimePayload(t.LVList, item_type=t.uint8_t, length_type=t.uint16_t_be):
     """Tuya set time payload definition."""
 
+    @classmethod
+    def now(
+        cls, utc_offset: datetime.datetime, local_offset: datetime.datetime
+    ) -> TuyaTimePayload:
+        """Create the payload with the seconds since the UTC and the local epoch."""
+        utc_timestamp = int(
+            (datetime.datetime.now(datetime.UTC) - utc_offset).total_seconds()
+        )
+        local_timestamp = int((datetime.datetime.now() - local_offset).total_seconds())
+        return cls(
+            utc_timestamp.to_bytes(4, "big") + local_timestamp.to_bytes(4, "big")
+        )
+
+
+def default_response(
+    command_id: int, status: foundation.Status = foundation.Status.SUCCESS
+) -> foundation.CommandSchema:
+    """Return the default response to a command the quirk handled without the device."""
+    return foundation.GENERAL_COMMANDS[
+        foundation.GeneralCommand.Default_Response
+    ].schema(command_id=command_id, status=status)
+
 
 class TuyaDPType(t.enum8):
     """DataPoint Type."""
@@ -471,31 +493,11 @@ class TuyaManufCluster(CustomCluster):
 
         assert self.set_time_local_offset is not None
 
-        payload = TuyaTimePayload()
-        utc_timestamp = int(
-            (datetime.datetime.now(datetime.UTC) - self.set_time_offset).total_seconds()
-        )
-        local_timestamp = int(
-            (datetime.datetime.now() - self.set_time_local_offset).total_seconds()
-        )
-        payload.extend(utc_timestamp.to_bytes(4, "big", signed=False))
-        payload.extend(local_timestamp.to_bytes(4, "big", signed=False))
+        payload = TuyaTimePayload.now(self.set_time_offset, self.set_time_local_offset)
 
         self.create_catching_task(
             super().command(TUYA_SET_TIME, payload, expect_reply=False)
         )
-
-    def _write_attr_records(self, attributes: dict) -> list[foundation.Attribute]:
-        """Convert attributes dict to list of Attribute records."""
-        records = []
-        for attr, value in attributes.items():
-            attr_def = self.find_attribute(attr)
-            record = foundation.Attribute(
-                attrid=attr_def.id, value=foundation.TypeValue()
-            )
-            record.value.value = attr_def.type(value)
-            records.append(record)
-        return records
 
 
 class TuyaManufClusterAttributes(TuyaManufCluster):
@@ -671,13 +673,9 @@ class TuyaOnOff(CustomCluster, OnOff):
                 TUYA_MCU_COMMAND,
                 cmd_payload,
             )
-            return foundation.GENERAL_COMMANDS[
-                foundation.GeneralCommand.Default_Response
-            ].schema(command_id=command_id, status=foundation.Status.SUCCESS)
+            return default_response(command_id)
 
-        return foundation.GENERAL_COMMANDS[
-            foundation.GeneralCommand.Default_Response
-        ].schema(command_id=command_id, status=foundation.Status.UNSUP_CLUSTER_COMMAND)
+        return default_response(command_id, foundation.Status.UNSUP_CLUSTER_COMMAND)
 
 
 class TuyaManufacturerClusterOnOff(TuyaManufCluster):
@@ -822,19 +820,13 @@ class TuyaThermostatCluster(LocalDataCluster, Thermostat):
         """Implement thermostat commands."""
 
         if command_id != 0x0000:
-            return foundation.GENERAL_COMMANDS[
-                foundation.GeneralCommand.Default_Response
-            ].schema(
-                command_id=command_id, status=foundation.Status.UNSUP_CLUSTER_COMMAND
-            )
+            return default_response(command_id, foundation.Status.UNSUP_CLUSTER_COMMAND)
 
         # setpoint_raise_lower, the arguments given positionally or as keywords
         params = dict(zip(("mode", "amount"), args)) | kwargs
         mode, offset = params["mode"], params["amount"]
         if mode not in (self.SetpointMode.Heat, self.SetpointMode.Both):
-            return foundation.GENERAL_COMMANDS[
-                foundation.GeneralCommand.Default_Response
-            ].schema(command_id=command_id, status=foundation.Status.INVALID_VALUE)
+            return default_response(command_id, foundation.Status.INVALID_VALUE)
 
         attrid = self.attributes_by_name["occupied_heating_setpoint"].id
 
@@ -842,18 +834,14 @@ class TuyaThermostatCluster(LocalDataCluster, Thermostat):
         try:
             current = success[attrid]
         except KeyError:
-            return foundation.GENERAL_COMMANDS[
-                foundation.GeneralCommand.Default_Response
-            ].schema(command_id=command_id, status=foundation.Status.FAILURE)
+            return default_response(command_id, foundation.Status.FAILURE)
 
         # offset is given in decidegrees, see Zigbee cluster specification
         (res,) = await self.write_attributes(
             {"occupied_heating_setpoint": current + offset * 10},
             manufacturer=manufacturer,
         )
-        return foundation.GENERAL_COMMANDS[
-            foundation.GeneralCommand.Default_Response
-        ].schema(command_id=command_id, status=res[0].status)
+        return default_response(command_id, res[0].status)
 
 
 class TuyaUserInterfaceCluster(LocalDataCluster, UserInterface):
