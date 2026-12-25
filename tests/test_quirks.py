@@ -1430,6 +1430,9 @@ async def test_custom_quirk_removed(
         zhaquirks.setup(custom_quirks_path=str(tmp_path))
         assert applied() == (type(raw_device).__name__,) * 2
     finally:
+        # Purge the custom quirk even if an assertion failed before it was removed
+        quirk_file.unlink(missing_ok=True)
+        zhaquirks.setup(custom_quirks_path=str(tmp_path))
         sys.modules.pop("removed_remote", None)
 
 
@@ -1465,6 +1468,8 @@ async def test_reset_timer_restarted(device_mock, cluster_cls, trigger) -> None:
 
         trigger(cluster)
 
+    # Each timer calls the method that turns the sensor off
+    assert [c.args[1] for c in loop.call_later.mock_calls] == [cluster._turn_off] * 2
     assert first_timer.cancel.call_count == 1
     assert cluster._timer_handle is not first_timer
     assert cluster._timer_handle.cancel.call_count == 0
@@ -1477,19 +1482,21 @@ async def test_group_bound_cluster(device_mock) -> None:
         """Test cluster."""
 
     cluster = TestCluster(device_mock.endpoints[1], is_server=False)
+    application = device_mock.application
     coordinator = mock.AsyncMock()
 
     with (
         mock.patch.object(
-            device_mock.application, "get_device", return_value=coordinator
-        ),
+            application, "get_device", return_value=coordinator
+        ) as get_device,
         mock.patch.object(device_mock.zdo, "Bind_req", mock.AsyncMock()) as bind_req,
     ):
         await cluster.bind()
 
-    assert coordinator.add_to_group.mock_calls == [mock.call(0x30, name=mock.ANY)]
-    (_, endpoint_id, cluster_id, destination), _ = bind_req.call_args
-    assert (endpoint_id, cluster_id) == (1, 0x0006)
+    get_device.assert_called_once_with(application.state.node_info.ieee)
+    coordinator.add_to_group.assert_awaited_once_with(0x30, name=mock.ANY)
+    (ieee, endpoint_id, cluster_id, destination), _ = bind_req.call_args
+    assert (ieee, endpoint_id, cluster_id) == (device_mock.ieee, 1, 0x0006)
     assert destination.addrmode == 1  # group
     assert destination.nwk == 0x30
 

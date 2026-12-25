@@ -9,13 +9,7 @@ from zigpy.zcl.clusters.closures import WindowCovering
 from tests.common import ClusterListener, wait_for_zigpy_tasks
 import zhaquirks
 from zhaquirks.device import CustomZigpyDevice
-from zhaquirks.tuya import (
-    ATTR_COVER_INVERTED,
-    ATTR_COVER_POSITION,
-    TuyaCommand,
-    TuyaData,
-    TuyaDatapointData,
-)
+from zhaquirks.tuya import TuyaCommand, TuyaData, TuyaDatapointData
 from zhaquirks.tuya.mcu import TuyaMCUCluster, TuyaWindowCovering
 from zhaquirks.tuya.ts0601_cover import (
     TuyaMoesCover0601,
@@ -318,14 +312,17 @@ async def test_v1_cover_position_direction(
     """Test v1 covers invert positions the same way when reading and writing them."""
     device = zigpy_device_from_quirk(quirk)
     cover = device.endpoints[1].window_covering
-    cover.cover_event(ATTR_COVER_INVERTED, motor_inverted)
+    tuya_cluster = device.endpoints[1].tuya_manufacturer
 
-    cover.cover_event(ATTR_COVER_POSITION, 30)
+    for frame in (
+        b"\x09\x01\x01\x00\x01\x06\x04\x00\x01" + bytes([motor_inverted]),  # DP 6, enum
+        b"\x09\x02\x01\x00\x02\x03\x02\x00\x04\x00\x00\x00\x1e",  # DP 3, value 30
+    ):
+        tuya_cluster.handle_message(*tuya_cluster.deserialize(frame))
+
     assert cover.get("current_position_lift_percentage") == (30 if inverted else 70)
 
-    with mock.patch.object(
-        device.endpoints[1].tuya_manufacturer, "command", mock.AsyncMock()
-    ) as command:
+    with mock.patch.object(tuya_cluster, "command", mock.AsyncMock()) as command:
         await cover.command(
             WindowCovering.ServerCommandDefs.go_to_lift_percentage.id, 30
         )

@@ -3569,7 +3569,7 @@ CUBE_AQGL01 = zhaquirks.xiaomi.aqara.cube_aqgl01.CubeAQGL01
     ("quirk", "value", "action", "args"),
     [
         (CUBE, 2, "wake", {}),
-        # The two cubes number their faces differently
+        # On the older cube, only faces 1 and 4 have the same number as in flips
         *(
             (quirk, base + offset, action, {"activated_face": face})
             for quirk, offsets in (
