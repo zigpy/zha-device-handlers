@@ -55,6 +55,11 @@ DANFOSS_MANUFACTURER_CODE = 0x1246
 
 ICON2_BASIC_CONTROLLER = "0x0210"
 ICON2_ADVANCED_CONTROLLER = "0x0211"
+# Model of the 24V room thermostats (with and without floor sensor). ZHA can keep
+# a room endpoint's model instead of the controller's (endpoint 232) when pairing.
+# The original Icon uses these thermostats too, but its zones work the same way.
+ROOM_THERMOSTAT_24V = "0x8020"
+ROOM_THERMOSTAT_24V_FLOOR_SENSOR = "0x8021"
 
 # Rooms are numbered from endpoint 1. Only configured rooms are present on the
 # device.
@@ -324,6 +329,8 @@ class DanfossIcon2DiagnosticCluster(RefreshingCluster, Diagnostic):
 builder = (
     QuirkBuilder(DANFOSS, ICON2_BASIC_CONTROLLER)
     .applies_to(DANFOSS, ICON2_ADVANCED_CONTROLLER)
+    .applies_to(DANFOSS, ROOM_THERMOSTAT_24V)
+    .applies_to(DANFOSS, ROOM_THERMOSTAT_24V_FLOOR_SENSOR)
     .friendly_name(manufacturer=DANFOSS, model="Icon2 main controller")
     # Only zone endpoints have a Thermostat cluster
     .replace_cluster_occurrences(
