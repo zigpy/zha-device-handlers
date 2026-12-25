@@ -40,7 +40,7 @@ class ThirdRealityDoorCluster(CustomCluster):
         unit=UnitOfTime.SECONDS,
         cluster_id=ThirdRealityDoorCluster.cluster_id,
         translation_key="open_delay_time",
-        fallback_name="Open Delay Time",
+        fallback_name="Open delay time",
     )
     .number(
         attribute_name=ThirdRealityDoorCluster.AttributeDefs.siren_zone_id.name,
