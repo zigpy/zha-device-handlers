@@ -313,7 +313,7 @@ class Data(t.List, item_type=t.uint8_t):
             7: t.int56s,
             8: t.int64s,
         }
-        return ints[self[0]].deserialize(bytes(reversed(self[1:])))[0]
+        return int(ints[self[0]].deserialize(bytes(reversed(self[1:])))[0])
 
     def __iter__(self):
         """Convert from a tuya data payload to a list typed value."""
@@ -1393,7 +1393,7 @@ class TuyaWindowCoverControl(LocalDataCluster, WindowCovering):
             self._attr_cache,
         )
 
-    def command(
+    async def command(
         self,
         command_id: foundation.GeneralCommand | int | t.uint8_t,
         *args,
@@ -1457,8 +1457,6 @@ class TuyaWindowCoverControl(LocalDataCluster, WindowCovering):
             tuya_payload.command_id = args[2]
             tuya_payload.function = args[3]
             tuya_payload.data = args[4]
-        else:
-            tuya_payload = None
         # Send the command
         if tuya_payload.command_id:
             _LOGGER.debug(
@@ -1473,12 +1471,17 @@ class TuyaWindowCoverControl(LocalDataCluster, WindowCovering):
                 tuya_payload.data,
             )
 
-            return self.endpoint.tuya_manufacturer.command(
+            return await self.endpoint.tuya_manufacturer.command(
                 TUYA_SET_DATA, tuya_payload, expect_reply=True
             )
         else:
             _LOGGER.debug("Unrecognised command: %x", command_id)
-            return foundation.Status.UNSUP_CLUSTER_COMMAND
+            return foundation.GENERAL_COMMANDS[
+                foundation.GeneralCommand.Default_Response
+            ].schema(
+                command_id=command_id,
+                status=foundation.Status.UNSUP_CLUSTER_COMMAND,
+            )
 
 
 class TuyaWindowCover(CustomDevice):
