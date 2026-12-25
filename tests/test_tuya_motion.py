@@ -207,7 +207,7 @@ async def test_tuya_motion_quirk_illum_tenths(
 
     assert len(illum_listener.attribute_updates) == 1
     assert illum_listener.attribute_updates[0][0] == zcl_illum_id
-    assert illum_listener.attribute_updates[0][1] == pytest.approx(exp_value, abs=1)
+    assert round(illum_listener.attribute_updates[0][1]) == exp_value
 
 
 @pytest.mark.asyncio
