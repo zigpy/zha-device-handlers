@@ -5,11 +5,7 @@ from zigpy.zcl import ClusterType
 
 from tests.common import ClusterListener
 import zhaquirks
-from zhaquirks.custom.zbee import (
-    RawBytes,
-    ZBee154PanelCluster,
-    ZBeePanelCluster,
-)
+from zhaquirks.custom.zbee import RawBytes, ZBee154PanelCluster, ZBeePanelCluster
 
 zhaquirks.setup()
 
