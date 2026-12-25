@@ -2,14 +2,24 @@
 
 import logging
 
-from zigpy.quirks import CustomCluster
 import zigpy.types as t
-from zigpy.zcl import foundation
+from zigpy.zcl import ClusterType, foundation
 from zigpy.zcl.clusters.general import Basic, PowerConfiguration, Scenes
 from zigpy.zcl.foundation import BaseCommandDefs
 
 from zhaquirks import EventableCluster
-from zhaquirks.const import BatterySize
+from zhaquirks.builder import ButtonEvent, ButtonEventMetadata, ButtonEventType
+from zhaquirks.clusters import CustomCluster
+from zhaquirks.const import (
+    COMMAND,
+    COMMAND_M_MULTI_PRESS_COMPLETE,
+    ENDPOINT_ID,
+    LONG_PRESS,
+    LONG_RELEASE,
+    PARAMS,
+    SHORT_PRESS,
+    BatterySize,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -131,6 +141,49 @@ class ShortcutV2Cluster(EventableCluster):
         )
 
 
+def shortcut_v2_button_event_entity(
+    button: str, endpoint_id: int, number: int
+) -> ButtonEventMetadata:
+    """Return the button event entity of a dot button sending Shortcut V2 commands.
+
+    The button sends an initial_press for the first press only, then a
+    short_release once no second press followed, a multi_press_complete counting
+    two presses for a double press, or a long_press and a long_release.
+    """
+    return ButtonEventMetadata(
+        events=[
+            ButtonEvent(
+                event_type=ButtonEventType.SINGLE_PRESS, trigger=(SHORT_PRESS, button)
+            ),
+            # The double press trigger fires for any count, but IKEA sends two
+            ButtonEvent(
+                event_type=ButtonEventType.MULTI_PRESS,
+                event_data={
+                    COMMAND: COMMAND_M_MULTI_PRESS_COMPLETE,
+                    ENDPOINT_ID: endpoint_id,
+                    PARAMS: {"total_number_of_presses_counted": 2},
+                },
+                press_count=2,
+            ),
+            ButtonEvent(
+                event_type=ButtonEventType.LONG_PRESS_START,
+                trigger=(LONG_PRESS, button),
+            ),
+            ButtonEvent(
+                event_type=ButtonEventType.LONG_PRESS_END,
+                trigger=(LONG_RELEASE, button),
+            ),
+        ],
+        cluster_id=IKEA_MATTER_SWITCH_CLUSTER_ID,
+        cluster_type=ClusterType.Client,
+        endpoint_id=endpoint_id,
+        unique_id_suffix=f"button_{number}",
+        translation_key="button_numbered",
+        translation_placeholders={"number": str(number)},
+        fallback_name=f"Button {number}",
+    )
+
+
 # ZCL compliant IKEA power configuration clusters:
 class PowerConfig1AAACluster(CustomCluster, PowerConfiguration):
     """Updating power attributes: 2 AAA."""
@@ -236,11 +289,12 @@ class DoublingPowerConfigClusterIKEA(CustomCluster, PowerConfiguration):
         await self.endpoint.basic.read_attributes([Basic.AttributeDefs.sw_build_id.id])
 
         # check if sw_build_id was read successfully and old firmware is installed
-        # if so, update cache with reported battery percentage (doubled)
+        # if so, update cache with reported battery percentage again,
+        # _update_attribute doubles it now that the firmware is known to be old
         if not self._is_firmware_new():
             self._update_attribute(
                 PowerConfiguration.AttributeDefs.battery_percentage_remaining.id,
-                reported_battery_pct * 2,
+                reported_battery_pct,
             )
 
     def _update_attribute(self, attrid, value):

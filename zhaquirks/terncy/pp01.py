@@ -1,7 +1,6 @@
 """Device handler for Terncy awareness switch."""
 
 from zigpy.profiles import zha
-from zigpy.quirks import CustomDevice
 from zigpy.zcl.clusters.general import (
     Basic,
     Identify,
@@ -24,7 +23,9 @@ from zhaquirks.const import (
     OUTPUT_CLUSTERS,
     PROFILE_ID,
 )
+from zhaquirks.legacy import CustomDevice
 from zhaquirks.terncy import (
+    BUTTON_EVENT_ENTITIES,
     BUTTON_TRIGGERS,
     IlluminanceMeasurementCluster,
     MotionClusterLeft,
@@ -100,3 +101,5 @@ class TerncyAwarenessSwitch(CustomDevice):
     }
 
     device_automation_triggers = BUTTON_TRIGGERS
+
+    button_event_entities = BUTTON_EVENT_ENTITIES
