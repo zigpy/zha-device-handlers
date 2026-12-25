@@ -56,6 +56,7 @@ from zhaquirks.const import (
     PROFILE_ID,
     SKIP_CONFIGURATION,
 )
+from zhaquirks.device import CustomZigpyDevice
 import zhaquirks.innr.innr_sp120_plug
 import zhaquirks.konke
 import zhaquirks.legacy as zq
@@ -1390,3 +1391,200 @@ async def test_custom_cluster_constant_attributes_not_cached(
             await cluster.read_attributes([constant_attr, unknown_attr])
 
         assert read_mock.call_count == 0
+
+
+async def test_custom_quirk_removed(
+    zigpy_device_from_quirk: CustomDevice, tmp_path: Path
+) -> None:
+    """Ensure a custom quirk that was removed no longer applies after a reload."""
+    raw_device = zigpy_device_from_quirk(
+        zhaquirks.bosch.motion.ISWZPR1WP13, apply_quirk=False
+    )
+    raw_device.manufacturer = "custom"
+    raw_device.model = "RemovedRemote"
+    raw_device.endpoints = {0: raw_device.endpoints[0]}
+    endpoint = raw_device.add_endpoint(1)
+    endpoint.profile_id = zigpy.profiles.zha.PROFILE_ID
+    endpoint.device_type = zigpy.profiles.zha.DeviceType.NON_COLOR_CONTROLLER
+    endpoint.add_input_cluster(zcl.clusters.general.Basic.cluster_id)
+    endpoint.add_output_cluster(zcl.clusters.general.OnOff.cluster_id)
+
+    quirk_file = tmp_path / "removed_remote.py"
+    quirk_file.write_text(
+        CUSTOM_V1_QUIRK.replace("__NAME__", "RemovedRemote").replace(
+            "__MODEL_INFO__", '("custom", "RemovedRemote")'
+        )
+    )
+
+    def applied() -> tuple[str, str]:
+        return (
+            type(zq.get_device(raw_device)).__name__,
+            type(zhaquirks.ZHA_DEVICE_REGISTRY.resolve(raw_device)).__name__,
+        )
+
+    try:
+        zhaquirks.setup(custom_quirks_path=str(tmp_path))
+        assert applied() == ("RemovedRemote", "RemovedRemote")
+
+        quirk_file.unlink()
+        zhaquirks.setup(custom_quirks_path=str(tmp_path))
+        assert applied() == (type(raw_device).__name__,) * 2
+    finally:
+        # Purge the custom quirk even if an assertion failed before it was removed
+        quirk_file.unlink(missing_ok=True)
+        zhaquirks.setup(custom_quirks_path=str(tmp_path))
+        sys.modules.pop("removed_remote", None)
+
+
+@pytest.mark.parametrize(
+    ("cluster_cls", "trigger"),
+    [
+        (
+            zhaquirks.MotionWithReset,
+            lambda cluster: cluster.handle_cluster_request(
+                foundation.ZCLHeader.cluster(1, const.ZONE_STATUS_CHANGE_COMMAND),
+                [zcl.clusters.security.IasZone.ZoneStatus.Alarm_2],
+            ),
+        ),
+        (zhaquirks.MotionOnEvent, lambda cluster: cluster.motion_event()),
+        (zhaquirks.OccupancyOnEvent, lambda cluster: cluster.occupancy_event()),
+        (
+            zhaquirks.OccupancyWithReset,
+            lambda cluster: cluster.update_attribute(const.OCCUPANCY_STATE, 1),
+        ),
+    ],
+)
+async def test_reset_timer_restarted(device_mock, cluster_cls, trigger) -> None:
+    """Ensure another event restarts the reset timer, so only the last one resets."""
+    device_mock.motion_bus = zhaquirks.Bus()
+    device_mock.occupancy_bus = zhaquirks.Bus()
+    cluster = cluster_cls(device_mock.endpoints[1], is_server=True)
+
+    with mock.patch.object(cluster, "_loop") as loop:
+        loop.call_later.side_effect = lambda *args: mock.Mock()
+        trigger(cluster)
+        first_timer = cluster._timer_handle
+        assert first_timer.cancel.call_count == 0
+
+        trigger(cluster)
+
+    # Each timer calls the method that turns the sensor off
+    assert [c.args[1] for c in loop.call_later.mock_calls] == [cluster._turn_off] * 2
+    assert first_timer.cancel.call_count == 1
+    assert cluster._timer_handle is not first_timer
+    assert cluster._timer_handle.cancel.call_count == 0
+
+
+async def test_group_bound_cluster(device_mock) -> None:
+    """Ensure binding adds the coordinator to the group and binds to the group."""
+
+    class TestCluster(zhaquirks.GroupBoundCluster, zcl.clusters.general.OnOff):
+        """Test cluster."""
+
+    cluster = TestCluster(device_mock.endpoints[1], is_server=False)
+    application = device_mock.application
+    coordinator = mock.AsyncMock()
+
+    with (
+        mock.patch.object(
+            application, "get_device", return_value=coordinator
+        ) as get_device,
+        mock.patch.object(device_mock.zdo, "Bind_req", mock.AsyncMock()) as bind_req,
+    ):
+        await cluster.bind()
+
+    get_device.assert_called_once_with(application.state.node_info.ieee)
+    coordinator.add_to_group.assert_awaited_once_with(0x30, name=mock.ANY)
+    (ieee, endpoint_id, cluster_id, destination), _ = bind_req.call_args
+    assert (ieee, endpoint_id, cluster_id) == (device_mock.ieee, 1, 0x0006)
+    assert destination.addrmode == 1  # group
+    assert destination.nwk == 0x30
+
+
+@pytest.mark.parametrize("voltage", [0, 0xFF])
+async def test_power_configuration_invalid_voltage(device_mock, voltage: int) -> None:
+    """Ensure an invalid battery voltage does not change the battery percentage."""
+    cluster = zhaquirks.PowerConfigurationCluster(
+        device_mock.endpoints[1], is_server=True
+    )
+    voltage_id = cluster.AttributeDefs.battery_voltage.id
+
+    cluster.update_attribute(voltage_id, 22)
+    percentage = cluster.get("battery_percentage_remaining")
+    assert 0 < percentage < 200
+
+    cluster.update_attribute(voltage_id, voltage)
+    assert cluster.get("battery_percentage_remaining") == percentage
+
+
+async def test_level_control_move_direction_reset(device_mock) -> None:
+    """Ensure a stop is only attributed to the move right before it."""
+    cluster = zhaquirks.LevelControlWithMoveDirection(
+        device_mock.endpoints[1], is_server=False
+    )
+    listener = mock.Mock()
+    cluster.add_listener(listener)
+    commands = cluster.ServerCommandDefs
+
+    cluster.handle_cluster_request(
+        foundation.ZCLHeader.cluster(1, commands.move.id), [0, 83]
+    )
+    for tsn in (2, 3):
+        cluster.handle_cluster_request(
+            foundation.ZCLHeader.cluster(tsn, commands.stop.id), []
+        )
+
+    assert listener.zha_send_event.mock_calls == [
+        mock.call(const.COMMAND_MOVE_UP_RELEASE, [])
+    ]
+
+
+SIGNATURE_ENDPOINT = {
+    PROFILE_ID: 0x0104,
+    DEVICE_TYPE: 0x0051,
+    INPUT_CLUSTERS: [0x0000, 0xEF00],
+    OUTPUT_CLUSTERS: [0x000A, 0x0019],
+}
+
+
+@pytest.mark.parametrize(
+    ("endpoints", "expected"),
+    [
+        ({1: SIGNATURE_ENDPOINT}, True),
+        ({1: SIGNATURE_ENDPOINT, 2: SIGNATURE_ENDPOINT}, False),
+        ({1: {**SIGNATURE_ENDPOINT, PROFILE_ID: 0xC05E}}, False),
+        ({1: {**SIGNATURE_ENDPOINT, DEVICE_TYPE: 0x0100}}, False),
+        ({1: {**SIGNATURE_ENDPOINT, INPUT_CLUSTERS: [0x0000]}}, False),
+        ({1: {**SIGNATURE_ENDPOINT, OUTPUT_CLUSTERS: [0x0019]}}, False),
+    ],
+)
+async def test_signature_matches_each_part(
+    device_mock, endpoints: dict, expected: bool
+) -> None:
+    """Ensure a difference in any one part of the signature prevents a match."""
+    assert zq.signature_matches({ENDPOINTS: endpoints})(device_mock) is expected
+
+
+async def test_signature_matches_extra_endpoint(device_mock) -> None:
+    """Ensure a device with more endpoints than the signature does not match."""
+    device_mock.add_endpoint(2)
+
+    assert (
+        zq.signature_matches({ENDPOINTS: {1: SIGNATURE_ENDPOINT}})(device_mock) is False
+    )
+
+
+async def test_quirked_device_keeps_state(device_mock) -> None:
+    """Ensure a quirked device keeps the state of the device it replaces."""
+    device_mock.original_signature = {"manufacturer": "manufacturer"}
+    device_mock.last_seen = 1700000000.0
+    device_mock.relays = [t.NWK(0x1234)]
+    device_mock.lqi = 123
+    device_mock.rssi = -45
+
+    device = CustomZigpyDevice(
+        device_mock.application, device_mock.ieee, device_mock.nwk, device_mock
+    )
+
+    for name in ("last_seen", "relays", "lqi", "rssi", "original_signature"):
+        assert getattr(device, name) == getattr(device_mock, name)

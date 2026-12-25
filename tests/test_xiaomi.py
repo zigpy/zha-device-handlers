@@ -72,6 +72,7 @@ from zhaquirks.xiaomi import (
     XIAOMI_AQARA_ATTRIBUTE_E1,
     XIAOMI_NODE_DESC,
     BasicCluster,
+    PressureMeasurementCluster,
     RelativeHumidityCluster,
     TemperatureMeasurementCluster,
     XiaomiAqaraE1Cluster,
@@ -80,6 +81,7 @@ from zhaquirks.xiaomi import (
     XiaomiQuickInitDevice,
     handle_quick_init,
 )
+import zhaquirks.xiaomi.aqara.ctrl_ln
 import zhaquirks.xiaomi.aqara.cube
 import zhaquirks.xiaomi.aqara.cube_aqgl01
 import zhaquirks.xiaomi.aqara.driver_curtain_e1
@@ -3559,6 +3561,87 @@ async def test_aqara_t1_mini_switch_event_mode_write_failure(zigpy_device_from_q
         await device.apply_custom_configuration()
 
 
+CUBE = zhaquirks.xiaomi.aqara.cube.Cube
+CUBE_AQGL01 = zhaquirks.xiaomi.aqara.cube_aqgl01.CubeAQGL01
+
+
+@pytest.mark.parametrize(
+    ("quirk", "value", "action", "args"),
+    [
+        (CUBE, 2, "wake", {}),
+        # On the older cube, only faces 1 and 4 have the same number as in flips
+        *(
+            (quirk, base + offset, action, {"activated_face": face})
+            for quirk, offsets in (
+                (CUBE, (0, 4, 5, 3, 1, 2)),
+                (CUBE_AQGL01, (0, 1, 2, 3, 4, 5)),
+            )
+            for base, action in ((256, "slide"), (512, "knock"))
+            for face, offset in enumerate(offsets, start=1)
+        ),
+        *(
+            (quirk, value, action, args)
+            for quirk in (CUBE, CUBE_AQGL01)
+            for value, action, args in (
+                (0, "shake", {}),
+                (3, "drop", {}),
+                # 0b01fffttt: 90 degrees from face f to face t, zero-based
+                *(
+                    (
+                        value,
+                        "flip",
+                        {
+                            "flip_degrees": 90,
+                            "deactivated_face": f,
+                            "activated_face": t,
+                        },
+                    )
+                    for value, f, t in (
+                        (0b01_000_001, 1, 2),
+                        (0b01_010_101, 3, 6),
+                        (0b01_101_100, 6, 5),
+                    )
+                ),
+                # 0b10000ttt: 180 degrees to face t
+                *(
+                    (value, "flip", {"flip_degrees": 180, "activated_face": t})
+                    for value, t in ((0b10_000_000, 1), (0b10_000_101, 6))
+                ),
+            )
+        ),
+    ],
+)
+def test_aqara_cube_actions(zigpy_device_from_quirk, quirk, value, action, args):
+    """Test that the movements of the Aqara cubes send their events."""
+    cluster = zigpy_device_from_quirk(quirk).endpoints[2].multistate_input
+    listener = mock.MagicMock()
+    cluster.add_listener(listener)
+
+    cluster.update_attribute(MultistateInput.AttributeDefs.present_value.id, value)
+
+    ((event, event_args),) = (c.args for c in listener.zha_send_event.mock_calls)
+    event_args.pop("description", None)
+    assert event == action
+    assert event_args == {"value": value, **args}
+
+
+@pytest.mark.parametrize("quirk", [CUBE, CUBE_AQGL01])
+@pytest.mark.parametrize(
+    ("degrees", "action"), [(90.5, "rotate_right"), (-45.0, "rotate_left")]
+)
+def test_aqara_cube_rotation(zigpy_device_from_quirk, quirk, degrees, action):
+    """Test that rotating the Aqara cubes sends an event with the angle."""
+    cluster = zigpy_device_from_quirk(quirk).endpoints[3].analog_input
+    listener = mock.MagicMock()
+    cluster.add_listener(listener)
+
+    cluster.update_attribute(AnalogInput.AttributeDefs.present_value.id, degrees)
+
+    assert listener.zha_send_event.mock_calls == [
+        mock.call(action, {"relative_degrees": degrees})
+    ]
+
+
 @pytest.mark.parametrize(
     "present_value, command",
     [(0, "hold"), (1, "single"), (2, "double"), (255, "release")],
@@ -3593,3 +3676,49 @@ async def test_aqara_t1_mini_switch_press_events(
     assert listener.zha_send_event.mock_calls == [
         mock.call(command, {VALUE: present_value})
     ]
+
+
+@pytest.mark.parametrize("command_id", (0, 1, 2))
+async def test_xiaomi_wall_switch_command(zigpy_device_from_quirk, command_id):
+    """Test wall switch commands are sent as raw frames from endpoint 1."""
+    device = zigpy_device_from_quirk(zhaquirks.xiaomi.aqara.ctrl_ln.CtrlLn)
+    cluster = device.endpoints[2].on_off
+
+    with mock.patch.object(device, "request", mock.AsyncMock()) as request:
+        await cluster.command(command_id, tsn=0x42)
+
+    assert request.mock_calls == [
+        mock.call(
+            zha.PROFILE_ID,
+            6,
+            1,
+            2,
+            0x42,
+            bytes([1, 0x42, command_id]),
+            expect_reply=True,
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("cluster_cls", "valid", "invalid"),
+    (
+        (TemperatureMeasurementCluster, (-6000, 6000), (-6001, 6001)),
+        (PressureMeasurementCluster, (0, 1100), (-1, 1101)),
+    ),
+)
+async def test_xiaomi_unreasonable_values_dropped(
+    zigpy_device_mock, cluster_cls, valid, invalid
+):
+    """Test values outside a sensor's range don't replace the last valid one."""
+    endpoint = zigpy_device_mock().add_endpoint(1)
+    cluster = cluster_cls(endpoint, is_server=True)
+    measured_value = cluster.AttributeDefs.measured_value.id
+
+    for value in valid:
+        cluster.update_attribute(measured_value, value)
+        assert cluster.get(measured_value) == value
+
+        for invalid_value in invalid:
+            cluster.update_attribute(measured_value, invalid_value)
+            assert cluster.get(measured_value) == value

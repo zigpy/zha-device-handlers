@@ -2355,3 +2355,18 @@ async def test_zonnsmart_writes_go_to_own_device(zigpy_device_from_quirk, quirk)
         ]
         m1.assert_called_once()
         m2.assert_not_called()
+
+
+async def test_smart_remote_duplicate_frame(zigpy_device_from_quirk):
+    """Test a repeated frame of a scene remote fires its press only once."""
+    device = zigpy_device_from_quirk(zhaquirks.tuya.ts0044.TuyaSmartRemote0044TI)
+    cluster = device.endpoints[1].TS004X_cluster
+    listener = mock.Mock()
+    cluster.add_listener(listener)
+    cluster.send_default_rsp = mock.Mock()
+
+    for tsn in (1, 1, 2):
+        hdr = foundation.ZCLHeader.cluster(tsn, 0xFD)
+        cluster.handle_cluster_request(hdr, [0])
+
+    assert listener.zha_send_event.call_count == 2
