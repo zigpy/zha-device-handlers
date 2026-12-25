@@ -28,6 +28,12 @@ class ThirdRealityWaterLeakCluster(CustomCluster):
             type=t.uint8_t,
             is_manufacturer_specific=True,
         )
+        siren_zone_id: Final = ZCLAttributeDef(
+            id=0x0004,
+            type=t.uint8_t,
+            access="rwp",
+            manufacturer_code=None,
+        )
 
 
 (
@@ -47,6 +53,14 @@ class ThirdRealityWaterLeakCluster(CustomCluster):
         cluster_id=ThirdRealityWaterLeakCluster.cluster_id,
         translation_key="siren_time",
         fallback_name="Siren time",
+    )
+    .number(
+        attribute_name=ThirdRealityWaterLeakCluster.AttributeDefs.siren_zone_id.name,
+        cluster_id=ThirdRealityWaterLeakCluster.cluster_id,
+        min_value=0,
+        max_value=255,
+        translation_key="siren_zone_id",
+        fallback_name="Siren zone ID",
     )
     .add_to_registry()
 )
