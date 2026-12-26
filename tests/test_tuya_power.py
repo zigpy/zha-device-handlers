@@ -1,5 +1,8 @@
 """Tests for Tuya quirks."""
 
+import asyncio
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 from zigpy.zcl import foundation
 
@@ -148,3 +151,232 @@ async def test_tongou_frequency_and_power_factor(
     assert cluster.get("ac_frequency_divisor") == 100
     assert cluster.get("ac_voltage_divisor") == 10
     assert cluster.get("ac_current_divisor") == 1000
+
+
+TONGOU_MODELS = ("_TZE284_pglpvdar", "_TZE284_4hdbt6rn")
+
+
+@pytest.fixture(params=TONGOU_MODELS)
+def tongou_meter(zigpy_device_from_v2_quirk, request):
+    """Build the meter with its ZHA device factory and a simulated gateway."""
+    meter = zigpy_device_from_v2_quirk(request.param, "TS0601")
+    meter.endpoints[1].profile_id = 0x0104
+    meter.endpoints[1].device_type = 0x0051
+    gateway = MagicMock()
+    gateway.async_create_background_task.side_effect = lambda coro, **kw: (
+        asyncio.create_task(coro)
+    )
+    return meter._quirk_registry_entry.zha_device_factory(meter, gateway)
+
+
+def report(meter, payload):
+    """Pass a simulated data report through Tuya deserialization."""
+    mcu = meter.device.endpoints[1].tuya_manufacturer
+    _, data = mcu.deserialize(bytes.fromhex("09 31 02 00 d3 " + payload))
+    assert mcu.handle_get_data(data.data) == foundation.Status.SUCCESS
+
+
+async def test_tongou_alarms(tongou_meter):
+    """Retain switch entities, but send enum DPs for all six alarms."""
+    mcu = tongou_meter.device.endpoints[1].tuya_manufacturer
+    alarms = {
+        101: "balance_alarm",
+        102: "overvoltage_alarm",
+        103: "undervoltage_alarm",
+        104: "overcurrent_alarm",
+        105: "overpower_alarm",
+        107: "temperature_alarm",
+    }
+    report(tongou_meter, " ".join(f"{dp:02x} 04 00 01 01" for dp in alarms))
+    entities = {
+        getattr(e, "_attribute_name", None): e for e in tongou_meter.discover_entities()
+    }
+    with patch.object(mcu, "command", new_callable=AsyncMock) as command:
+        for dp, name in alarms.items():
+            switch = entities[name]
+            assert switch.is_on
+            for value, toggle in (
+                (0, switch.async_turn_off),
+                (1, switch.async_turn_on),
+            ):
+                await toggle()
+                await asyncio.sleep(0)
+                command.assert_awaited_once()
+                assert command.await_args.args[1].serialize()[2:] == bytes(
+                    [dp, 4, 0, 1, value]
+                )
+                assert switch.is_on == bool(value)
+                command.reset_mock()
+        await mcu.write_attributes({"prepayment_switch": 1})
+        await asyncio.sleep(0)
+        assert command.await_args.args[1].serialize()[2:] == bytes([11, 1, 0, 1, 1])
+
+
+async def test_tongou_measurements(tongou_meter):
+    """Check a loaded meter and synthetic high bytes after a local read."""
+    report(
+        tongou_meter,
+        "06 00 00 08 08 f2 00 00 c3 00 00 2b 83 02 00 04 00 00 01 0e 01 02 00 04 00 00 00 01",
+    )
+    entities = {
+        getattr(e, "_attribute_name", None): e for e in tongou_meter.discover_entities()
+    }
+    assert entities["temperature"].entity_category == "diagnostic"
+    assert entities["temperature"].native_value == 27
+    assert entities["energy"].native_value == 0.01
+    assert entities["rms_voltage"].native_value == 229
+    assert entities["rms_current"].native_value == 0.195
+    assert entities["active_power"].native_value == 43
+    report(tongou_meter, "06 00 00 08 08 f2 01 00 03 01 00 09")
+    cluster = tongou_meter.device.endpoints[1].electrical_measurement
+    values, errors = await cluster.read_attributes(
+        ["rms_current", "active_power"], allow_cache=False
+    )
+    assert not errors
+    assert values == {"rms_current": 65539, "active_power": 65545}
+    report(tongou_meter, "06 00 00 03 01 02 03")
+    assert cluster.get("rms_voltage") == 2290
+    assert cluster.get("active_power") == 65545
+
+
+async def test_tongou_watchdog(tongou_meter):
+    """Test local controls, timing, duplicate initialization and the wire format."""
+    ep = tongou_meter.device.endpoints[1]
+    settings = ep.tongou_keep_alive
+    await tongou_meter.async_initialize(from_cache=True)
+    entities = {
+        getattr(e, "_attribute_name", None): e
+        for e in tongou_meter.platform_entities.values()
+    }
+    switch = entities["keep_alive"]
+    interval = entities["keep_alive_interval"]
+    assert not switch.is_on
+    assert interval.native_value == 20
+    assert settings._timer is None
+    with patch.object(
+        ep.tuya_manufacturer, "command", new_callable=AsyncMock
+    ) as command:
+        await switch.async_turn_on()
+        first = settings._timer
+        loop = asyncio.get_running_loop()
+        assert first.when() - loop.time() == pytest.approx(30, abs=1)
+        await interval.async_set_native_value(15)
+        assert settings._timer is first
+        await interval.async_set_native_value(20)
+        await tongou_meter.async_initialize()
+        assert settings._timer is first
+        assert settings.WAKE_DELAY == 2
+        first.cancel()
+        with patch.object(settings, "WAKE_DELAY", 0):
+            settings._tick()
+            task = settings._wake_task
+            assert settings._timer.when() - loop.time() == pytest.approx(1200, abs=1)
+            settings._timer.cancel()
+            settings._tick()
+            assert settings._wake_task is task
+            await task
+        assert [c.args[1].serialize()[2:] for c in command.await_args_list] == [
+            bytes([109, 4, 0, 1, 1]),
+            bytes([109, 4, 0, 1, 0]),
+        ]
+        assert all(
+            c.args[0] == ep.tuya_manufacturer.mcu_write_command
+            and not c.kwargs["expect_reply"]
+            for c in command.await_args_list
+        )
+        previous = settings._timer
+        await interval.async_set_native_value(5)
+        assert previous.cancelled()
+        assert settings._timer.when() - loop.time() == pytest.approx(300, abs=1)
+        for invalid in (0, 4, 30, 120):
+            result = await settings.write_attributes({"keep_alive_interval": invalid})
+            assert result[0][0].status == foundation.Status.INVALID_VALUE
+            assert interval.native_value == 5
+        await switch.async_turn_off()
+        assert settings._timer is None
+        assert command.await_count == 2
+    await tongou_meter.on_remove()
+
+
+async def test_tongou_watchdog_reload(tongou_meter):
+    """Restore cached settings and finish the pair even on errors and removal."""
+    ep = tongou_meter.device.endpoints[1]
+    settings = ep.tongou_keep_alive
+    await settings.write_attributes({"keep_alive": 1, "keep_alive_interval": 29})
+    assert not settings._timer
+    await tongou_meter.async_initialize(from_cache=True)
+    assert settings._timer is not None
+    settings._timer.cancel()
+    with (
+        patch.object(
+            ep.tuya_manufacturer, "command", new_callable=AsyncMock
+        ) as command,
+        patch.object(settings, "WAKE_DELAY", 0),
+    ):
+        command.side_effect = [TimeoutError(), TimeoutError(), None]
+        settings._tick()
+        timer = settings._timer
+        assert timer.when() - asyncio.get_running_loop().time() == pytest.approx(
+            1740, abs=1
+        )
+        await tongou_meter.on_remove()
+        assert timer.cancelled()
+        assert settings._timer is None
+        assert settings._wake_task.done()
+        assert [c.args[1].serialize()[-1] for c in command.await_args_list] == [1, 0, 0]
+
+
+async def test_tongou_configuration(tongou_meter):
+    """Keep the settings query and preserve frequency after explicit refresh."""
+    ep = tongou_meter.device.endpoints[1]
+    with (
+        patch.object(ep.basic, "read_attributes", new_callable=AsyncMock),
+        patch.object(
+            ep.tuya_manufacturer, "command", new_callable=AsyncMock
+        ) as command,
+    ):
+        await tongou_meter.device.apply_custom_configuration()
+        command.assert_awaited_once_with(zhaquirks.tuya.TUYA_QUERY_DATA)
+    report(tongou_meter, "20 02 00 04 00 00 13 8a 32 02 00 04 00 00 00 60")
+    sensors = [
+        e
+        for e in tongou_meter.discover_entities()
+        if getattr(e, "_attribute_name", None) in ("ac_frequency", "power_factor")
+    ]
+    assert len(sensors) == 2
+    for sensor in sensors:
+        await sensor.async_update()
+        assert (
+            sensor.native_value
+            == {"ac_frequency": 50.02, "power_factor": 96}[sensor._attribute_name]
+        )
+
+
+async def test_tongou_watchdog_frames(tongou_meter):
+    """Exercise the scheduler and the entire ZCL frame encoder up to the radio."""
+    ep = tongou_meter.device.endpoints[1]
+    settings = ep.tongou_keep_alive
+    sent = []
+    first = asyncio.Event()
+
+    async def capture(**kwargs):
+        assert kwargs["cluster"] == 0xEF00
+        assert kwargs["command_id"] == 0
+        sent.append(kwargs["data"][-5:])
+        first.set()
+
+    with (
+        patch.object(ep, "request", side_effect=capture),
+        patch.object(settings, "START_DELAY", 0),
+        patch.object(settings, "WAKE_DELAY", 0),
+    ):
+        await tongou_meter.async_initialize(from_cache=True)
+        await settings.write_attributes({"keep_alive": True})
+        await asyncio.wait_for(first.wait(), timeout=2)
+        await settings.write_attributes({"keep_alive": False})
+        await tongou_meter.on_remove()
+        assert sent == [
+            bytes.fromhex("6d 04 00 01 01"),
+            bytes.fromhex("6d 04 00 01 00"),
+        ]
+        assert settings._timer is None
