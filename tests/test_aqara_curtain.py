@@ -18,6 +18,7 @@ from zhaquirks.xiaomi import LUMI
 from zhaquirks.xiaomi.aqara.curtain import (
     LIFT,
     MOTOR_STATE,
+    CurtainBasic,
     Motor,
     MotorState,
     has_curtain_clusters,
@@ -113,7 +114,7 @@ async def test_motion(curtain):
         return {"present_value": 55}, {}
 
     curtain.analog_output.read_attributes = AsyncMock(side_effect=read)
-    basic.POLL_SECONDS = 0.01
+    basic.FIRST_POLL_SECONDS = 0.01
     basic.update_attribute(MOTOR_STATE, 1)
     report(basic, "18 01 0a 04 04 20 ff")
     assert motor.get("motor_state") is None
@@ -141,7 +142,7 @@ async def test_lost_stop(curtain):
     report(curtain.basic, "18 01 0a 04 04 20 01")
     await wait_for_zigpy_tasks()
     curtain.analog_output.read_attributes.assert_not_awaited()
-    assert curtain.curtain_motor.get("motor_running")
+    assert curtain.curtain_motor.get("motor_state") is None
 
 
 @pytest.mark.parametrize(
@@ -195,3 +196,243 @@ async def test_two_motors(curtain, zigpy_device_from_v2_quirk):
     await wait_for_zigpy_tasks()
     for ep in (curtain, other):
         ep.analog_output.read_attributes.assert_awaited_once()
+
+
+async def test_setpoint_echo_during_close():
+    """Replay 100 -> target echo 65 -> 90 -> 73 -> stop at 65."""
+    async with zha_gateway() as gateway:
+        device = await join_device_from_diagnostics(
+            gateway, "lumi-curtain-0x00000020.json", DEVICE_REGISTRY
+        )
+        ep = device.device.endpoints[1]
+        cover = next(
+            e for (p, _), e in device.platform_entities.items() if p == Platform.COVER
+        )
+        ao = ep.analog_output
+        report(ao, "18 01 0a 55 00 39 00 00 c8 42")
+        ao.write_attributes = AsyncMock(
+            return_value=[
+                [
+                    foundation.WriteAttributesStatusRecord(
+                        status=foundation.Status.SUCCESS
+                    )
+                ]
+            ]
+        )
+        await cover.async_set_cover_position(65)
+        report(ep.basic, "18 01 0a 04 04 20 02")
+        for sample, expected in (
+            ("82", 100),
+            ("82", 100),
+            ("b4", 90),
+            ("82", 90),
+            ("92", 73),
+        ):
+            report(ao, f"18 01 0a 55 00 39 00 00 {sample} 42")
+            assert cover.current_cover_position == expected
+            assert cover.is_closing and not cover.is_opening
+            assert cover.state.is_closing
+        ao.read_attributes = AsyncMock(return_value=({"present_value": 65}, {}))
+        report(ep.basic, "18 01 0a 04 04 20 00")
+        report(ao, "18 01 0a 55 00 39 00 00 82 42")
+        await wait_for_zigpy_tasks()
+        assert cover.current_cover_position == 65
+        assert not cover.is_closing and not cover.is_opening and not cover.is_closed
+
+
+def startup_reply(value):
+    """Build a Basic status response."""
+    return [
+        [
+            foundation.ReadAttributeRecord(
+                MOTOR_STATE,
+                foundation.Status.SUCCESS,
+                foundation.TypeValue(type=0x20, value=value),
+            )
+        ]
+    ]
+
+
+@pytest.mark.parametrize("value", [0, 1, 2])
+async def test_startup_basic(curtain, value):
+    """Direct reads restore stopped or active motion without control writes."""
+    b = curtain.basic
+    b.START_DELAY = 0
+    b.read_attributes_raw = AsyncMock(return_value=startup_reply(value))
+    curtain.analog_output.read_attributes = AsyncMock(
+        return_value=({"present_value": 0}, {})
+    )
+    await b.initialize_motor()
+    assert curtain.curtain_motor.get("motor_state") == value
+    assert bool(curtain.curtain_motor.get("motor_running")) == bool(value)
+    report(b, "18 01 0a 04 04 20 00")
+    await wait_for_zigpy_tasks()
+
+
+@pytest.mark.parametrize(
+    ("positions", "expected"),
+    [
+        ([0, 0, 0], 0),
+        ([65, 65, 65], 0),
+        ([100, 100, 100], 0),
+        ([65, 48, 35, 35, 35], 0),
+        ([5, 12, 22, 22, 22], 0),
+        ([255, 255, 255], None),
+    ],
+)
+async def test_startup_samples(curtain, positions, expected):
+    """Only stable, valid, uncached measurements can establish rest."""
+    b = curtain.basic
+    b.START_DELAY = b.SAMPLE_SECONDS = 0
+    b.read_attributes_raw = AsyncMock(
+        side_effect=[TimeoutError(), [foundation.Status.FAILURE]]
+    )
+    reads = AsyncMock(side_effect=[({"present_value": v}, {}) for v in positions])
+    curtain.analog_output.read_attributes = reads
+    await b.initialize_motor()
+    assert curtain.curtain_motor.get("motor_state") == expected
+    assert reads.await_count == len(positions)
+    assert all(not call.kwargs["allow_cache"] for call in reads.await_args_list)
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+async def test_startup_race(curtain, fallback):
+    """A report takes precedence over a delayed reply."""
+    b = curtain.basic
+    b.START_DELAY = b.SAMPLE_SECONDS = 0
+
+    async def late(*args, **kwargs):
+        report(b, "18 01 0a 04 04 20 02")
+        return ({"present_value": 0}, {}) if fallback else startup_reply(0)
+
+    if fallback:
+        b.read_attributes_raw = AsyncMock(return_value=[])
+        curtain.analog_output.read_attributes = late
+    else:
+        b.read_attributes_raw = late
+    await b.initialize_motor()
+    assert b.live_state == MotorState.closing
+    curtain.analog_output.read_attributes = AsyncMock(
+        return_value=({"present_value": 0}, {})
+    )
+    report(b, "18 01 0a 04 04 20 00")
+    await wait_for_zigpy_tasks()
+
+
+async def test_startup_gateway(monkeypatch):
+    """The startup probe runs on a gateway without any motor report."""
+
+    monkeypatch.setattr(CurtainBasic, "START_DELAY", 0.05)
+    monkeypatch.setattr(CurtainBasic, "SAMPLE_SECONDS", 0.01)
+    async with zha_gateway() as gateway:
+        device = await join_device_from_diagnostics(
+            gateway, "lumi-curtain-0x00000020.json", DEVICE_REGISTRY
+        )
+        motor = device.device.endpoints[1].curtain_motor
+        async with asyncio.timeout(3):
+            while motor.get("motor_state") is None:
+                await asyncio.sleep(0.01)
+        assert motor.get("motor_state") == MotorState.stopped
+
+
+async def test_boot_no_response(curtain):
+    """A missing device is not evidence that it is stopped."""
+    b = curtain.basic
+    b.START_DELAY = b.SAMPLE_SECONDS = 0
+    b.read_attributes_raw = AsyncMock(side_effect=TimeoutError)
+    curtain.analog_output.read_attributes = AsyncMock(side_effect=TimeoutError)
+    await b.initialize_motor()
+    assert b.live_state is None
+    assert curtain.curtain_motor.get("motor_state") is None
+    report(b, "18 01 0a 04 04 20 00")
+    await b.initialize_motor()
+    await wait_for_zigpy_tasks()
+    assert b.read_attributes_raw.await_count == 2
+
+
+@pytest.mark.parametrize(("start", "direction", "middle"), [(0, 1, 41), (100, 2, 90)])
+async def test_repeated_target_reads(curtain, start, direction, middle):
+    """Filter echoes before and during motion but accept the final read."""
+    ao, wc = curtain.analog_output, curtain.window_covering
+    ao.write_attributes = AsyncMock(
+        return_value=[
+            [foundation.WriteAttributesStatusRecord(status=foundation.Status.SUCCESS)]
+        ]
+    )
+    ao.update_attribute(0x55, start)
+    wc.update_attribute(LIFT, start)
+    await wc.go_to_lift_percentage(35)
+    report(ao, "18 01 0a 55 00 39 00 00 82 42")
+    assert ao.get(0x55) == start
+    report(curtain.basic, f"18 01 0a 04 04 20 {direction:02x}")
+    report(wc, "18 01 0a 08 00 20 41")
+    assert wc.get(LIFT) == 100 - start
+    ao.read_attributes_raw = AsyncMock(
+        side_effect=[
+            [
+                [
+                    foundation.ReadAttributeRecord(
+                        attrid=0x55,
+                        status=foundation.Status.SUCCESS,
+                        value=foundation.TypeValue(type=0x39, value=float(pos)),
+                    )
+                ]
+            ]
+            for pos in (start, 65, 65, middle, 65, 65)
+        ]
+    )
+    for expected in (start, start, start, middle, middle):
+        await curtain.basic.refresh_position()
+        assert ao.get(0x55) == expected
+        assert wc.get(LIFT) == 100 - expected
+    report(curtain.basic, "18 01 0a 04 04 20 00")
+    await wait_for_zigpy_tasks()
+    assert ao.get(0x55) == 65
+    assert wc.get(LIFT) == 35
+
+
+async def test_target_cleanup(curtain):
+    """A failed write or absent motion report must not mask future positions."""
+    ao, wc = curtain.analog_output, curtain.window_covering
+    ao.write_attributes = AsyncMock(
+        side_effect=[
+            TimeoutError(),
+            [
+                [
+                    foundation.WriteAttributesStatusRecord(
+                        status=foundation.Status.SUCCESS
+                    )
+                ]
+            ],
+        ]
+    )
+    with pytest.raises(TimeoutError):
+        await wc.go_to_lift_percentage(35)
+    assert ao.pending_target is None
+    await wc.go_to_lift_percentage(35)
+    ao.pending_target.expires = 0
+    report(ao, "18 01 0a 55 00 39 00 00 82 42")
+    assert wc.get(LIFT) == 35
+
+
+async def test_position_poll_schedule(curtain):
+    """Check first, subsequent and final reads without waiting for wall time."""
+    basic = curtain.basic
+    clock = asyncio.get_running_loop()
+    read = AsyncMock(return_value=({"present_value": 55}, {}))
+    curtain.analog_output.read_attributes = read
+    with patch.object(clock, "time", return_value=100.0) as now:
+        report(basic, "18 01 0a 04 04 20 01")
+        await asyncio.sleep(0)
+        assert basic._next_read == 101
+        for elapsed, count in ((0.5, 0), (1, 1), (2, 1), (3, 2), (4, 2), (5, 3)):
+            now.return_value = 100 + elapsed
+            report(basic, "18 01 0a 04 04 20 01")
+            await asyncio.sleep(0)
+            assert read.await_count == count
+        now.return_value = 105.3
+        report(basic, "18 01 0a 04 04 20 00")
+        await asyncio.sleep(0)
+        assert read.await_count == 4
+        assert not basic._worker_active
+    await wait_for_zigpy_tasks()
