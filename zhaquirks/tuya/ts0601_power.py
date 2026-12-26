@@ -568,6 +568,17 @@ class TuyaElectricalMeasurement(ElectricalMeasurement, TuyaLocalCluster):
     .add_to_registry()
 )
 
+
+class TongouElectricalMeasurement(TuyaElectricalMeasurement):
+    """Single-phase TO-Q-SA1 measurements with frequency in hundredths of Hz."""
+
+    _CONSTANT_ATTRIBUTES = {
+        **TuyaElectricalMeasurement._CONSTANT_ATTRIBUTES,
+        ElectricalMeasurement.AttributeDefs.ac_frequency_multiplier.id: 1,
+        ElectricalMeasurement.AttributeDefs.ac_frequency_divisor.id: 100,
+    }
+
+
 (
     TuyaQuirkBuilder("_TZE284_pglpvdar", "TS0601")  # TOSA1-01WXJAT1A, single wire
     .applies_to("_TZE284_4hdbt6rn", "TS0601")  # TOSA1-01WXJAT2A, two wire
@@ -633,7 +644,6 @@ class TuyaElectricalMeasurement(ElectricalMeasurement, TuyaLocalCluster):
         dp_id=32,
         ep_attribute=TuyaElectricalMeasurement.ep_attribute,
         attribute_name="ac_frequency",
-        converter=lambda x: x / 100,
     )
     .tuya_dp(
         dp_id=50,
@@ -806,7 +816,7 @@ class TuyaElectricalMeasurement(ElectricalMeasurement, TuyaLocalCluster):
         unit=UnitOfEnergy.KILO_WATT_HOUR,
         fallback_name="Balance threshold, kWh [10..500]",
     )
-    .adds(TuyaElectricalMeasurement)
+    .adds(TongouElectricalMeasurement)
     # The meter only sends energy, thresholds and alarm settings when asked for them
     # (Tuya data query, command 0x03) -- same as zigbee2mqtt's queryOnConfigure.
     .tuya_enchantment(data_query_spell=True)
