@@ -50,6 +50,18 @@ def _icon2(zigpy_device_from_v2_quirk, model="0x0210", zones=(1, 2, 3, 4, 5)):
     return zigpy_device_from_v2_quirk("Danfoss", model, cluster_ids=cluster_ids)
 
 
+@pytest.mark.parametrize("model", ["0x0210", "0x0211", "0x8020", "0x8021"])
+def test_icon2_models(zigpy_device_from_v2_quirk, model):
+    """The quirk applies to the controllers and the room thermostat models."""
+    device = _icon2(zigpy_device_from_v2_quirk, model=model)
+
+    assert isinstance(device.endpoints[1].thermostat, DanfossIcon2ThermostatCluster)
+    assert isinstance(
+        device.endpoints[CONTROLLER_ENDPOINT].diagnostic,
+        DanfossIcon2DiagnosticCluster,
+    )
+
+
 @pytest.fixture(autouse=True)
 def no_reads():
     """Answer reads of unreported attributes without a value."""
