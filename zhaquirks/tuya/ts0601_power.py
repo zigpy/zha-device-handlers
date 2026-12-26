@@ -1,6 +1,9 @@
 """Tuya Power Meter."""
 
+from typing import Final
+
 import zigpy.types as t
+from zigpy.zcl import foundation
 from zigpy.zcl.clusters.general import LevelControl, OnOff
 from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
 
@@ -16,9 +19,14 @@ from zhaquirks.builder import (
     UnitOfTemperature,
     UnitOfTime,
 )
-from zhaquirks.tuya import TuyaLocalCluster
+from zhaquirks.tuya import (
+    TUYA_CLUSTER_ID,
+    TuyaDatapointData,
+    TuyaDPType,
+    TuyaLocalCluster,
+)
 from zhaquirks.tuya.builder import TuyaQuirkBuilder
-from zhaquirks.tuya.mcu import DPToAttributeMapping
+from zhaquirks.tuya.mcu import DPToAttributeMapping, TuyaMCUCluster
 
 
 # Enum used by 1-phase Tongou TO-Q-SA1 Power Meter: TOSA1-01WXJAT1A, _TZE284_pglpvdar, TS0601
@@ -569,8 +577,50 @@ class TuyaElectricalMeasurement(ElectricalMeasurement, TuyaLocalCluster):
 )
 
 
+class TongouAlarmMode(t.enum8):
+    """Alarm settings use Tuya ENUM on the wire, even for binary choices."""
+
+    Ignore = 0
+    Alarm = 1
+
+
+class TongouMCUCluster(TuyaMCUCluster):
+    """Validate the packed phase report before updating any of its attributes."""
+
+    def _dp_2_attr_update(self, datapoint: TuyaDatapointData) -> None:
+        if datapoint.dp == 6 and (
+            datapoint.data.dp_type != TuyaDPType.RAW or len(datapoint.data.raw) != 8
+        ):
+            self.debug("Ignoring malformed Tongou DP 6 report")
+            return
+        super()._dp_2_attr_update(datapoint)
+
+
+def tongou_power(data: bytes) -> int:
+    """Read the full power field without changing the existing export handling."""
+    value = int.from_bytes(data[5:8], "big")
+    # Preserve legacy negative readings until reverse-flow frames are available.
+    if value & 0x800000 or 0x8000 <= value <= 0x999A:
+        return multi_dp_to_power(data)
+    return value
+
+
 class TongouElectricalMeasurement(TuyaElectricalMeasurement):
     """Single-phase TO-Q-SA1 measurements with frequency in hundredths of Hz."""
+
+    class AttributeDefs(ElectricalMeasurement.AttributeDefs):
+        """Use wider local attributes so a ZCL read preserves all three bytes."""
+
+        rms_current: Final = foundation.ZCLAttributeDef(
+            id=ElectricalMeasurement.AttributeDefs.rms_current.id,
+            type=t.uint24_t,
+            access="rp",
+        )
+        active_power: Final = foundation.ZCLAttributeDef(
+            id=ElectricalMeasurement.AttributeDefs.active_power.id,
+            type=t.int24s,
+            access="rp",
+        )
 
     _CONSTANT_ATTRIBUTES = {
         **TuyaElectricalMeasurement._CONSTANT_ATTRIBUTES,
@@ -579,10 +629,10 @@ class TongouElectricalMeasurement(TuyaElectricalMeasurement):
     }
 
 
-(
-    TuyaQuirkBuilder("_TZE284_pglpvdar", "TS0601")  # TOSA1-01WXJAT1A, single wire
-    .applies_to("_TZE284_4hdbt6rn", "TS0601")  # TOSA1-01WXJAT2A, two wire
-    # Register DP 6 for the custom cluster to handle
+tongou = (
+    TuyaQuirkBuilder("_TZE284_pglpvdar", "TS0601")
+    .applies_to("_TZE284_4hdbt6rn", "TS0601")
+    # DP 6 packs voltage (2 bytes), current (3) and active power (3).
     .tuya_dp_multi(
         dp_id=6,
         attribute_mapping=[
@@ -594,12 +644,12 @@ class TongouElectricalMeasurement(TuyaElectricalMeasurement):
             DPToAttributeMapping(
                 ep_attribute=TuyaElectricalMeasurement.ep_attribute,
                 attribute_name="rms_current",
-                converter=multi_dp_to_current,
+                converter=lambda data: int.from_bytes(data[2:5], "big"),
             ),
             DPToAttributeMapping(
                 ep_attribute=TuyaElectricalMeasurement.ep_attribute,
                 attribute_name="active_power",
-                converter=multi_dp_to_power,
+                converter=tongou_power,
             ),
         ],
     )
@@ -658,7 +708,8 @@ class TongouElectricalMeasurement(TuyaElectricalMeasurement):
         state_class=SensorStateClass.MEASUREMENT,
         unit=UnitOfTemperature.CELSIUS,
         divisor=10,
-        fallback_name="CPU temperature",
+        entity_type=EntityType.DIAGNOSTIC,
+        fallback_name="Clamp temperature",
     )
     # Writable / config DPs
     .tuya_enum(
@@ -699,42 +750,31 @@ class TongouElectricalMeasurement(TuyaElectricalMeasurement):
         translation_key="restore_default",
         fallback_name="Restore default alarms/thresholds",
     )
-    .tuya_switch(
-        dp_id=101,
-        attribute_name="balance_alarm",
-        translation_key="balance_alarm",
-        fallback_name="Balance alarm",
+)
+
+# Keep existing HA switch entity IDs while writing Tuya type 0x04 (enum).
+for dp, alarm_name, label in (
+    (101, "balance_alarm", "Balance alarm"),
+    (102, "overvoltage_alarm", "Over-voltage alarm"),
+    (103, "undervoltage_alarm", "Under-voltage alarm"),
+    (104, "overcurrent_alarm", "Over-current alarm"),
+    (105, "overpower_alarm", "Over-power alarm"),
+    (107, "temperature_alarm", "Temperature alarm"),
+):
+    tongou.tuya_dp_attribute(
+        dp_id=dp,
+        attribute_name=alarm_name,
+        type=TongouAlarmMode,
+        access=foundation.ZCLAttributeAccess.Read | foundation.ZCLAttributeAccess.Write,
+    ).switch(
+        attribute_name=alarm_name,
+        cluster_id=TUYA_CLUSTER_ID,
+        translation_key=alarm_name,
+        fallback_name=label,
     )
-    .tuya_switch(
-        dp_id=102,
-        attribute_name="overvoltage_alarm",
-        translation_key="overvoltage_alarm",
-        fallback_name="Over-voltage alarm",
-    )
-    .tuya_switch(
-        dp_id=103,
-        attribute_name="undervoltage_alarm",
-        translation_key="undervoltage_alarm",
-        fallback_name="Under-voltage alarm",
-    )
-    .tuya_switch(
-        dp_id=104,
-        attribute_name="overcurrent_alarm",
-        translation_key="overcurrent_alarm",
-        fallback_name="Over-current alarm",
-    )
-    .tuya_switch(
-        dp_id=105,
-        attribute_name="overpower_alarm",
-        translation_key="overpower_alarm",
-        fallback_name="Over-power alarm",
-    )
-    .tuya_switch(
-        dp_id=107,
-        attribute_name="temperature_alarm",
-        translation_key="temperature_alarm",
-        fallback_name="Temperature alarm",
-    )
+
+(
+    tongou
     # Numeric thresholds
     .tuya_number(
         dp_id=14,
@@ -817,9 +857,8 @@ class TongouElectricalMeasurement(TuyaElectricalMeasurement):
         fallback_name="Balance threshold, kWh [10..500]",
     )
     .adds(TongouElectricalMeasurement)
-    # The meter only sends energy, thresholds and alarm settings when asked for them
-    # (Tuya data query, command 0x03) -- same as zigbee2mqtt's queryOnConfigure.
+    # Query settings on configuration. DP 6 needs a separate wake-up.
     .tuya_enchantment(data_query_spell=True)
     .skip_configuration()
-    .add_to_registry()
+    .add_to_registry(replacement_cluster=TongouMCUCluster)
 )
