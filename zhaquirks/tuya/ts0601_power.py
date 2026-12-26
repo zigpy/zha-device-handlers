@@ -1,12 +1,15 @@
 """Tuya Power Meter."""
 
+import asyncio
 from typing import Final
 
+from zigpy.exceptions import ZigbeeException
 import zigpy.types as t
 from zigpy.zcl import foundation
 from zigpy.zcl.clusters.general import LevelControl, OnOff
 from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
 
+from zhaquirks import LocalDataCluster
 from zhaquirks.builder import (
     PERCENTAGE,
     EntityType,
@@ -19,8 +22,10 @@ from zhaquirks.builder import (
     UnitOfTemperature,
     UnitOfTime,
 )
+from zhaquirks.builder.device import QuirkV2Device
 from zhaquirks.tuya import (
     TUYA_CLUSTER_ID,
+    TuyaCommand,
     TuyaDatapointData,
     TuyaDPType,
     TuyaLocalCluster,
@@ -584,6 +589,149 @@ class TongouAlarmMode(t.enum8):
     Alarm = 1
 
 
+class TongouKeepAlive(LocalDataCluster):
+    """Per-meter settings and timer for the TO-Q-SA1 fast reporting window."""
+
+    cluster_id = 0xFCF0
+    ep_attribute = "tongou_keep_alive"
+    MIN_INTERVAL = 5
+    MAX_INTERVAL = 29
+    START_DELAY = 30
+    WAKE_DELAY = 2
+
+    class AttributeDefs(foundation.BaseAttributeDefs):
+        """Local settings, persisted by zigpy's attribute cache."""
+
+        keep_alive: Final = foundation.ZCLAttributeDef(id=0, type=t.Bool, access="rw")
+        keep_alive_interval: Final = foundation.ZCLAttributeDef(
+            id=1, type=t.uint8_t, access="rw"
+        )
+
+    _DEFAULT_VALUES = {
+        AttributeDefs.keep_alive.id: False,
+        AttributeDefs.keep_alive_interval.id: 20,
+    }
+
+    def __init__(self, *args, **kwargs):
+        """Do not schedule traffic while zigpy is restoring its cache."""
+        super().__init__(*args, **kwargs)
+        self._started = False
+        self._last_wake: float | None = None
+        self._timer: asyncio.TimerHandle | None = None
+        self._wake_task: asyncio.Task | None = None
+
+    def start(self) -> None:
+        """Arm at most one timer across cache and network initialization."""
+        if not self._started:
+            self._started = True
+            self._last_wake = None
+            self._schedule()
+
+    async def stop(self) -> None:
+        """Cancel pending work and let any in-flight pair finish before teardown."""
+        self._started = False
+        self._schedule()
+        if self._wake_task is not None:
+            await self._wake_task
+
+    def _schedule(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        if not self._started or not self.get("keep_alive"):
+            return
+        interval = self.get("keep_alive_interval")
+        if self.MIN_INTERVAL <= interval <= self.MAX_INTERVAL:
+            loop = asyncio.get_running_loop()
+            deadline = (
+                loop.time() + self.START_DELAY
+                if self._last_wake is None
+                else self._last_wake + interval * 60
+            )
+            self._timer = loop.call_at(deadline, self._tick)
+
+    async def write_attributes(self, attributes, **kwargs):
+        """Validate both settings before changing local state or rescheduling."""
+        updates = {}
+        for key, value in attributes.items():
+            attr = self.find_attribute(key)
+            if attr.id == self.AttributeDefs.keep_alive.id:
+                valid = value in (0, 1)
+            else:
+                valid = value in range(self.MIN_INTERVAL, self.MAX_INTERVAL + 1)
+            if not valid:
+                return [
+                    [
+                        foundation.WriteAttributesStatusRecord(
+                            foundation.Status.INVALID_VALUE, attrid=attr.id
+                        )
+                    ]
+                ]
+            updates[attr.id] = attr.type(value)
+        enabled = self.get("keep_alive")
+        interval = self.get("keep_alive_interval")
+        result = await super().write_attributes(updates, **kwargs)
+        if enabled != self.get("keep_alive"):
+            self._last_wake = None
+            self._schedule()
+        elif (
+            interval != self.get("keep_alive_interval") and self._last_wake is not None
+        ):
+            self._schedule()
+        return result
+
+    def _tick(self) -> None:
+        self._timer = None
+        if not self._started or not self.get("keep_alive"):
+            return
+        self._last_wake = asyncio.get_running_loop().time()
+        self._schedule()
+        if self._wake_task is None or self._wake_task.done():
+            self._wake_task = asyncio.create_task(self._wake())
+
+    async def _set_online_state(self, state: OnlineState) -> bool:
+        """Await actual transmission instead of queuing two independent writes."""
+        mcu = self.endpoint.tuya_manufacturer
+        payload = TuyaCommand(
+            status=0,
+            tsn=self.endpoint.device.application.get_sequence(),
+            datapoints=[TuyaDatapointData(109, state)],
+        )
+        try:
+            async with asyncio.timeout(5):
+                await mcu.command(mcu.mcu_write_command, payload, expect_reply=False)
+        except (ZigbeeException, TimeoutError) as exc:
+            self.warning("Tongou keep-alive %s failed: %s", state.name, exc)
+            return False
+        return True
+
+    async def _wake(self) -> None:
+        """DP 109 Offline then Online restarts 5 s reports for about 30 min."""
+        try:
+            await self._set_online_state(OnlineState.Offline)
+            await asyncio.sleep(self.WAKE_DELAY)
+        finally:
+            # Never leave the meter offline just because the first send timed out.
+            if not await self._set_online_state(OnlineState.Online):
+                await self._set_online_state(OnlineState.Online)
+
+
+class TongouDevice(QuirkV2Device):
+    """Tie the local timer to ZHA initialization, reload and re-interview."""
+
+    async def async_initialize(self, from_cache: bool = False) -> None:
+        """Start after the device and its cached settings are available."""
+        await super().async_initialize(from_cache=from_cache)
+        self.device.endpoints[1].tongou_keep_alive.start()
+
+    async def async_teardown(self, *, emit_entity_events: bool) -> None:
+        """Stop before the gateway releases the radio or replaces the device."""
+        try:
+            await self.device.endpoints[1].tongou_keep_alive.stop()
+        finally:
+            await super().async_teardown(emit_entity_events=emit_entity_events)
+
+
 class TongouMCUCluster(TuyaMCUCluster):
     """Validate the packed phase report before updating any of its attributes."""
 
@@ -857,6 +1005,24 @@ for dp, alarm_name, label in (
         fallback_name="Balance threshold, kWh [10..500]",
     )
     .adds(TongouElectricalMeasurement)
+    .adds(TongouKeepAlive)
+    .switch(
+        attribute_name="keep_alive",
+        cluster_id=TongouKeepAlive.cluster_id,
+        translation_key="keep_alive",
+        fallback_name="Keep 5 s reporting",
+    )
+    .number(
+        attribute_name="keep_alive_interval",
+        cluster_id=TongouKeepAlive.cluster_id,
+        min_value=TongouKeepAlive.MIN_INTERVAL,
+        max_value=TongouKeepAlive.MAX_INTERVAL,
+        step=1,
+        unit=UnitOfTime.MINUTES,
+        translation_key="keep_alive_interval",
+        fallback_name="Keep-alive interval",
+    )
+    .zha_device_class(TongouDevice)
     # Query settings on configuration. DP 6 needs a separate wake-up.
     .tuya_enchantment(data_query_spell=True)
     .skip_configuration()
