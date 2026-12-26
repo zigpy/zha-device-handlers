@@ -122,3 +122,29 @@ async def test_tongou_to_q_sa1_phase_dp(
     assert electrical_meas_cluster.get("rms_voltage") == expected_volt
     assert electrical_meas_cluster.get("rms_current") == expected_current
     assert electrical_meas_cluster.get("active_power") == expected_power
+
+
+@pytest.mark.parametrize("manufacturer", ["_TZE284_pglpvdar", "_TZE284_4hdbt6rn"])
+async def test_tongou_frequency_and_power_factor(
+    zigpy_device_from_v2_quirk, manufacturer
+):
+    """Keep hundredths of a Hz across ZCL reads and report power factor in percent."""
+    device = zigpy_device_from_v2_quirk(manufacturer, "TS0601")
+    ep = device.endpoints[1]
+    # Synthetic Tuya frame with DP 32 = 5002 (50.02 Hz) and DP 50 = 96 (96%).
+    frame = bytes.fromhex(
+        "09 31 02 00 d3 20 02 00 04 00 00 13 8a 32 02 00 04 00 00 00 60"
+    )
+    _, data = ep.tuya_manufacturer.deserialize(frame)
+    assert ep.tuya_manufacturer.handle_get_data(data.data) == foundation.Status.SUCCESS
+
+    cluster = ep.electrical_measurement
+    values, failures = await cluster.read_attributes(
+        ["ac_frequency", "power_factor"], allow_cache=False
+    )
+    assert not failures
+    assert values == {"ac_frequency": 5002, "power_factor": 96}
+    assert cluster.get("ac_frequency_multiplier") == 1
+    assert cluster.get("ac_frequency_divisor") == 100
+    assert cluster.get("ac_voltage_divisor") == 10
+    assert cluster.get("ac_current_divisor") == 1000
