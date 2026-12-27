@@ -4,7 +4,10 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from zha.quirks import DEVICE_REGISTRY
+from zigpy.appdb import PersistingListener
 from zigpy.zcl import foundation
+from zigpy.zcl.clusters.general import Basic
 
 import zhaquirks
 import zhaquirks.tuya
@@ -160,6 +163,10 @@ TONGOU_MODELS = ("_TZE284_pglpvdar", "_TZE284_4hdbt6rn")
 def tongou_meter(zigpy_device_from_v2_quirk, request):
     """Build the meter with its ZHA device factory and a simulated gateway."""
     meter = zigpy_device_from_v2_quirk(request.param, "TS0601")
+    return _tongou_zha_device(meter)
+
+
+def _tongou_zha_device(meter):
     meter.endpoints[1].profile_id = 0x0104
     meter.endpoints[1].device_type = 0x0051
     gateway = MagicMock()
@@ -380,3 +387,107 @@ async def test_tongou_watchdog_frames(tongou_meter):
             bytes.fromhex("6d 04 00 01 00"),
         ]
         assert settings._timer is None
+
+
+async def test_tongou_watchdog_store(tongou_meter, zigpy_device_from_v2_quirk):
+    """Recreate the cluster with no attribute cache, including on older zigpy in CI."""
+    meter = tongou_meter.device
+    store = MagicMock()
+    values = {}
+    store.namespace.return_value = values
+    with patch.object(type(meter), "store", store, create=True):
+        settings = meter.endpoints[1].tongou_keep_alive
+        await settings.write_attributes({"keep_alive_interval": 15})
+        await settings.write_attributes({"keep_alive": True})
+        await settings.write_attributes({"keep_alive_interval": 30})
+        await tongou_meter.on_remove()
+
+        def restart():
+            device = zigpy_device_from_v2_quirk(meter.manufacturer, "TS0601")
+            cluster = device.endpoints[1].tongou_keep_alive
+            cluster.start()
+            return cluster
+
+        restored = restart()
+        assert restored.get("keep_alive")
+        assert restored.get("keep_alive_interval") == 15
+        assert restored._timer is not None
+        await restored.write_attributes({"keep_alive": False})
+        await restored.stop()
+        disabled = restart()
+        assert not disabled.get("keep_alive")
+        assert disabled.get("keep_alive_interval") == 15
+        assert disabled._timer is None
+        await disabled.stop()
+        values.update(enabled="false", interval=99)
+        invalid = restart()
+        assert not invalid.get("keep_alive")
+        assert invalid.get("keep_alive_interval") == 20
+        assert invalid._timer is None
+        await invalid.stop()
+
+
+@pytest.mark.parametrize("manufacturer", TONGOU_MODELS)
+async def test_tongou_watchdog_database(
+    tmp_path, manufacturer, ieee_mock, MockAppController
+):
+    """Restore through a new zigpy application and SQLite connection."""
+    pytest.importorskip("zigpy.store")
+    path = str(tmp_path / "zigbee.db")
+    for expected in (None, True, False):
+        app = type(MockAppController)(
+            {"device": {"path": "/dev/ttyUSB0"}, "database": path}
+        )
+        app.register_device_resolver(DEVICE_REGISTRY.resolve)
+        db = await PersistingListener.new(path, app)
+        try:
+            await db.load()
+            if expected is None:
+                raw = app.add_device(ieee_mock, 0x1234)
+                ep = raw.add_endpoint(1)
+                ep.profile_id = 0x0104
+                ep.device_type = 0x0051
+                basic = ep.add_input_cluster(Basic.cluster_id)
+                basic.update_attribute(
+                    Basic.AttributeDefs.manufacturer.id, manufacturer
+                )
+                basic.update_attribute(Basic.AttributeDefs.model.id, "TS0601")
+                raw.manufacturer = manufacturer
+                raw.model = "TS0601"
+                db.raw_device_initialized(raw)
+                device = DEVICE_REGISTRY.resolve(raw)
+            else:
+                device = app.get_device(ieee_mock)
+            settings = device.endpoints[1].tongou_keep_alive
+            zha_meter = _tongou_zha_device(device)
+            await zha_meter.async_initialize(from_cache=True)
+            entities = {
+                getattr(e, "_attribute_name", None): e
+                for e in zha_meter.platform_entities.values()
+            }
+            switch = entities["keep_alive"]
+            interval = entities["keep_alive_interval"]
+            try:
+                assert bool(switch.is_on) is bool(expected)
+                assert interval.native_value == (20 if expected is None else 15)
+                assert (settings._timer is not None) is bool(expected)
+                if expected is None:
+                    await interval.async_set_native_value(15)
+                    await switch.async_turn_on()
+                    other = app.add_device(type(ieee_mock)(b"other123"), 0x2345)
+                    other.manufacturer = manufacturer
+                    other.model = "TS0601"
+                    other.add_endpoint(1)
+                    isolated = (
+                        DEVICE_REGISTRY.resolve(other).endpoints[1].tongou_keep_alive
+                    )
+                    isolated.start()
+                    assert not isolated.get("keep_alive")
+                    assert isolated.get("keep_alive_interval") == 20
+                    await isolated.stop()
+                elif expected:
+                    await switch.async_turn_off()
+            finally:
+                await zha_meter.on_remove()
+        finally:
+            await db.shutdown()
