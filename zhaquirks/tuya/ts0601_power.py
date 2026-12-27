@@ -600,7 +600,7 @@ class TongouKeepAlive(LocalDataCluster):
     WAKE_DELAY = 2
 
     class AttributeDefs(foundation.BaseAttributeDefs):
-        """Local settings, persisted by zigpy's attribute cache."""
+        """Local settings backed by the zigpy device store when available."""
 
         keep_alive: Final = foundation.ZCLAttributeDef(id=0, type=t.Bool, access="rw")
         keep_alive_interval: Final = foundation.ZCLAttributeDef(
@@ -620,9 +620,31 @@ class TongouKeepAlive(LocalDataCluster):
         self._timer: asyncio.TimerHandle | None = None
         self._wake_task: asyncio.Task | None = None
 
+    def _settings_store(self):
+        # The minimum supported zigpy (2.0) predates per-device storage.
+        store = getattr(self.endpoint.device, "store", None)
+        return store.namespace(self.ep_attribute) if store is not None else None
+
+    def _restore_settings(self) -> None:
+        settings = self._settings_store()
+        if settings is None:
+            return
+        enabled = settings.get("enabled", False)
+        interval = settings.get("interval")
+        if (
+            not isinstance(interval, int)
+            or not self.MIN_INTERVAL <= interval <= self.MAX_INTERVAL
+        ):
+            interval = self._DEFAULT_VALUES[self.AttributeDefs.keep_alive_interval.id]
+        self.update_attribute(
+            self.AttributeDefs.keep_alive_interval.id, t.uint8_t(interval)
+        )
+        self.update_attribute(self.AttributeDefs.keep_alive.id, t.Bool(enabled is True))
+
     def start(self) -> None:
         """Arm at most one timer across cache and network initialization."""
         if not self._started:
+            self._restore_settings()
             self._started = True
             self._last_wake = None
             self._schedule()
@@ -671,6 +693,11 @@ class TongouKeepAlive(LocalDataCluster):
         enabled = self.get("keep_alive")
         interval = self.get("keep_alive_interval")
         result = await super().write_attributes(updates, **kwargs)
+        if (settings := self._settings_store()) is not None:
+            if self.AttributeDefs.keep_alive_interval.id in updates:
+                settings["interval"] = int(self.get("keep_alive_interval"))
+            if self.AttributeDefs.keep_alive.id in updates:
+                settings["enabled"] = bool(self.get("keep_alive"))
         if enabled != self.get("keep_alive"):
             self._last_wake = None
             self._schedule()
