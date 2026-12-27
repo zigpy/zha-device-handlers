@@ -219,6 +219,36 @@ async def test_tongou_alarms(tongou_meter):
         assert command.await_args.args[1].serialize()[2:] == bytes([11, 1, 0, 1, 1])
 
 
+async def test_tongou_overpower_threshold(tongou_meter):
+    """Check DP 119 bounds and single-watt writes against meter reports."""
+    mcu = tongou_meter.device.endpoints[1].tuya_manufacturer
+    threshold = next(
+        entity
+        for entity in tongou_meter.discover_entities()
+        if getattr(entity, "_attribute_name", None) == "overpower_threshold"
+    )
+    assert threshold.native_min_value == 5
+    assert threshold.native_max_value == 12000
+    assert threshold.native_step == 1
+
+    with patch.object(mcu, "command", new_callable=AsyncMock) as command:
+        for watts, raw in (
+            (5, "00 00 00 05"),
+            (999, "00 00 03 e7"),
+            (1500, "00 00 05 dc"),
+            (1501, "00 00 05 dd"),
+            (12000, "00 00 2e e0"),
+        ):
+            payload = f"77 02 00 04 {raw}"
+            report(tongou_meter, payload)
+            assert threshold.native_value == watts
+            await threshold.async_set_native_value(watts)
+            await asyncio.sleep(0)
+            command.assert_awaited_once()
+            assert command.await_args.args[1].serialize()[2:] == bytes.fromhex(payload)
+            command.reset_mock()
+
+
 async def test_tongou_measurements(tongou_meter):
     """Check a loaded meter and synthetic high bytes after a local read."""
     report(
