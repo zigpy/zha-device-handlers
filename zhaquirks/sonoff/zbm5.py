@@ -174,7 +174,7 @@ def _zbm5(builder: QuirkBuilder) -> QuirkBuilder:
         .switch(
             SonoffCluster.AttributeDefs.network_led.name,
             SonoffCluster.cluster_id,
-            child_device_id=None
+            child_device_id=None,
             translation_key="network_led",
             fallback_name="Network LED",
         )
