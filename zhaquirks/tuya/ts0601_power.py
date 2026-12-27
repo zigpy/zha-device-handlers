@@ -1008,17 +1008,17 @@ for dp, alarm_name, label in (
         unit=UnitOfTemperature.CELSIUS,
         fallback_name="Temperature threshold, C [-25..100]",
     )
-    # e27182: The two alerts below I was unable to make working / 11.06.2026
+    # DP 119 reports consecutive watt values, including 1500 and 1501.
     .tuya_number(
         dp_id=119,
         attribute_name="overpower_threshold",
         translation_key="overpower_threshold",
         type=t.uint32_t,
         min_value=5,
-        max_value=12005,
-        step=10,
+        max_value=12000,
+        step=1,
         unit=UnitOfPower.WATT,
-        fallback_name="Over-power threshold, W [5..12005]",
+        fallback_name="Over-power threshold, W [5..12000]",
     )
     .tuya_number(
         dp_id=120,
