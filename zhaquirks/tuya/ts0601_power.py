@@ -1,9 +1,15 @@
 """Tuya Power Meter."""
 
+import asyncio
+from typing import Final
+
+from zigpy.exceptions import ZigbeeException
 import zigpy.types as t
+from zigpy.zcl import foundation
 from zigpy.zcl.clusters.general import LevelControl, OnOff
 from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
 
+from zhaquirks import LocalDataCluster
 from zhaquirks.builder import (
     PERCENTAGE,
     EntityType,
@@ -16,9 +22,16 @@ from zhaquirks.builder import (
     UnitOfTemperature,
     UnitOfTime,
 )
-from zhaquirks.tuya import TuyaLocalCluster
+from zhaquirks.builder.device import QuirkV2Device
+from zhaquirks.tuya import (
+    TUYA_CLUSTER_ID,
+    TuyaCommand,
+    TuyaDatapointData,
+    TuyaDPType,
+    TuyaLocalCluster,
+)
 from zhaquirks.tuya.builder import TuyaQuirkBuilder
-from zhaquirks.tuya.mcu import DPToAttributeMapping
+from zhaquirks.tuya.mcu import DPToAttributeMapping, TuyaMCUCluster
 
 
 # Enum used by 1-phase Tongou TO-Q-SA1 Power Meter: TOSA1-01WXJAT1A, _TZE284_pglpvdar, TS0601
@@ -569,8 +582,220 @@ class TuyaElectricalMeasurement(ElectricalMeasurement, TuyaLocalCluster):
 )
 
 
+class TongouAlarmMode(t.enum8):
+    """Alarm settings use Tuya ENUM on the wire, even for binary choices."""
+
+    Ignore = 0
+    Alarm = 1
+
+
+class TongouKeepAlive(LocalDataCluster):
+    """Per-meter settings and timer for the TO-Q-SA1 fast reporting window."""
+
+    cluster_id = 0xFCF0
+    ep_attribute = "tongou_keep_alive"
+    MIN_INTERVAL = 5
+    MAX_INTERVAL = 29
+    START_DELAY = 30
+    WAKE_DELAY = 2
+
+    class AttributeDefs(foundation.BaseAttributeDefs):
+        """Local settings backed by the zigpy device store when available."""
+
+        keep_alive: Final = foundation.ZCLAttributeDef(id=0, type=t.Bool, access="rw")
+        keep_alive_interval: Final = foundation.ZCLAttributeDef(
+            id=1, type=t.uint8_t, access="rw"
+        )
+
+    _DEFAULT_VALUES = {
+        AttributeDefs.keep_alive.id: False,
+        AttributeDefs.keep_alive_interval.id: 20,
+    }
+
+    def __init__(self, *args, **kwargs):
+        """Do not schedule traffic while zigpy is restoring its cache."""
+        super().__init__(*args, **kwargs)
+        self._started = False
+        self._last_wake: float | None = None
+        self._timer: asyncio.TimerHandle | None = None
+        self._wake_task: asyncio.Task | None = None
+
+    def _settings_store(self):
+        # The minimum supported zigpy (2.0) predates per-device storage.
+        store = getattr(self.endpoint.device, "store", None)
+        return store.namespace(self.ep_attribute) if store is not None else None
+
+    def _restore_settings(self) -> None:
+        settings = self._settings_store()
+        if settings is None:
+            return
+        enabled = settings.get("enabled", False)
+        interval = settings.get("interval")
+        if (
+            not isinstance(interval, int)
+            or not self.MIN_INTERVAL <= interval <= self.MAX_INTERVAL
+        ):
+            interval = self._DEFAULT_VALUES[self.AttributeDefs.keep_alive_interval.id]
+        self.update_attribute(
+            self.AttributeDefs.keep_alive_interval.id, t.uint8_t(interval)
+        )
+        self.update_attribute(self.AttributeDefs.keep_alive.id, t.Bool(enabled is True))
+
+    def start(self) -> None:
+        """Arm at most one timer across cache and network initialization."""
+        if not self._started:
+            self._restore_settings()
+            self._started = True
+            self._last_wake = None
+            self._schedule()
+
+    async def stop(self) -> None:
+        """Cancel pending work and let any in-flight pair finish before teardown."""
+        self._started = False
+        self._schedule()
+        if self._wake_task is not None:
+            await self._wake_task
+
+    def _schedule(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        if not self._started or not self.get("keep_alive"):
+            return
+        interval = self.get("keep_alive_interval")
+        if self.MIN_INTERVAL <= interval <= self.MAX_INTERVAL:
+            loop = asyncio.get_running_loop()
+            deadline = (
+                loop.time() + self.START_DELAY
+                if self._last_wake is None
+                else self._last_wake + interval * 60
+            )
+            self._timer = loop.call_at(deadline, self._tick)
+
+    async def write_attributes(self, attributes, **kwargs):
+        """Validate both settings before changing local state or rescheduling."""
+        updates = {}
+        for key, value in attributes.items():
+            attr = self.find_attribute(key)
+            if attr.id == self.AttributeDefs.keep_alive.id:
+                valid = value in (0, 1)
+            else:
+                valid = value in range(self.MIN_INTERVAL, self.MAX_INTERVAL + 1)
+            if not valid:
+                return [
+                    [
+                        foundation.WriteAttributesStatusRecord(
+                            foundation.Status.INVALID_VALUE, attrid=attr.id
+                        )
+                    ]
+                ]
+            updates[attr.id] = attr.type(value)
+        enabled = self.get("keep_alive")
+        interval = self.get("keep_alive_interval")
+        result = await super().write_attributes(updates, **kwargs)
+        if (settings := self._settings_store()) is not None:
+            if self.AttributeDefs.keep_alive_interval.id in updates:
+                settings["interval"] = int(self.get("keep_alive_interval"))
+            if self.AttributeDefs.keep_alive.id in updates:
+                settings["enabled"] = bool(self.get("keep_alive"))
+        if enabled != self.get("keep_alive"):
+            self._last_wake = None
+            self._schedule()
+        elif (
+            interval != self.get("keep_alive_interval") and self._last_wake is not None
+        ):
+            self._schedule()
+        return result
+
+    def _tick(self) -> None:
+        self._timer = None
+        if not self._started or not self.get("keep_alive"):
+            return
+        self._last_wake = asyncio.get_running_loop().time()
+        self._schedule()
+        if self._wake_task is None or self._wake_task.done():
+            self._wake_task = asyncio.create_task(self._wake())
+
+    async def _set_online_state(self, state: OnlineState) -> bool:
+        """Await actual transmission instead of queuing two independent writes."""
+        mcu = self.endpoint.tuya_manufacturer
+        payload = TuyaCommand(
+            status=0,
+            tsn=self.endpoint.device.application.get_sequence(),
+            datapoints=[TuyaDatapointData(109, state)],
+        )
+        try:
+            async with asyncio.timeout(5):
+                await mcu.command(mcu.mcu_write_command, payload, expect_reply=False)
+        except (ZigbeeException, TimeoutError) as exc:
+            self.warning("Tongou keep-alive %s failed: %s", state.name, exc)
+            return False
+        return True
+
+    async def _wake(self) -> None:
+        """DP 109 Offline then Online restarts 5 s reports for about 30 min."""
+        try:
+            await self._set_online_state(OnlineState.Offline)
+            await asyncio.sleep(self.WAKE_DELAY)
+        finally:
+            # Never leave the meter offline just because the first send timed out.
+            if not await self._set_online_state(OnlineState.Online):
+                await self._set_online_state(OnlineState.Online)
+
+
+class TongouDevice(QuirkV2Device):
+    """Tie the local timer to ZHA initialization, reload and re-interview."""
+
+    async def async_initialize(self, from_cache: bool = False) -> None:
+        """Start after the device and its cached settings are available."""
+        await super().async_initialize(from_cache=from_cache)
+        self.device.endpoints[1].tongou_keep_alive.start()
+
+    async def async_teardown(self, *, emit_entity_events: bool) -> None:
+        """Stop before the gateway releases the radio or replaces the device."""
+        try:
+            await self.device.endpoints[1].tongou_keep_alive.stop()
+        finally:
+            await super().async_teardown(emit_entity_events=emit_entity_events)
+
+
+class TongouMCUCluster(TuyaMCUCluster):
+    """Validate the packed phase report before updating any of its attributes."""
+
+    def _dp_2_attr_update(self, datapoint: TuyaDatapointData) -> None:
+        if datapoint.dp == 6 and (
+            datapoint.data.dp_type != TuyaDPType.RAW or len(datapoint.data.raw) != 8
+        ):
+            self.debug("Ignoring malformed Tongou DP 6 report")
+            return
+        super()._dp_2_attr_update(datapoint)
+
+
+def tongou_power(data: bytes) -> int:
+    """Read the full power field without changing the existing export handling."""
+    value = int.from_bytes(data[5:8], "big")
+    # Preserve legacy negative readings until reverse-flow frames are available.
+    if value & 0x800000 or 0x8000 <= value <= 0x999A:
+        return multi_dp_to_power(data)
+    return value
+
+
 class TongouElectricalMeasurement(TuyaElectricalMeasurement):
     """Single-phase TO-Q-SA1 measurements with frequency in hundredths of Hz."""
+
+    class AttributeDefs(ElectricalMeasurement.AttributeDefs):
+        """Use wider local attributes so a ZCL read preserves all three bytes."""
+
+        rms_current: Final = foundation.ZCLAttributeDef(
+            id=ElectricalMeasurement.AttributeDefs.rms_current.id,
+            type=t.uint24_t,
+            access="rp",
+        )
+        active_power: Final = foundation.ZCLAttributeDef(
+            id=ElectricalMeasurement.AttributeDefs.active_power.id,
+            type=t.int24s,
+            access="rp",
+        )
 
     _CONSTANT_ATTRIBUTES = {
         **TuyaElectricalMeasurement._CONSTANT_ATTRIBUTES,
@@ -579,10 +804,10 @@ class TongouElectricalMeasurement(TuyaElectricalMeasurement):
     }
 
 
-(
-    TuyaQuirkBuilder("_TZE284_pglpvdar", "TS0601")  # TOSA1-01WXJAT1A, single wire
-    .applies_to("_TZE284_4hdbt6rn", "TS0601")  # TOSA1-01WXJAT2A, two wire
-    # Register DP 6 for the custom cluster to handle
+tongou = (
+    TuyaQuirkBuilder("_TZE284_pglpvdar", "TS0601")
+    .applies_to("_TZE284_4hdbt6rn", "TS0601")
+    # DP 6 packs voltage (2 bytes), current (3) and active power (3).
     .tuya_dp_multi(
         dp_id=6,
         attribute_mapping=[
@@ -594,12 +819,12 @@ class TongouElectricalMeasurement(TuyaElectricalMeasurement):
             DPToAttributeMapping(
                 ep_attribute=TuyaElectricalMeasurement.ep_attribute,
                 attribute_name="rms_current",
-                converter=multi_dp_to_current,
+                converter=lambda data: int.from_bytes(data[2:5], "big"),
             ),
             DPToAttributeMapping(
                 ep_attribute=TuyaElectricalMeasurement.ep_attribute,
                 attribute_name="active_power",
-                converter=multi_dp_to_power,
+                converter=tongou_power,
             ),
         ],
     )
@@ -658,7 +883,8 @@ class TongouElectricalMeasurement(TuyaElectricalMeasurement):
         state_class=SensorStateClass.MEASUREMENT,
         unit=UnitOfTemperature.CELSIUS,
         divisor=10,
-        fallback_name="CPU temperature",
+        entity_type=EntityType.DIAGNOSTIC,
+        fallback_name="Clamp temperature",
     )
     # Writable / config DPs
     .tuya_enum(
@@ -699,42 +925,31 @@ class TongouElectricalMeasurement(TuyaElectricalMeasurement):
         translation_key="restore_default",
         fallback_name="Restore default alarms/thresholds",
     )
-    .tuya_switch(
-        dp_id=101,
-        attribute_name="balance_alarm",
-        translation_key="balance_alarm",
-        fallback_name="Balance alarm",
+)
+
+# Keep existing HA switch entity IDs while writing Tuya type 0x04 (enum).
+for dp, alarm_name, label in (
+    (101, "balance_alarm", "Balance alarm"),
+    (102, "overvoltage_alarm", "Over-voltage alarm"),
+    (103, "undervoltage_alarm", "Under-voltage alarm"),
+    (104, "overcurrent_alarm", "Over-current alarm"),
+    (105, "overpower_alarm", "Over-power alarm"),
+    (107, "temperature_alarm", "Temperature alarm"),
+):
+    tongou.tuya_dp_attribute(
+        dp_id=dp,
+        attribute_name=alarm_name,
+        type=TongouAlarmMode,
+        access=foundation.ZCLAttributeAccess.Read | foundation.ZCLAttributeAccess.Write,
+    ).switch(
+        attribute_name=alarm_name,
+        cluster_id=TUYA_CLUSTER_ID,
+        translation_key=alarm_name,
+        fallback_name=label,
     )
-    .tuya_switch(
-        dp_id=102,
-        attribute_name="overvoltage_alarm",
-        translation_key="overvoltage_alarm",
-        fallback_name="Over-voltage alarm",
-    )
-    .tuya_switch(
-        dp_id=103,
-        attribute_name="undervoltage_alarm",
-        translation_key="undervoltage_alarm",
-        fallback_name="Under-voltage alarm",
-    )
-    .tuya_switch(
-        dp_id=104,
-        attribute_name="overcurrent_alarm",
-        translation_key="overcurrent_alarm",
-        fallback_name="Over-current alarm",
-    )
-    .tuya_switch(
-        dp_id=105,
-        attribute_name="overpower_alarm",
-        translation_key="overpower_alarm",
-        fallback_name="Over-power alarm",
-    )
-    .tuya_switch(
-        dp_id=107,
-        attribute_name="temperature_alarm",
-        translation_key="temperature_alarm",
-        fallback_name="Temperature alarm",
-    )
+
+(
+    tongou
     # Numeric thresholds
     .tuya_number(
         dp_id=14,
@@ -793,17 +1008,17 @@ class TongouElectricalMeasurement(TuyaElectricalMeasurement):
         unit=UnitOfTemperature.CELSIUS,
         fallback_name="Temperature threshold, C [-25..100]",
     )
-    # e27182: The two alerts below I was unable to make working / 11.06.2026
+    # DP 119 reports consecutive watt values, including 1500 and 1501.
     .tuya_number(
         dp_id=119,
         attribute_name="overpower_threshold",
         translation_key="overpower_threshold",
         type=t.uint32_t,
         min_value=5,
-        max_value=12005,
-        step=10,
+        max_value=12000,
+        step=1,
         unit=UnitOfPower.WATT,
-        fallback_name="Over-power threshold, W [5..12005]",
+        fallback_name="Over-power threshold, W [5..12000]",
     )
     .tuya_number(
         dp_id=120,
@@ -817,9 +1032,26 @@ class TongouElectricalMeasurement(TuyaElectricalMeasurement):
         fallback_name="Balance threshold, kWh [10..500]",
     )
     .adds(TongouElectricalMeasurement)
-    # The meter only sends energy, thresholds and alarm settings when asked for them
-    # (Tuya data query, command 0x03) -- same as zigbee2mqtt's queryOnConfigure.
+    .adds(TongouKeepAlive)
+    .switch(
+        attribute_name="keep_alive",
+        cluster_id=TongouKeepAlive.cluster_id,
+        translation_key="keep_alive",
+        fallback_name="Keep 5 s reporting",
+    )
+    .number(
+        attribute_name="keep_alive_interval",
+        cluster_id=TongouKeepAlive.cluster_id,
+        min_value=TongouKeepAlive.MIN_INTERVAL,
+        max_value=TongouKeepAlive.MAX_INTERVAL,
+        step=1,
+        unit=UnitOfTime.MINUTES,
+        translation_key="keep_alive_interval",
+        fallback_name="Keep-alive interval",
+    )
+    .zha_device_class(TongouDevice)
+    # Query settings on configuration. DP 6 needs a separate wake-up.
     .tuya_enchantment(data_query_spell=True)
     .skip_configuration()
-    .add_to_registry()
+    .add_to_registry(replacement_cluster=TongouMCUCluster)
 )
