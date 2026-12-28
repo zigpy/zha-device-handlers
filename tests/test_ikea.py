@@ -589,7 +589,7 @@ async def test_styrbar_stray_on_default_response(
     ],
 )
 async def test_bilresa_scroll_wheel_level(
-    zigpy_device_from_v2_quirk, command, payload, expected_levels
+    zigpy_device_from_v2_quirk, caplog, command, payload, expected_levels
 ):
     """Test the scroll wheel event entity fires with the level the wheel sent."""
     cluster_id = OnOff.cluster_id if command.name == "on" else LevelControl.cluster_id
@@ -627,6 +627,10 @@ async def test_bilresa_scroll_wheel_level(
                 data=t.SerializableBytes(header.serialize() + payload),
             )
         )
+
+    # Not every `zha_event` has an endpoint
+    zha_device.emit_zha_event({"device_event_type": "device_offline"})
+    assert "Error calling listener" not in caplog.text
 
     assert [
         (event.triggered.event_type, event.triggered.event_attributes)

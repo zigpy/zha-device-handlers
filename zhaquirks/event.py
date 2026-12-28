@@ -44,7 +44,7 @@ class LevelEvent(BaseEvent, ZclPlatformEntity):
     def _handle_zha_event(self, event: ZHAEvent) -> None:
         """Fire an event for a level sent on this entity's cluster."""
         if (
-            event.data[ENDPOINT_ID] != self.endpoint.id
+            event.data.get(ENDPOINT_ID) != self.endpoint.id
             or event.data.get(CLUSTER_ID) != self.cluster.cluster_id
             or event.data.get(COMMAND) not in MOVE_TO_LEVEL_COMMANDS
         ):
