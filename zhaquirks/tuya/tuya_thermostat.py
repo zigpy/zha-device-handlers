@@ -650,6 +650,7 @@ base_avatto_quirk = (
     .applies_to("_TZE284_3regm3h6", "TS0601")
     .applies_to("_TZE204_0hcjew5p", "TS0601")
     .applies_to("_TZE204_ouy7vpm1", "TS0601")
+    .applies_to("_TZE204_iu8zhy02", "TS0601")
     # only switches the heating in manual mode, where the device regulates
     # on its own setpoint: use the pilot wire mode to stop the radiator
     .tuya_dp(
