@@ -908,25 +908,25 @@ tongou = (
         translation_key="prepayment_switch",
         fallback_name="Prepayment switch",
     )
-    .tuya_switch(
-        dp_id=12,
-        attribute_name="clear_remaining_energy",
-        translation_key="clear_remaining_energy",
-        fallback_name="Clear remaining electricity",
-    )
-    .tuya_switch(
-        dp_id=34,
-        attribute_name="clear_forward_energy",
-        translation_key="clear_forward_energy",
-        fallback_name="Clear forward electricity",
-    )
-    .tuya_switch(
-        dp_id=113,
-        attribute_name="restore_default",
-        translation_key="restore_default",
-        fallback_name="Restore default alarms/thresholds",
-    )
 )
+
+for dp, action, label in (
+    (12, "clear_remaining_energy", "Clear remaining electricity"),
+    (34, "clear_forward_energy", "Clear forward electricity"),
+    (113, "restore_default", "Restore default alarms/thresholds"),
+):
+    tongou.tuya_dp_attribute(
+        dp_id=dp,
+        attribute_name=action,
+        type=t.Bool,
+        access=foundation.ZCLAttributeAccess.Write,
+    ).write_attr_button(
+        attribute_name=action,
+        cluster_id=TUYA_CLUSTER_ID,
+        attribute_value=True,
+        translation_key=action,
+        fallback_name=label,
+    )
 
 # Keep existing HA switch entity IDs while writing Tuya type 0x04 (enum).
 for dp, alarm_name, label in (
