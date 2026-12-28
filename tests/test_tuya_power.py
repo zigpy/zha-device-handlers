@@ -219,6 +219,51 @@ async def test_tongou_alarms(tongou_meter):
         assert command.await_args.args[1].serialize()[2:] == bytes([11, 1, 0, 1, 1])
 
 
+async def test_tongou_reset_buttons(tongou_meter):
+    """Each press writes one true BOOL, even on repeated presses."""
+    mcu = tongou_meter.device.endpoints[1].tuya_manufacturer
+    with patch.object(mcu, "command", new_callable=AsyncMock) as command:
+        entities = list(tongou_meter.discover_entities())
+        command.assert_not_called()
+        for dp, name in (
+            (12, "clear_remaining_energy"),
+            (34, "clear_forward_energy"),
+            (113, "restore_default"),
+        ):
+            (button,) = [
+                e for e in entities if getattr(e, "_attribute_name", None) == name
+            ]
+            for _ in range(2):
+                await button.async_press()
+                await asyncio.sleep(0)
+                command.assert_awaited_once()
+                assert command.await_args.args[1].serialize()[2:] == bytes(
+                    [dp, 1, 0, 1, 1]
+                )
+                command.reset_mock()
+
+
+async def test_tongou_watchdog_without_store(tongou_meter):
+    """A stale timer must not send anything when persistence is unavailable and off."""
+    settings = tongou_meter.device.endpoints[1].tongou_keep_alive
+    with patch.object(settings, "_settings_store", return_value=None):
+        settings.start()
+        assert not settings.get("keep_alive")
+        settings._tick()
+        assert settings._timer is None
+        assert settings._wake_task is None
+        await settings.stop()
+
+
+async def test_tongou_legacy_power(tongou_meter):
+    """Preserve the legacy negative-power conversion for a synthetic DP 6 frame."""
+    report(tongou_meter, "06 00 00 08 09 26 00 00 92 99 99 86")
+    assert (
+        tongou_meter.device.endpoints[1].electrical_measurement.get("active_power")
+        == -20
+    )
+
+
 async def test_tongou_overpower_threshold(tongou_meter):
     """Check DP 119 bounds and single-watt writes against meter reports."""
     mcu = tongou_meter.device.endpoints[1].tuya_manufacturer
