@@ -3,9 +3,11 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from zigpy.zcl import foundation
+from zha.quirks import DEVICE_REGISTRY
+from zigpy.zcl import ClusterType, foundation
 
 import zhaquirks
+from zhaquirks.builder.metadata import NumberMetadata
 from zhaquirks.sonoff import s61szbtpb
 
 zhaquirks.setup()
@@ -171,3 +173,33 @@ async def test_write_voltage_threshold_does_not_force_enable_voltage_protection(
         await sonoff_cluster.write_attributes(attributes)
 
     super_write.assert_awaited_once_with(attributes)
+
+
+@pytest.mark.parametrize(
+    ("model", "current_max", "power_max"),
+    [
+        ("S61SZBTPB", 15, 3600),
+        ("S71SZBTPF-O", 16, 3840),
+        ("WS01ZBTPF-E", 16, 3840),
+    ],
+)
+def test_overload_limits(zigpy_device_from_v2_quirk, model, current_max, power_max):
+    """Each model registers with its own current and power overload limits."""
+    device = zigpy_device_from_v2_quirk(
+        "SONOFF",
+        model,
+        cluster_ids={
+            1: {s61szbtpb.SonoffCustomCluster.cluster_id: ClusterType.Server},
+        },
+    )
+    entry = DEVICE_REGISTRY.match_entry(device)
+    numbers = {
+        metadata.attribute_name: metadata
+        for metadata in entry.zha_device_factory.quirk_definition.entity_metadata
+        if isinstance(metadata, NumberMetadata)
+    }
+
+    assert numbers["ac_current_max_overload"].min == 0.1
+    assert numbers["ac_current_max_overload"].max == current_max
+    assert numbers["ac_power_max_overload"].min == 10
+    assert numbers["ac_power_max_overload"].max == power_max

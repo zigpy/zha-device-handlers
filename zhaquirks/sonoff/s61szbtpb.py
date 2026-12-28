@@ -1,4 +1,4 @@
-"""SONOFF S61SZBTPB - Smart Socket with power measurement fix."""
+"""SONOFF S61SZBTPB, S71SZBTPF-O and WS01ZBTPF-E overload protection quirks."""
 
 from typing import Any, Final
 
@@ -25,13 +25,21 @@ from zhaquirks.clusters import CustomCluster
 # Quirk Metadata
 # ============================================================
 QUIRK_METADATA = {
-    "name": "SONOFF S61SZBTPB",
-    "model": "S61SZBTPB",
-    "version": "1.0",
-    "update_date": "2026-11-17",
+    "name": "SONOFF S61SZBTPB / S71SZBTPF-O / WS01ZBTPF-E",
+    "model": ("S61SZBTPB", "S71SZBTPF-O", "WS01ZBTPF-E"),
+    "version": "1.1",
+    "update_date": "2026-12-28",
     "author": "Embhonly",
     "manufacturer": "SONOFF",
-    "description": "SONOFF S61SZBTPB - Smart Socket with power measurement fix.",
+    "description": (
+        "SONOFF smart socket overload protection quirks with "
+        "model-specific current and power thresholds."
+    ),
+    "limits": {
+        "S61SZBTPB": {"current_max_a": 15, "power_max_w": 3600},
+        "S71SZBTPF-O": {"current_max_a": 16, "power_max_w": 3840},
+        "WS01ZBTPF-E": {"current_max_a": 16, "power_max_w": 3840},
+    },
 }
 
 
@@ -144,86 +152,106 @@ class SonoffCustomCluster(CustomCluster):
         )
 
 
-(
-    QuirkBuilder("SONOFF", "S61SZBTPB")
-    .replaces(SonoffCustomCluster)
-    .command_button(
-        SonoffCustomCluster.ServerCommandDefs.clear_energy_consumption.name,
-        SonoffCustomCluster.cluster_id,
-        command_kwargs={
-            "deviceType": 0x02,
-            "deviceLength": 0x01,
-            "EventType": 0x00,
-        },
-        translation_key="clear_energy_consumption",
-        fallback_name="Clear energy consumption",
+def _register_quirk(
+    model: str,
+    *,
+    current_max: float,
+    power_max: float,
+    additional_models: tuple[str, ...] = (),
+) -> None:
+    """Register the quirk for a model with its overload current and power limits."""
+    builder = QuirkBuilder("SONOFF", model)
+    for extra_model in additional_models:
+        builder = builder.applies_to("SONOFF", extra_model)
+
+    (
+        builder.replaces(SonoffCustomCluster)
+        .command_button(
+            SonoffCustomCluster.ServerCommandDefs.clear_energy_consumption.name,
+            SonoffCustomCluster.cluster_id,
+            command_kwargs={
+                "deviceType": 0x02,
+                "deviceLength": 0x01,
+                "EventType": 0x00,
+            },
+            translation_key="clear_energy_consumption",
+            fallback_name="Clear energy consumption",
+        )
+        .binary_sensor(
+            SonoffCustomCluster.AttributeDefs.fault_code.name,
+            SonoffCustomCluster.cluster_id,
+            device_class=BinarySensorDeviceClass.PROBLEM,
+            attribute_converter=lambda x: x == 0x6020004,
+            unique_id_suffix="threshold_protection",
+            translation_key="threshold_protection",
+            fallback_name="Threshold protection",
+        )
+        .switch(
+            SonoffCustomCluster.AttributeDefs.network_led.name,
+            SonoffCustomCluster.cluster_id,
+            endpoint_id=1,
+            translation_key="network_led",
+            fallback_name="Network LED",
+        )
+        .number(
+            SonoffCustomCluster.AttributeDefs.ac_current_max_overload.name,
+            SonoffCustomCluster.cluster_id,
+            cluster_type=ClusterType.Server,
+            min_value=0.1,
+            max_value=current_max,
+            step=0.1,
+            unit=UnitOfElectricCurrent.AMPERE,
+            mode="box",
+            multiplier=0.001,
+            translation_key="ac_current_max_overload",
+            fallback_name="AC current max overload",
+        )
+        .switch(
+            SonoffCustomCluster.AttributeDefs.ac_voltage_max_overload_enable.name,
+            SonoffCustomCluster.cluster_id,
+            endpoint_id=1,
+            force_inverted=False,  # Optional: invert on/off
+            off_value=0,  # Optional: value written when turning off (default 0)
+            on_value=1,  # Optional: value written when turning on (default 1)
+            translation_key="ac_voltage_max_overload_enable",
+            fallback_name="AC voltage max overload enable",
+        )
+        .number(
+            SonoffCustomCluster.AttributeDefs.ac_voltage_max_overload.name,
+            SonoffCustomCluster.cluster_id,
+            cluster_type=ClusterType.Server,
+            min_value=85,
+            max_value=277,
+            step=1.0,
+            unit=UnitOfElectricPotential.VOLT,
+            mode="box",
+            multiplier=0.001,
+            device_class=NumberDeviceClass.VOLTAGE,
+            translation_key="ac_voltage_max_overload",
+            fallback_name="AC voltage max overload",
+        )
+        .number(
+            SonoffCustomCluster.AttributeDefs.ac_power_max_overload.name,
+            SonoffCustomCluster.cluster_id,
+            cluster_type=ClusterType.Server,
+            min_value=10,
+            max_value=power_max,
+            step=1.0,
+            unit=UnitOfPower.WATT,
+            mode="box",
+            multiplier=0.001,
+            device_class=NumberDeviceClass.POWER,
+            translation_key="ac_power_max_overload",
+            fallback_name="AC power max overload",
+        )
+        .add_to_registry()
     )
-    .binary_sensor(
-        SonoffCustomCluster.AttributeDefs.fault_code.name,
-        SonoffCustomCluster.cluster_id,
-        device_class=BinarySensorDeviceClass.PROBLEM,
-        attribute_converter=lambda x: x == 0x6020004,
-        unique_id_suffix="threshold_protection",
-        translation_key="threshold_protection",
-        fallback_name="Threshold protection",
-    )
-    .switch(
-        SonoffCustomCluster.AttributeDefs.network_led.name,
-        SonoffCustomCluster.cluster_id,
-        endpoint_id=1,
-        translation_key="network_led",
-        fallback_name="Network LED",
-    )
-    .number(
-        SonoffCustomCluster.AttributeDefs.ac_current_max_overload.name,
-        SonoffCustomCluster.cluster_id,
-        cluster_type=ClusterType.Server,
-        min_value=0.1,
-        max_value=15,
-        step=0.1,
-        unit=UnitOfElectricCurrent.AMPERE,
-        mode="box",
-        multiplier=0.001,
-        translation_key="ac_current_max_overload",
-        fallback_name="AC current max overload",
-    )
-    .switch(
-        SonoffCustomCluster.AttributeDefs.ac_voltage_max_overload_enable.name,
-        SonoffCustomCluster.cluster_id,
-        endpoint_id=1,
-        force_inverted=False,  # Optional: invert on/off
-        off_value=0,  # Optional: value written when turning off (default 0)
-        on_value=1,  # Optional: value written when turning on (default 1)
-        translation_key="ac_voltage_max_overload_enable",
-        fallback_name="AC voltage max overload enable",
-    )
-    .number(
-        SonoffCustomCluster.AttributeDefs.ac_voltage_max_overload.name,
-        SonoffCustomCluster.cluster_id,
-        cluster_type=ClusterType.Server,
-        min_value=85,
-        max_value=277,
-        step=1.0,
-        unit=UnitOfElectricPotential.VOLT,
-        mode="box",
-        multiplier=0.001,
-        device_class=NumberDeviceClass.VOLTAGE,
-        translation_key="ac_voltage_max_overload",
-        fallback_name="AC voltage max overload",
-    )
-    .number(
-        SonoffCustomCluster.AttributeDefs.ac_power_max_overload.name,
-        SonoffCustomCluster.cluster_id,
-        cluster_type=ClusterType.Server,
-        min_value=10,
-        max_value=3600,
-        step=1.0,
-        unit=UnitOfPower.WATT,
-        mode="box",
-        multiplier=0.001,
-        device_class=NumberDeviceClass.POWER,
-        translation_key="ac_power_max_overload",
-        fallback_name="AC power max overload",
-    )
-    .add_to_registry()
+
+
+_register_quirk("S61SZBTPB", current_max=15, power_max=3600)
+_register_quirk(
+    "S71SZBTPF-O",
+    current_max=16,
+    power_max=3840,
+    additional_models=("WS01ZBTPF-E",),
 )
