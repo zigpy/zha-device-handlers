@@ -3,6 +3,9 @@
 from unittest import mock
 
 import pytest
+from zha.application import Platform
+from zha.application.platforms.event import EntityEventTriggeredEvent
+from zigpy.profiles import zha
 import zigpy.types as t
 from zigpy.zcl import ClusterType, foundation
 from zigpy.zcl.clusters.general import (
@@ -15,7 +18,7 @@ from zigpy.zcl.clusters.general import (
 from zigpy.zcl.clusters.hvac import Fan
 from zigpy.zcl.clusters.measurement import PM25
 
-from tests.common import ClusterListener
+from tests.common import ButtonEventRecorder, ClusterListener
 import zhaquirks
 from zhaquirks import LevelControlWithMoveDirection
 from zhaquirks.const import (
@@ -566,3 +569,69 @@ async def test_styrbar_stray_on_default_response(
         assert status == foundation.Status.SUCCESS
     else:
         send_default_rsp.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "command, payload, expected_levels",
+    [
+        # level 1, 128 and 255, transition time 10
+        (LevelControl.ServerCommandDefs.move_to_level, b"\x01\x0a\x00", [1]),
+        (LevelControl.ServerCommandDefs.move_to_level, b"\x80\x0a\x00", [128]),
+        (LevelControl.ServerCommandDefs.move_to_level, b"\xff\x0a\x00", [255]),
+        (
+            LevelControl.ServerCommandDefs.move_to_level_with_on_off,
+            b"\x80\x0a\x00",
+            [128],
+        ),
+        # the first field is a mode, not a level
+        (LevelControl.ServerCommandDefs.step, b"\x01\x0a\x0a\x00", []),
+        (OnOff.ServerCommandDefs.on, b"", []),
+    ],
+)
+async def test_bilresa_scroll_wheel_level(
+    zigpy_device_from_v2_quirk, command, payload, expected_levels
+):
+    """Test the scroll wheel event entity fires with the level the wheel sent."""
+    cluster_id = OnOff.cluster_id if command.name == "on" else LevelControl.cluster_id
+    device = zigpy_device_from_v2_quirk(
+        IKEA,
+        "09BA",
+        cluster_ids={
+            1: {
+                OnOff.cluster_id: ClusterType.Client,
+                LevelControl.cluster_id: ClusterType.Client,
+            }
+        },
+    )
+    device.endpoints[1].profile_id = zha.PROFILE_ID
+    zha_device = (await ButtonEventRecorder.create(device)).zha_device
+
+    events = []
+    entity = zha_device.platform_entities[
+        (Platform.EVENT, f"{device.ieee}-1-scroll_wheel")
+    ]
+    entity.on_event(EntityEventTriggeredEvent.event, events.append)
+
+    # The wheel sends every command to a group. A repeated level fires again.
+    header = foundation.ZCLHeader.cluster(tsn=1, command_id=command.id)
+    for tsn in (1, 2):
+        header.tsn = tsn
+        device.packet_received(
+            t.ZigbeePacket(
+                src=t.AddrModeAddress(t.AddrMode.NWK, device.nwk),
+                src_ep=1,
+                dst=t.AddrModeAddress(t.AddrMode.Group, 0x549A),
+                dst_ep=None,
+                profile_id=zha.PROFILE_ID,
+                cluster_id=cluster_id,
+                data=t.SerializableBytes(header.serialize() + payload),
+            )
+        )
+
+    assert [
+        (event.triggered.event_type, event.triggered.event_attributes)
+        for event in events
+    ] == [("level", {"level": level}) for level in expected_levels * 2]
+    assert all(
+        type(event.triggered.event_attributes["level"]) is int for event in events
+    )
