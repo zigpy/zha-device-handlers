@@ -6,16 +6,9 @@ from zigpy.zcl.foundation import DataTypeId, ZCLAttributeDef
 
 from zhaquirks.builder import NumberDeviceClass, QuirkBuilder, UnitOfTime
 from zhaquirks.clusters import CustomCluster
+from zhaquirks.nodon import NodOnSwitchType
 
 NODON = "NodOn"
-
-
-class NodOnSwitchType(t.enum8):
-    """NodOn switch type."""
-
-    Bistable = 0x00
-    Monostable = 0x01
-    AutoDetect = 0x02
 
 
 class OnOffSIN4_1_20(OnOff, CustomCluster):
