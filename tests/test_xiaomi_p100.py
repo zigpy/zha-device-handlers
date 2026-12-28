@@ -160,6 +160,28 @@ def test_p100_entity_discovery(p100_device):
     assert onoff_rule.function is not None
 
 
+@pytest.mark.parametrize("attribute_name", ["orientation", "device_posture"])
+def test_p100_unreported_diagnostics_are_unknown(p100_device, attribute_name):
+    """A raw 0, read before the first report, is a valid option of the enum sensor.
+
+    Home Assistant rejects enum sensor values outside the entity's options.
+    """
+    quirk = DEVICE_REGISTRY.match_entry(p100_device).zha_device_factory.quirk_definition
+    metadata = next(
+        m
+        for m in quirk.entity_metadata
+        if m.resolved_unique_id_suffix == attribute_name
+    )
+
+    opple_cluster = p100_device.endpoints[1].opple_cluster
+    attr_def = getattr(P100ManufacturerCluster.AttributeDefs, attribute_name)
+    opple_cluster.update_attribute(attr_def.id, 0)
+
+    value = opple_cluster.get(attribute_name)
+    assert metadata.enum(value).name == "Unknown"
+    assert "Unknown" in [member.name for member in metadata.enum]
+
+
 def test_p100_battery_from_heartbeat(p100_device):
     """Battery tags in the Aqara heartbeat (0x00F7) feed the power cluster.
 

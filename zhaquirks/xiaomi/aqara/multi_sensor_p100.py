@@ -70,6 +70,8 @@ class DoorWindowType(t.enum8):
 class Orientation(t.enum8):
     """Last reported orientation (relevant when action == orientation)."""
 
+    # Reported until the device has determined a value.
+    Unknown = 0x00
     FaceUp = 0x01
     FaceDown = 0x02
     Vertical = 0x03
@@ -82,6 +84,8 @@ class DevicePosture(t.enum8):
     'Abnormal' when the sensor is incorrectly installed or needs calibration.
     """
 
+    # Reported until the device has determined a value.
+    Unknown = 0x00
     Normal = 0x01
     Abnormal = 0x02
 
