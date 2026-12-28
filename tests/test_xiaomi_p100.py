@@ -6,6 +6,8 @@ from unittest import mock
 import pytest
 from zha.application import EntityPlatform, EntityType, Platform
 from zha.quirks import DEVICE_REGISTRY
+from zigpy import types as t
+from zigpy.profiles import zha
 from zigpy.zcl import ClusterType
 from zigpy.zcl.clusters.closures import DoorLock
 from zigpy.zcl.clusters.general import AnalogInput, OnOff, PowerConfiguration
@@ -64,6 +66,31 @@ def test_p100_action_events(p100_device, value, expected_action):
     action_cluster.update_attribute(0x0055, value)
 
     assert zha_listener.zha_send_event.mock_calls == [mock.call(expected_action, {})]
+
+
+async def test_p100_action_from_device_report(p100_device):
+    """A triple tap frame captured from a real P100 emits and stores the action.
+
+    The device reports 0x0055 without a manufacturer code.
+    """
+    action_cluster = p100_device.endpoints[1].door_lock
+    zha_listener = mock.MagicMock()
+    action_cluster.add_listener(zha_listener)
+
+    p100_device.packet_received(
+        t.ZigbeePacket(
+            src=t.AddrModeAddress(addr_mode=t.AddrMode.NWK, address=p100_device.nwk),
+            src_ep=1,
+            dst=t.AddrModeAddress(addr_mode=t.AddrMode.NWK, address=0x0000),
+            dst_ep=1,
+            profile_id=zha.PROFILE_ID,
+            cluster_id=DoorLock.cluster_id,
+            data=t.SerializableBytes(bytes.fromhex("183a0a5500210000")),
+        )
+    )
+
+    assert zha_listener.zha_send_event.mock_calls == [mock.call(ACTION_TRIPLE_TAP, {})]
+    assert action_cluster.get(P100ActionCluster.AttributeDefs.action_status.name) == 0
 
 
 def test_p100_unknown_action_is_ignored(p100_device):

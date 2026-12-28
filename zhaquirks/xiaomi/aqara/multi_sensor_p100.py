@@ -179,7 +179,7 @@ class P100ActionCluster(CustomCluster, DoorLock):
         """Attribute definitions."""
 
         action_status: Final = ZCLAttributeDef(
-            id=ACTION_ATTR_ID, type=t.uint16_t, is_manufacturer_specific=True
+            id=ACTION_ATTR_ID, type=t.uint16_t, access="rp", manufacturer_code=None
         )
 
     def _update_attribute(self, attrid, value):
