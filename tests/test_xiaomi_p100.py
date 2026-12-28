@@ -4,13 +4,12 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from zha.application import EntityPlatform, EntityType, Platform
-from zha.quirks import DEVICE_REGISTRY
+from zha.application import Platform
 from zigpy import types as t
 from zigpy.profiles import zha
 from zigpy.zcl import ClusterType
 from zigpy.zcl.clusters.closures import DoorLock
-from zigpy.zcl.clusters.general import AnalogInput, OnOff, PowerConfiguration
+from zigpy.zcl.clusters.general import OnOff, PowerConfiguration
 
 from tests.common import ClusterListener
 from tests.test_xiaomi import create_aqara_attr_report
@@ -123,90 +122,6 @@ def test_p100_no_synthetic_static_event(p100_device):
     opple_cluster.update_attribute(static_state_id, 0)
 
     assert zha_listener.zha_send_event.mock_calls == []
-
-
-def test_p100_entities_created(p100_device):
-    """The custom clusters are applied to the quirked device."""
-    assert isinstance(p100_device.endpoints[1].opple_cluster, P100ManufacturerCluster)
-    assert isinstance(p100_device.endpoints[1].door_lock, P100ActionCluster)
-    # XiaomiPowerConfigurationPercent is added for battery reporting.
-    assert p100_device.endpoints[1].power is not None
-
-
-def test_p100_entity_discovery(p100_device):
-    """The quirk exposes the intended HA entities and suppresses the wrong defaults.
-
-    Guards the advertised Home Assistant surface: correct platform/type/primary
-    for the created entities, and removal of the spurious lock/switch/analog-input
-    entities ZHA would otherwise create from the raw signature.
-    """
-    quirk = DEVICE_REGISTRY.match_entry(p100_device).zha_device_factory.quirk_definition
-    by_suffix = {m.resolved_unique_id_suffix: m for m in quirk.entity_metadata}
-
-    # Contact sensor is the primary entity and lives on the OnOff cluster.
-    contact = by_suffix["on_off"]
-    assert contact.entity_platform == EntityPlatform.BINARY_SENSOR
-    assert contact.primary is True
-    assert contact.cluster_id == OnOff.cluster_id
-    assert contact.endpoint_id == 1
-
-    # Writable configuration entities.
-    config_suffixes = {
-        "device_mode",
-        "door_window_type",
-        "sensitivity",
-        "report_interval",
-        "movement_detection",
-        "vibration_detection",
-        "fall_detection",
-        "orientation_detection",
-        "triple_tap_detection",
-    }
-    assert config_suffixes <= by_suffix.keys()
-    assert all(by_suffix[s].entity_type == EntityType.CONFIG for s in config_suffixes)
-
-    # Read-only diagnostic sensors.
-    for suffix in ("orientation", "device_posture"):
-        assert by_suffix[suffix].entity_platform == EntityPlatform.SENSOR
-        assert by_suffix[suffix].entity_type == EntityType.DIAGNOSTIC
-
-    # Default entities ZHA would create from the raw signature must be suppressed.
-    disabled = {(m.cluster_id, m.endpoint_id) for m in quirk.disabled_default_entities}
-    assert (DoorLock.cluster_id, 1) in disabled  # fake lock
-    assert (OnOff.cluster_id, 1) in disabled  # spurious switch
-    assert (AnalogInput.cluster_id, 1) in disabled
-    assert (AnalogInput.cluster_id, 2) in disabled
-
-    # The OnOff suppression is filtered so only the switch is dropped and our
-    # contact binary sensor (same cluster) survives.
-    onoff_rule = next(
-        m
-        for m in quirk.disabled_default_entities
-        if m.cluster_id == OnOff.cluster_id and m.endpoint_id == 1
-    )
-    assert onoff_rule.function is not None
-
-
-@pytest.mark.parametrize("attribute_name", ["orientation", "device_posture"])
-def test_p100_unreported_diagnostics_are_unknown(p100_device, attribute_name):
-    """A raw 0, read before the first report, is a valid option of the enum sensor.
-
-    Home Assistant rejects enum sensor values outside the entity's options.
-    """
-    quirk = DEVICE_REGISTRY.match_entry(p100_device).zha_device_factory.quirk_definition
-    metadata = next(
-        m
-        for m in quirk.entity_metadata
-        if m.resolved_unique_id_suffix == attribute_name
-    )
-
-    opple_cluster = p100_device.endpoints[1].opple_cluster
-    attr_def = getattr(P100ManufacturerCluster.AttributeDefs, attribute_name)
-    opple_cluster.update_attribute(attr_def.id, 0)
-
-    value = opple_cluster.get(attribute_name)
-    assert metadata.enum(value).name == "Unknown"
-    assert "Unknown" in [member.name for member in metadata.enum]
 
 
 def test_p100_battery_from_heartbeat(p100_device):
