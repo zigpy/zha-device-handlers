@@ -88,12 +88,14 @@ class SonoffCluster(CustomCluster):
 
     def _update_attribute(self, attrid, value):
         """Cache the key action and pass its name on as a ZHA event."""
-        if attrid == RELAY_DETACH_ATTR_ID:
+        # clearing the attribute passes None
+        is_key_action = attrid == RELAY_DETACH_ATTR_ID and isinstance(value, int)
+        if is_key_action:
             value = RelaySperaKeyAction(value)
 
         super()._update_attribute(attrid, value)
 
-        if attrid == RELAY_DETACH_ATTR_ID:
+        if is_key_action:
             self.listener_event(ZHA_SEND_EVENT, value.name, {})
 
 

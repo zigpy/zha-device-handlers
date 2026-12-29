@@ -68,6 +68,23 @@ def test_zb2gs_unknown_key_action_value(zigpy_device_from_v2_quirk):
     event_listener.zha_send_event.assert_called_once_with("undefined_0x99", {})
 
 
+def test_zb2gs_cleared_key_action_does_not_emit_event(zigpy_device_from_v2_quirk):
+    """Clearing the cached key action is not an action."""
+    device = zigpy_device_from_v2_quirk(
+        "SONOFF", "MINI-ZB2GS-L", cluster_ids=DEVICE_CLUSTERS
+    )
+
+    cluster = device.endpoints[1].in_clusters[SonoffCluster.cluster_id]
+    cluster.update_attribute(RELAY_DETACH_ATTR_ID, RelaySperaKeyAction.Double_click)
+    event_listener = mock.MagicMock()
+    cluster.add_listener(event_listener)
+
+    cluster.update_attribute(RELAY_DETACH_ATTR_ID, None)
+
+    assert cluster.get(RELAY_DETACH_ATTR_ID) is None
+    assert event_listener.zha_send_event.call_count == 0
+
+
 def test_zb2gs_other_attribute_update_does_not_emit_event(
     zigpy_device_from_v2_quirk,
 ):
