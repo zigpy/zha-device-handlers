@@ -73,7 +73,9 @@ pilot_wire_base = (
     # Toggle, Previous: last mode).
     .change_entity_metadata(
         filter=EntityFilter(
-            entity_cls=Switch, endpoint_id=1, cluster_id=OnOff.cluster_id
+            entity_cls=Switch,
+            endpoint_id=1,
+            cluster_id=OnOff.cluster_id,
         ),
         new_entity_registry_enabled_default=False,
     )
@@ -90,7 +92,11 @@ pilot_wire_base = (
 )
 
 
-pilot_wire_base.clone().applies_to(NODON, "SIN-4-FP-21").add_to_registry()
+(
+    pilot_wire_base.clone()
+    .applies_to(NODON, "SIN-4-FP-21")
+    .add_to_registry()
+)  # fmt: skip
 
 
 (
