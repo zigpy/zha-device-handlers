@@ -13,8 +13,8 @@ from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, ZCLAttributeDef
 from zhaquirks.builder import EntityFilter, EntityType, QuirkBuilder
 from zhaquirks.clusters import CustomCluster
 from zhaquirks.develco.power_plug import WholeDegreeDeviceTemperature
+from zhaquirks.nodon import NODON
 
-NODON = "NodOn"
 NODON_MANUFACTURER_ID = 4747
 NODON_PILOT_WIRE_CLUSTER_ID = 0xFC00  # 64512
 ADEO = "Adeo"
