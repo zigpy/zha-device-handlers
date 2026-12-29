@@ -68,9 +68,9 @@ pilot_wire_base = (
     .replaces(NodOnPilotWireCluster)
     # Disable the On/Off switch by default: the heater is controlled through the
     # pilot wire mode. The "start-up behavior" select (start_up_on_off) on the
-    # same cluster stays enabled: recent firmware uses it to set the pilot wire
-    # mode after a power loss (Off: frost protection, On: comfort, Toggle,
-    # Previous: last mode).
+    # same cluster stays enabled: recent SIN-4-FP-21 firmware uses it to set the
+    # pilot wire mode after a power loss (Off: frost protection, On: comfort,
+    # Toggle, Previous: last mode).
     .change_entity_metadata(
         filter=EntityFilter(
             entity_cls=Switch, endpoint_id=1, cluster_id=OnOff.cluster_id
