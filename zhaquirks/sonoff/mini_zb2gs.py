@@ -1,33 +1,19 @@
 """Sonoff MINI-ZB2GS and MINI-ZB2GS-L - Zigbee Switches."""
 
-from contextlib import suppress
-
 from zigpy import types
 import zigpy.types as t
-from zigpy.zcl.clusters.general import OnOff as OnOffBase
+from zigpy.zcl.clusters.general import OnOff
 from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, ZCLAttributeDef
 
 from zhaquirks.builder import QuirkBuilder
 from zhaquirks.clusters import CustomCluster
-from zhaquirks.const import CLUSTER_ID, COMMAND, ENDPOINT_ID, ZHA_SEND_EVENT
-
-# ============================================================
-# Quirk Metadata
-# ============================================================
-QUIRK_METADATA = {
-    "name": "SONOFF MINI-ZB2GS",
-    "model": "MINI-ZB2GS, MINI-ZB2GS-L",
-    "version": "1.0",
-    "update_date": "2026-12-02",
-    "author": "SONOFF",
-    "manufacturer": "SONOFF",
-    "description": (
-        "SONOFF MINI-ZB2GS / MINI-ZB2GS-L switch quirk. The single click "
-        "trigger is available on every firmware version; the double/long press "
-        "and follow on/off triggers are only exposed on firmware v1.1.1 and "
-        "newer for MINI-ZB2GS, and v1.0.6 and newer for MINI-ZB2GS-L."
-    ),
-}
+from zhaquirks.const import (
+    CLUSTER_ID,
+    COMMAND,
+    COMMAND_TOGGLE,
+    ENDPOINT_ID,
+    ZHA_SEND_EVENT,
+)
 
 # Attribute Define
 RELAY_DETACH_ATTR_ID = 0x0028
@@ -60,20 +46,6 @@ class RelaySperaKeyAction(types.enum8):
     Long_press = 0x03
     Follow_on = 0x04
     Follow_off = 0x05
-
-
-class OnOff(CustomCluster, OnOffBase):
-    """Map a `toggle` command received by the gateway into a single-click event."""
-
-    def handle_cluster_request(self, hdr, args, *, dst_addressing=None):
-        """Handle cluster request and map toggle command to single-click event."""
-        if hdr.command_id == OnOffBase.ServerCommandDefs.toggle.id:
-            sonoff_cluster = self.endpoint.in_clusters.get(SonoffCluster.cluster_id)
-            if sonoff_cluster is not None:
-                sonoff_cluster.update_attribute(
-                    RELAY_DETACH_ATTR_ID, RelaySperaKeyAction.Single_click.value
-                )
-        return super().handle_cluster_request(hdr, args, dst_addressing=dst_addressing)
 
 
 class SonoffCluster(CustomCluster):
@@ -114,15 +86,14 @@ class SonoffCluster(CustomCluster):
         )
 
     def _update_attribute(self, attrid, value):
-        if attrid == RELAY_DETACH_ATTR_ID and isinstance(value, int):
-            with suppress(ValueError):
-                value = RelaySperaKeyAction(value).name
+        """Cache the key action and pass its name on as a ZHA event."""
+        if attrid == RELAY_DETACH_ATTR_ID:
+            value = RelaySperaKeyAction(value)
 
         super()._update_attribute(attrid, value)
 
         if attrid == RELAY_DETACH_ATTR_ID:
-            with suppress(Exception):
-                self.listener_event(ZHA_SEND_EVENT, value, {})
+            self.listener_event(ZHA_SEND_EVENT, value.name, {})
 
 
 def _add_key_action_triggers(builder: QuirkBuilder) -> QuirkBuilder:
@@ -145,12 +116,11 @@ def _add_key_action_triggers(builder: QuirkBuilder) -> QuirkBuilder:
     )
 
 
-# base for the two-gang model, only cloned from and never registered itself
+# base for the MINI-ZB2GS-L, only cloned from and never registered itself
 zb2gs_l_quirk = (
     QuirkBuilder("SONOFF", "MINI-ZB2GS-L")
     .replaces(SonoffCluster, endpoint_id=1)
     .replaces(SonoffCluster, endpoint_id=2)
-    .replace_cluster_occurrences(OnOff)
     .enum(
         SonoffCluster.AttributeDefs.external_trigger_mode.name,
         SonoffExternalSwitchTriggerType,
@@ -175,20 +145,20 @@ zb2gs_l_quirk = (
         translation_key="external_trigger_mode",
         fallback_name="External trigger mode",
     )
-    # single click is available on every firmware version
+    # every firmware version sends a single click as an OnOff toggle command
     .device_automation_triggers(
         {
             (f"External Switch {endpoint_id} action", "Single Click"): {
-                CLUSTER_ID: SonoffCluster.cluster_id,
+                CLUSTER_ID: OnOff.cluster_id,
                 ENDPOINT_ID: endpoint_id,
-                COMMAND: "Single_click",
+                COMMAND: COMMAND_TOGGLE,
             }
             for endpoint_id in (1, 2)
         }
     )
 )
 
-# base for the single-gang model, only cloned from and never registered itself
+# base for the MINI-ZB2GS, only cloned from and never registered itself
 zb2gs_quirk = (
     zb2gs_l_quirk.clone()
     .applies_to("SONOFF", "MINI-ZB2GS")
