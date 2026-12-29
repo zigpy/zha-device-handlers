@@ -538,6 +538,7 @@ class NeoValveWaterConsumed(TuyaValveWaterConsumed):
     _CONSTANT_ATTRIBUTES = {
         **TuyaValveWaterConsumed._CONSTANT_ATTRIBUTES,
         Metering.AttributeDefs.divisor.id: 1000,
+        Metering.AttributeDefs.summation_formatting.id: 0b1_1111_011,  # 3 decimals
     }
 
 
