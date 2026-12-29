@@ -159,6 +159,20 @@ async def test_write_attr_psbzs(zigpy_device_from_v2_quirk):
         ]
 
 
+def test_ultrasonic_water_meter_temperature(zigpy_device_from_v2_quirk):
+    """Test that the 214C water meter temperature is read as hundredths of a degree."""
+
+    quirked = zigpy_device_from_v2_quirk("_TZE200_zlwr0raf", "TS0601")
+    tuya_cluster = quirked.endpoints[1].tuya_manufacturer
+
+    # datapoint 22 with a value of 1810
+    hdr, data = tuya_cluster.deserialize(
+        b"\x09\x01\x02\x00\x01\x16\x02\x00\x04\x00\x00\x07\x12"
+    )
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+    assert quirked.endpoints[1].temperature.get("measured_value") == 1810  # 18.1 °C
+
+
 @pytest.mark.parametrize(
     "model,manuf,use_minutes",
     [

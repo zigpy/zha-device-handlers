@@ -724,7 +724,7 @@ class GiexIrrigationStatus(t.enum8):
         ep_attribute=TuyaValveWaterConsumed.ep_attribute,
         attribute_name=Metering.AttributeDefs.instantaneous_demand.name,
     )
-    .tuya_temperature(dp_id=22)
+    .tuya_temperature(dp_id=22, scale=1)
     .tuya_sensor(
         dp_id=26,
         attribute_name="voltage",
