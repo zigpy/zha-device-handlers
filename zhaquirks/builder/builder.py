@@ -1544,12 +1544,15 @@ class QuirkBuilder:
     def change_entity_metadata(
         self,
         *,
+        entity_cls: type[PlatformEntity] | None = None,
+        platform: EntityPlatform | None = None,
         endpoint_id: int | None = None,
         cluster_id: int | None = None,
         cluster_type: ClusterType | None = None,
         unique_id_suffix: str | None = None,
+        translation_key: str | None = None,
+        device_class: str | None = None,
         function: Callable[[Any], bool] | None = None,
-        filter: EntityFilter | None = None,
         new_primary: bool | None = None,
         new_unique_id: str | None = None,
         new_translation_key: str | None = None,
@@ -1565,38 +1568,25 @@ class QuirkBuilder:
     ) -> Self:
         """Change entity metadata for matching entities.
 
-        The entities are matched by `filter`, or by the given endpoint, cluster,
-        unique ID suffix and function.
+        The `new_*` arguments are the changes, the others are the fields of the
+        `EntityFilter` the entities have to match.
         """
-        if filter is None:
-            if cluster_id is not None and cluster_type is None:
-                cluster_type = ClusterType.Server
-
-            filter = EntityFilter(
-                endpoint_id=endpoint_id,
-                cluster_id=cluster_id,
-                cluster_type=cluster_type,
-                unique_id_suffix=unique_id_suffix,
-                function=function,
-            )
-        elif any(
-            value is not None
-            for value in (
-                endpoint_id,
-                cluster_id,
-                cluster_type,
-                unique_id_suffix,
-                function,
-            )
-        ):
-            raise ValueError(
-                "Pass either a `filter` or an `endpoint_id`/`cluster_id`/"
-                "`cluster_type`/`unique_id_suffix`/`function`"
-            )
+        if cluster_id is not None and cluster_type is None:
+            cluster_type = ClusterType.Server
 
         self.changed_entity_metadata.append(
             ChangedEntityMetadata(
-                filter=filter,
+                filter=EntityFilter(
+                    entity_cls=entity_cls,
+                    platform=platform,
+                    endpoint_id=endpoint_id,
+                    cluster_id=cluster_id,
+                    cluster_type=cluster_type,
+                    unique_id_suffix=unique_id_suffix,
+                    translation_key=translation_key,
+                    device_class=device_class,
+                    function=function,
+                ),
                 new_primary=new_primary,
                 new_unique_id=new_unique_id,
                 new_translation_key=new_translation_key,
