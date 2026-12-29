@@ -6,16 +6,14 @@ from zigpy.zcl import ClusterType
 from zigpy.zcl.clusters.general import KeepAlive, OnOff
 from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, ZCLAttributeDef
 
-from zhaquirks.builder import BinarySensorDeviceClass, EntityFilter, QuirkBuilder
-from zhaquirks.clusters import CustomCluster
-from zhaquirks.const import (
-    BUTTON_1,
-    BUTTON_2,
-    COMMAND,
-    COMMAND_TOGGLE,
-    ENDPOINT_ID,
-    SHORT_PRESS,
+from zhaquirks.builder import (
+    BinarySensorDeviceClass,
+    ButtonEvent,
+    ButtonEventType,
+    QuirkBuilder,
 )
+from zhaquirks.clusters import CustomCluster
+from zhaquirks.const import CLUSTER_ID, COMMAND, COMMAND_TOGGLE, ENDPOINT_ID
 
 
 class SonoffExternalSwitchTriggerType(types.enum8):
@@ -73,18 +71,53 @@ zb2gs_l_quirk = (
     .replaces(SonoffCluster, endpoint_id=1)
     .replaces(SonoffCluster, endpoint_id=2)
     # The external switch inputs only send toggles, so ZHA's opening sensors can't show
-    # their state. Without an endpoint ID, the filter matches the sensors of both gangs.
-    .removes_entity(
-        EntityFilter(
-            cluster_id=OnOff.cluster_id,
-            device_class=BinarySensorDeviceClass.OPENING,
-        )
+    # their state. They are only disabled for now, as existing automations may use them.
+    # Without an endpoint ID, this matches the sensors of both gangs.
+    .change_entity_metadata(
+        cluster_id=OnOff.cluster_id,
+        cluster_type=ClusterType.Client,
+        # The button event entities are on the same clusters
+        function=lambda entity: entity.device_class == BinarySensorDeviceClass.OPENING,
+        new_entity_registry_enabled_default=False,
     )
-    .device_automation_triggers(
-        {
-            (SHORT_PRESS, BUTTON_1): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: 1},
-            (SHORT_PRESS, BUTTON_2): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: 2},
-        }
+    # Depending on the external trigger mode, a toggle is a press of a push-button or
+    # a flip of a rocker switch. ZHA splits the gangs into child devices and only moves
+    # entities there that have the same unique ID suffix on both endpoints.
+    .button_event(
+        events=[
+            ButtonEvent(
+                event_type=ButtonEventType.SINGLE_PRESS,
+                event_data={
+                    COMMAND: COMMAND_TOGGLE,
+                    CLUSTER_ID: OnOff.cluster_id,
+                    ENDPOINT_ID: 1,
+                },
+            )
+        ],
+        cluster_id=OnOff.cluster_id,
+        cluster_type=ClusterType.Client,
+        endpoint_id=1,
+        unique_id_suffix="button",
+        translation_key="button",
+        fallback_name="Button",
+    )
+    .button_event(
+        events=[
+            ButtonEvent(
+                event_type=ButtonEventType.SINGLE_PRESS,
+                event_data={
+                    COMMAND: COMMAND_TOGGLE,
+                    CLUSTER_ID: OnOff.cluster_id,
+                    ENDPOINT_ID: 2,
+                },
+            )
+        ],
+        cluster_id=OnOff.cluster_id,
+        cluster_type=ClusterType.Client,
+        endpoint_id=2,
+        unique_id_suffix="button",
+        translation_key="button",
+        fallback_name="Button",
     )
     .enum(
         SonoffCluster.AttributeDefs.external_trigger_mode.name,

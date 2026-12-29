@@ -2,12 +2,18 @@
 
 from zigpy import types
 import zigpy.types as t
+from zigpy.zcl import ClusterType
 from zigpy.zcl.clusters.general import OnOff
 from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, ZCLAttributeDef
 
-from zhaquirks.builder import BinarySensorDeviceClass, EntityFilter, QuirkBuilder
+from zhaquirks.builder import (
+    BinarySensorDeviceClass,
+    ButtonEvent,
+    ButtonEventType,
+    QuirkBuilder,
+)
 from zhaquirks.clusters import CustomCluster
-from zhaquirks.const import BUTTON, COMMAND, COMMAND_TOGGLE, ENDPOINT_ID, SHORT_PRESS
+from zhaquirks.const import CLUSTER_ID, COMMAND, COMMAND_TOGGLE, ENDPOINT_ID
 
 
 class SonoffExternalSwitchTriggerType(types.enum8):
@@ -55,15 +61,32 @@ class SonoffCluster(CustomCluster):
     .applies_to("SONOFF", "MINI-ZBD")
     .replaces(SonoffCluster)
     # The external switch input only sends toggles, so ZHA's opening sensor can't show
-    # its state.
-    .removes_entity(
-        EntityFilter(
-            cluster_id=OnOff.cluster_id,
-            device_class=BinarySensorDeviceClass.OPENING,
-        )
+    # its state. It is only disabled for now, as existing automations may use it.
+    .change_entity_metadata(
+        cluster_id=OnOff.cluster_id,
+        cluster_type=ClusterType.Client,
+        # The button event entity is on the same cluster
+        function=lambda entity: entity.device_class == BinarySensorDeviceClass.OPENING,
+        new_entity_registry_enabled_default=False,
     )
-    .device_automation_triggers(
-        {(SHORT_PRESS, BUTTON): {COMMAND: COMMAND_TOGGLE, ENDPOINT_ID: 1}}
+    # Depending on the external trigger mode, a toggle is a press of a push-button or
+    # a flip of a rocker switch
+    .button_event(
+        events=[
+            ButtonEvent(
+                event_type=ButtonEventType.SINGLE_PRESS,
+                event_data={
+                    COMMAND: COMMAND_TOGGLE,
+                    CLUSTER_ID: OnOff.cluster_id,
+                    ENDPOINT_ID: 1,
+                },
+            )
+        ],
+        cluster_id=OnOff.cluster_id,
+        cluster_type=ClusterType.Client,
+        unique_id_suffix="button",
+        translation_key="button",
+        fallback_name="Button",
     )
     .enum(
         SonoffCluster.AttributeDefs.external_trigger_mode.name,
