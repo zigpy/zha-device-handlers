@@ -19,8 +19,13 @@ from zhaquirks.builder import (
     UnitOfLength,
     UnitOfTime,
 )
-from zhaquirks.tuya import TuyaLocalCluster, TuyaPowerConfigurationCluster2AAA
+from zhaquirks.tuya import (
+    TUYA_CLUSTER_ID,
+    TuyaLocalCluster,
+    TuyaPowerConfigurationCluster2AAA,
+)
 from zhaquirks.tuya.builder import TuyaQuirkBuilder
+from zhaquirks.tuya.mcu import DPToAttributeMapping, TuyaMCUCluster
 
 
 class TuyaOccupancySensing(OccupancySensing, TuyaLocalCluster):
@@ -91,6 +96,14 @@ class TuyaPresenceStateV02(t.enum8):
     Small = 0x03
     Huge = 0x04
     Gigantic = 0x05
+
+
+class TuyaPresenceStateV03(t.enum8):
+    """Tuya presence state enum, variation 03."""
+
+    Unoccupied = 0x00
+    Presence = 0x01
+    Movement = 0x02
 
 
 class TuyaBreakerMode(t.enum8):
@@ -252,8 +265,6 @@ base_tuya_motion = (
 
 (
     base_tuya_motion.clone()
-    .applies_to("_TZE200_gkfbdvyx", "TS0601")
-    .applies_to("_TZE204_gkfbdvyx", "TS0601")
     .applies_to("_TZE200_ya4ft0w4", "TS0601")
     .applies_to("_TZE204_ya4ft0w4", "TS0601")
     .tuya_dp(
@@ -1711,6 +1722,131 @@ base_tuya_motion = (
     .replaces(MotionWithReset)
     .replaces(TuyaPowerConfigurationCluster2AAA)
     .tuya_enchantment()
+    .skip_configuration()
+    .add_to_registry()
+)
+
+
+# Tuya mmWave radar 24GHz, _TZE204_gkfbdvyx
+# Loginovo Smart Human Presence Sensor M100, Model C3007
+# TZ-HS-24G / ZY-M100-24G / Ceiling Human Breathe Sensor 24G
+(
+    TuyaQuirkBuilder("_TZE204_gkfbdvyx", "TS0601")
+    .applies_to("_TZE200_gkfbdvyx", "TS0601")
+    # 0: presence="none", state=false
+    # 1: presence="presence" state=true triggers only with presence sensitivity on low
+    # 2: presence="move" state=true
+    # DP 104 is not occupancy: it holds timed states (nobody for 5 min, ...)
+    .tuya_dp_multi(
+        dp_id=1,
+        attribute_mapping=[
+            DPToAttributeMapping(
+                ep_attribute=TuyaOccupancySensing.ep_attribute,
+                attribute_name=OccupancySensing.AttributeDefs.occupancy.name,
+                converter=lambda x: x in (1, 2),
+            ),
+            DPToAttributeMapping(
+                ep_attribute=TuyaMCUCluster.ep_attribute,
+                attribute_name="presence",
+                converter=TuyaPresenceStateV03,
+            ),
+        ],
+    )
+    .tuya_attribute(
+        dp_id=1,
+        attribute_name="presence",
+        type=TuyaPresenceStateV03,
+    )
+    .enum(
+        attribute_name="presence",
+        enum_class=TuyaPresenceStateV03,
+        cluster_id=TUYA_CLUSTER_ID,
+        entity_platform=EntityPlatform.SENSOR,
+        entity_type=EntityType.STANDARD,
+        translation_key="presence_state",
+        fallback_name="Presence state",
+    )
+    .adds(TuyaOccupancySensing)
+    # Attribute names of the ya4ft0w4 quirk that matched this device before
+    .tuya_number(
+        dp_id=2,
+        attribute_name="move_sensitivity",
+        type=t.uint16_t,
+        min_value=1,
+        max_value=10,
+        step=1,
+        translation_key="motion_sensitivity",
+        fallback_name="Motion sensitivity",
+    )
+    .tuya_number(
+        dp_id=3,
+        attribute_name="detection_distance_min",
+        type=t.uint16_t,
+        multiplier=0.01,
+        device_class=SensorDeviceClass.DISTANCE,
+        unit=UnitOfLength.METERS,
+        min_value=0,
+        max_value=6,
+        step=0.5,
+        translation_key="detection_distance_min",
+        fallback_name="Minimum range",
+    )
+    .tuya_number(
+        dp_id=4,
+        attribute_name="detection_distance_max",
+        type=t.uint16_t,
+        multiplier=0.01,
+        device_class=SensorDeviceClass.DISTANCE,
+        unit=UnitOfLength.METERS,
+        min_value=0.5,
+        max_value=9,  # tested on 6m
+        step=0.5,
+        translation_key="detection_distance_max",
+        fallback_name="Maximum range",
+    )
+    .tuya_sensor(
+        dp_id=9,
+        attribute_name="distance",
+        type=t.uint16_t,
+        state_class=SensorStateClass.MEASUREMENT,
+        device_class=SensorDeviceClass.DISTANCE,
+        unit=UnitOfLength.METERS,
+        multiplier=0.1,
+        entity_type=EntityType.STANDARD,
+        translation_key="target_distance",
+        fallback_name="Target distance",
+    )
+    .tuya_switch(
+        # Turns distance reporting on and off
+        dp_id=101,
+        attribute_name="distance_tracking",
+        entity_type=EntityType.CONFIG,
+        translation_key="distance_tracking",
+        fallback_name="Distance tracking",
+    )
+    .tuya_number(
+        dp_id=102,
+        attribute_name="presence_sensitivity",
+        type=t.uint16_t,
+        min_value=1,
+        max_value=10,
+        step=1,
+        translation_key="presence_sensitivity",
+        fallback_name="Presence sensitivity",
+    )
+    .tuya_illuminance(dp_id=103)
+    .tuya_number(
+        dp_id=105,
+        attribute_name="presence_timeout",
+        type=t.uint16_t,
+        device_class=SensorDeviceClass.DURATION,
+        unit=UnitOfTime.SECONDS,
+        min_value=5,
+        max_value=15000,
+        step=5,
+        translation_key="fading_time",
+        fallback_name="Fading time",
+    )
     .skip_configuration()
     .add_to_registry()
 )
