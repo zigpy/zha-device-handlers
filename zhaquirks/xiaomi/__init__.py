@@ -647,7 +647,7 @@ class LocalOccupancyCluster(LocalDataCluster, OccupancyCluster):
     def handle_cluster_general_request(
         self,
         hdr: zigpy.zcl.foundation.ZCLHeader,
-        args: list,
+        args: zigpy.zcl.foundation.CommandSchema | bytes,
         *,
         dst_addressing: AddressingMode | None = None,
     ) -> None:

@@ -120,7 +120,7 @@ class CandeoSceneSwitchRemoteCluster(CustomCluster):
     def handle_cluster_request(
         self,
         hdr: foundation.ZCLHeader,
-        args: CandeoSceneSwitchRemoteClusterCommand,
+        args: foundation.CommandSchema | bytes,
         *,
         dst_addressing: t.AddrMode | None = None,
     ):

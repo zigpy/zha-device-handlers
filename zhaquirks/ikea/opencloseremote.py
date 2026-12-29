@@ -1,7 +1,5 @@
 """Device handler for IKEA of Sweden TRADFRI remote control."""
 
-from typing import Any
-
 from zigpy.profiles import zha
 import zigpy.types as t
 from zigpy.zcl import ClusterType, foundation
@@ -57,7 +55,7 @@ class IkeaWindowCovering(CustomCluster, WindowCovering):
     def handle_cluster_request(
         self,
         hdr: foundation.ZCLHeader,
-        args: list[Any],
+        args: foundation.CommandSchema | bytes,
         *,
         dst_addressing: t.AddrMode | None = None,
     ) -> None:

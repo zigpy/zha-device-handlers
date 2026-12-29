@@ -58,7 +58,7 @@ class StyrbarScenesCluster(ScenesCluster):
     def handle_cluster_request(
         self,
         hdr: foundation.ZCLHeader,
-        args: list[Any],
+        args: foundation.CommandSchema | bytes,
         *,
         # This parameter is unused and kept only for backwards compatibility
         dst_addressing: t.AddrMode | None = None,
@@ -85,7 +85,7 @@ class StyrbarOnOffCluster(CustomCluster, OnOff):
     def handle_message(
         self,
         hdr: foundation.ZCLHeader,
-        args: list[Any],
+        args: foundation.CommandSchema | bytes,
     ) -> None:
         """Handle a message, unless it is the `on` of an arrow hold."""
         if (

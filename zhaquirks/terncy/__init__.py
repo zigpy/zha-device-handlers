@@ -2,7 +2,6 @@
 
 from collections import deque
 import math
-from typing import Any
 
 import zigpy.types as t
 from zigpy.zcl import ClusterType, foundation
@@ -184,7 +183,7 @@ class TerncyRawCluster(CustomCluster):
     def handle_cluster_request(
         self,
         hdr: foundation.ZCLHeader,
-        args: list[Any],
+        args: foundation.CommandSchema | bytes,
         *,
         dst_addressing: t.AddrMode | None = None,
     ):

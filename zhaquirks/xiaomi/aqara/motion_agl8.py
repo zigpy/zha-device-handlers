@@ -8,6 +8,7 @@ from zigpy.typing import AddressingMode
 from zigpy.zcl import foundation
 from zigpy.zcl.foundation import (
     BaseAttributeDefs,
+    CommandSchema,
     DataTypeId,
     ZCLAttributeDef,
     ZCLHeader,
@@ -51,7 +52,7 @@ class FP300PowerConfigurationVoltage(XiaomiPowerConfigurationPercent):
     def handle_cluster_general_request(
         self,
         hdr: ZCLHeader,
-        args: list,
+        args: CommandSchema | bytes,
         *,
         dst_addressing: AddressingMode | None = None,
     ) -> None:

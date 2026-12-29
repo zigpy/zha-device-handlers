@@ -1,6 +1,6 @@
 """Namron Simplify wireless remote (4512793)."""
 
-from typing import Any, Final
+from typing import Final
 
 import zigpy.types as t
 from zigpy.zcl import ClusterType, foundation
@@ -83,7 +83,7 @@ class NamronPrivateRemoteCluster(CustomCluster):
     def handle_cluster_request(
         self,
         hdr: foundation.ZCLHeader,
-        args: Any,
+        args: foundation.CommandSchema | bytes,
         *,
         dst_addressing: t.AddrMode | None = None,
     ) -> None:
