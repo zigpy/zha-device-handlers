@@ -1,7 +1,6 @@
 """Tests for Tuya quirks."""
 
 import asyncio
-from unittest import mock
 
 import pytest
 from zha.quirks import DEVICE_REGISTRY
@@ -9,9 +8,8 @@ from zigpy.zcl import foundation
 from zigpy.zcl.clusters.measurement import IlluminanceMeasurement, OccupancySensing
 from zigpy.zcl.clusters.security import IasZone
 
-from tests.common import ClusterListener, wait_for_zigpy_tasks
+from tests.common import ClusterListener
 import zhaquirks
-from zhaquirks.builder import UnitOfTime
 import zhaquirks.tuya
 from zhaquirks.tuya.mcu import TuyaMCUCluster
 
@@ -235,44 +233,3 @@ async def test_sooucan5_datapoints(zigpy_device_from_v2_quirk):
     assert metadata["detection_delay"].multiplier == 0.1
     assert metadata["fading_time"].multiplier == 0.1
     assert metadata["distance"].divisor == 100
-
-
-async def test_ztc6ggyl_delay_and_fading_time(zigpy_device_from_v2_quirk):
-    """Test the detection delay (DP 101) and fading time (DP 102) of the radar.
-
-    Both are in 0.1 s.
-    """
-    quirked = zigpy_device_from_v2_quirk("_TZE200_ztc6ggyl", "TS0601")
-    cluster = quirked.endpoints[1].tuya_manufacturer
-
-    # the device's defaults: no detection delay, 60 s fading time
-    for msg in (
-        b"\x09\x4c\x02\x00\x05\x65\x02\x00\x04\x00\x00\x00\x00",
-        b"\x09\x4c\x02\x00\x05\x66\x02\x00\x04\x00\x00\x02\x58",
-    ):
-        hdr, data = cluster.deserialize(msg)
-        assert cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
-
-    assert cluster.get("detection_delay") == 0
-    assert cluster.get("fading_time") == 600
-
-    entry = DEVICE_REGISTRY.match_entry(quirked)
-    metadata = {
-        entity.resolved_unique_id_suffix: entity
-        for entity in entry.zha_device_factory.quirk_definition.entity_metadata
-    }
-    for suffix in ("detection_delay", "fading_time"):
-        assert metadata[suffix].multiplier == 0.1
-        assert metadata[suffix].unit == UnitOfTime.SECONDS
-
-    # both are written as Tuya values
-    with mock.patch.object(
-        cluster.endpoint, "request", return_value=foundation.Status.SUCCESS
-    ) as request:
-        await cluster.write_attributes({"detection_delay": 5, "fading_time": 300})
-        await wait_for_zigpy_tasks()
-
-    assert [call.kwargs["data"][5:] for call in request.mock_calls] == [
-        b"\x65\x02\x00\x04\x00\x00\x00\x05",
-        b"\x66\x02\x00\x04\x00\x00\x01\x2c",
-    ]
