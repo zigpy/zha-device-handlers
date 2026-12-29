@@ -10,7 +10,7 @@ from zigpy.zcl.clusters.general import (
 from zigpy.zcl.clusters.measurement import RelativeHumidity
 from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, ZCLAttributeDef
 
-from zhaquirks.builder import EntityFilter, EntityType, QuirkBuilder
+from zhaquirks.builder import EntityType, QuirkBuilder
 from zhaquirks.clusters import CustomCluster
 from zhaquirks.develco.power_plug import WholeDegreeDeviceTemperature
 from zhaquirks.nodon import NODON
@@ -72,11 +72,9 @@ pilot_wire_base = (
     # pilot wire mode after a power loss (Off: frost protection, On: comfort,
     # Toggle, Previous: last mode).
     .change_entity_metadata(
-        filter=EntityFilter(
-            entity_cls=Switch,
-            endpoint_id=1,
-            cluster_id=OnOff.cluster_id,
-        ),
+        entity_cls=Switch,
+        endpoint_id=1,
+        cluster_id=OnOff.cluster_id,
         new_entity_registry_enabled_default=False,
     )
     .enum(

@@ -8,6 +8,7 @@ from unittest import mock
 import pytest
 from zha.application import Platform
 from zha.application.platforms import PlatformEntity
+from zha.application.platforms.alarm_control_panel import AlarmControlPanel
 from zha.application.platforms.button import IdentifyButton
 from zha.application.platforms.cover import Cover
 from zha.application.platforms.light import HueLight, Light
@@ -866,23 +867,28 @@ async def test_change_entity_metadata_uses_entity_filter() -> None:
         assert rssi.fallback_name != "Changed battery"
 
 
-async def test_change_entity_metadata_with_filter() -> None:
-    """Test changing the metadata of the entities an `EntityFilter` matches."""
+async def test_change_entity_metadata_filter_fields() -> None:
+    """Test matching by class, platform, translation key and device class."""
     registry = DeviceRegistry()
     (
         QuirkBuilder("CentraLite", "3405-L")
         .change_entity_metadata(
-            filter=EntityFilter(entity_cls=Temperature, endpoint_id=1),
-            new_fallback_name="Changed temperature",
+            entity_cls=IdentifyButton, new_fallback_name="Changed by class"
         )
         .change_entity_metadata(
-            filter=EntityFilter(entity_cls=IdentifyButton),
-            new_entity_registry_enabled_default=False,
+            platform=Platform.ALARM_CONTROL_PANEL,
+            new_fallback_name="Changed by platform",
         )
         .change_entity_metadata(
-            # The device has no endpoint 2
-            filter=EntityFilter(entity_cls=Temperature, endpoint_id=2),
-            new_fallback_name="Not applied",
+            translation_key="rssi", new_fallback_name="Changed by translation key"
+        )
+        .change_entity_metadata(
+            device_class=SensorDeviceClass.TEMPERATURE,
+            new_fallback_name="Changed by device class",
+        )
+        # All fields have to match, and the device has no endpoint 2
+        .change_entity_metadata(
+            entity_cls=Temperature, endpoint_id=2, new_fallback_name="Changed by none"
         )
         .add_to_registry(registry)
     )
@@ -891,43 +897,18 @@ async def test_change_entity_metadata_with_filter() -> None:
         device = await join_device_from_diagnostics(
             gateway, "centralite-3405-l-0x10025310.json", registry
         )
-        entities = device.platform_entities.values()
-        temperature = device.get_platform_entity(
-            Platform.SENSOR, unique_id=f"{IEEE}-1-1026"
-        )
-        identify = next(e for e in entities if type(e) is IdentifyButton)
-        others = [e for e in entities if e is not temperature]
 
-        # Each change only applies to the entity its filter matches
-        assert temperature.fallback_name == "Changed temperature"
-        assert temperature.entity_registry_enabled_default is True
-        assert identify.entity_registry_enabled_default is False
-        assert all(
-            e.fallback_name not in ("Changed temperature", "Not applied")
-            for e in others
-        )
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {"endpoint_id": 1},
-        {"cluster_id": TemperatureMeasurement.cluster_id},
-        {"cluster_type": ClusterType.Server},
-        {"unique_id_suffix": "1-1026"},
-        {"function": lambda entity: True},
-    ],
-)
-def test_change_entity_metadata_filter_and_fields_rejected(kwargs) -> None:
-    """Test that a filter can't be combined with the separate filter arguments."""
-    builder = QuirkBuilder("CentraLite", "3405-L")
-
-    with pytest.raises(ValueError, match="Pass either a `filter`"):
-        builder.change_entity_metadata(
-            filter=EntityFilter(entity_cls=Temperature),
-            new_fallback_name="Nope",
-            **kwargs,
-        )
+        # Each change only applies to the entity it matches
+        assert {
+            entity.fallback_name: type(entity)
+            for entity in device.platform_entities.values()
+            if (entity.fallback_name or "").startswith("Changed")
+        } == {
+            "Changed by class": IdentifyButton,
+            "Changed by platform": AlarmControlPanel,
+            "Changed by translation key": RSSISensor,
+            "Changed by device class": Temperature,
+        }
 
 
 async def test_v2_entity_unique_id_omits_cluster_id() -> None:
