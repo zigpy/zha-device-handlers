@@ -192,7 +192,7 @@ class TuyaMotionDetectionMode(t.enum8):
 
     Only_PIR = 0x00
     PIR_and_radar = 0x01
-    Only_radar = 0x03
+    Only_radar = 0x02
 
 
 base_tuya_motion = (
