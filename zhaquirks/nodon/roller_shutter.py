@@ -21,7 +21,11 @@ class NodOnWindowCovering(WindowCovering, CustomCluster):
     class AttributeDefs(WindowCovering.AttributeDefs):
         """Attribute definitions."""
 
-        # The device uses IDs 0x0001-0x0004 for the attributes below
+        # The device has no standard attributes at 0x0001-0x0004: it uses these IDs
+        # for the manufacturer-specific calibration attributes below. zigpy could
+        # keep both definitions, told apart by the manufacturer code, but the
+        # cluster attribute UI in Home Assistant lists only one attribute per ID
+        # (https://github.com/zigpy/zha/issues/921), so the standard ones are removed.
         physical_closed_limit_lift = None
         physical_closed_limit_tilt = None
         current_position_lift = None
