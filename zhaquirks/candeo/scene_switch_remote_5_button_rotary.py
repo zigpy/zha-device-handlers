@@ -81,7 +81,7 @@ class CandeoSceneSwitchRemoteRingActionMap(t.enum8):
     continued_rotating = 0x03
 
 
-class CandeoSceneSwitchRemoteClusterCommand(t.Struct):
+class CandeoSceneSwitchRemoteClusterCommand(foundation.CommandSchema):
     """CandeoSceneSwitchRemoteClusterCommand."""
 
     message_type: CandeoSceneSwitchRemoteMessageType
