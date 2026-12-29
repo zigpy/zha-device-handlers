@@ -866,6 +866,68 @@ async def test_change_entity_metadata_uses_entity_filter() -> None:
         assert rssi.fallback_name != "Changed battery"
 
 
+async def test_change_entity_metadata_with_filter() -> None:
+    """Test changing the metadata of the entities an `EntityFilter` matches."""
+    registry = DeviceRegistry()
+    (
+        QuirkBuilder("CentraLite", "3405-L")
+        .change_entity_metadata(
+            filter=EntityFilter(entity_cls=Temperature, endpoint_id=1),
+            new_fallback_name="Changed temperature",
+        )
+        .change_entity_metadata(
+            filter=EntityFilter(entity_cls=IdentifyButton),
+            new_entity_registry_enabled_default=False,
+        )
+        .change_entity_metadata(
+            # The device has no endpoint 2
+            filter=EntityFilter(entity_cls=Temperature, endpoint_id=2),
+            new_fallback_name="Not applied",
+        )
+        .add_to_registry(registry)
+    )
+
+    async with zha_gateway() as gateway:
+        device = await join_device_from_diagnostics(
+            gateway, "centralite-3405-l-0x10025310.json", registry
+        )
+        entities = device.platform_entities.values()
+        temperature = device.get_platform_entity(
+            Platform.SENSOR, unique_id=f"{IEEE}-1-1026"
+        )
+        identify = next(e for e in entities if type(e) is IdentifyButton)
+        others = [e for e in entities if e not in (temperature, identify)]
+
+        assert temperature.fallback_name == "Changed temperature"
+        assert identify.entity_registry_enabled_default is False
+        assert all(
+            e.fallback_name not in ("Changed temperature", "Not applied")
+            for e in others
+        )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"endpoint_id": 1},
+        {"cluster_id": TemperatureMeasurement.cluster_id},
+        {"cluster_type": ClusterType.Server},
+        {"unique_id_suffix": "1-1026"},
+        {"function": lambda entity: True},
+    ],
+)
+def test_change_entity_metadata_filter_and_fields_rejected(kwargs) -> None:
+    """Test that a filter can't be combined with the separate filter arguments."""
+    builder = QuirkBuilder("CentraLite", "3405-L")
+
+    with pytest.raises(ValueError, match="Pass either a `filter`"):
+        builder.change_entity_metadata(
+            filter=EntityFilter(entity_cls=Temperature),
+            new_fallback_name="Nope",
+            **kwargs,
+        )
+
+
 async def test_v2_entity_unique_id_omits_cluster_id() -> None:
     """Test that entities from quirk metadata use the endpoint-level unique ID base."""
     registry = DeviceRegistry()
