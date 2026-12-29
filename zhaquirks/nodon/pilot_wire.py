@@ -61,8 +61,9 @@ class AdeoPilotWireCluster(NodOnPilotWireCluster):
     manufacturer_id_override: t.uint16_t = NODON_MANUFACTURER_ID
 
 
-nodon = (
-    QuirkBuilder(NODON, "SIN-4-FP-21")
+# The SIN-4-FP-21, its Adeo variant and the FPS-4-1-00 share the pilot wire cluster
+pilot_wire_base = (
+    QuirkBuilder()
     .replaces(NodOnPilotWireCluster)
     # Disable the On/Off switch by default: the heater is controlled through the
     # pilot wire mode. The "start-up behavior" select (start_up_on_off) on the
@@ -88,16 +89,20 @@ nodon = (
 )
 
 
-adeo = (
-    nodon.clone(omit_man_model_data=True)
+pilot_wire_base.clone().applies_to(NODON, "SIN-4-FP-21").add_to_registry()
+
+
+(
+    pilot_wire_base.clone()
     .applies_to(ADEO, "SIN-4-FP-21_EQU")
     .replaces(AdeoPilotWireCluster)
+    .add_to_registry()
 )
 
 
-fps = (
-    QuirkBuilder(NODON, "FPS-4-1-00")
-    .replaces(NodOnPilotWireCluster)
+(
+    pilot_wire_base.clone()
+    .applies_to(NODON, "FPS-4-1-00")
     # The humidity cluster is declared, but the firmware always reports an
     # invalid measured value (0xFFFF)
     .removes(RelativeHumidity.cluster_id)
@@ -109,28 +114,5 @@ fps = (
         endpoint_id=1,
         cluster_id=DeviceTemperatureCluster.cluster_id,
     )
-    # Like the SIN-4-FP-21: the heater is controlled through the pilot wire mode,
-    # so the On/Off switch is disabled by default. The start-up behavior select
-    # stays enabled.
-    .change_entity_metadata(
-        endpoint_id=1,
-        cluster_id=OnOff.cluster_id,
-        function=lambda entity: entity.__class__.__name__ == "Switch",
-        new_entity_registry_enabled_default=False,
-    )
-    .enum(
-        attribute_name=NodOnPilotWireCluster.AttributeDefs.pilot_wire_mode.name,
-        enum_class=NodOnPilotWireMode,
-        cluster_id=NodOnPilotWireCluster.cluster_id,
-        entity_type=EntityType.STANDARD,
-        # The heater's main control, primary instead of the disabled switch
-        primary=True,
-        translation_key="pilot_wire_mode",
-        fallback_name="Pilot wire mode",
-    )
+    .add_to_registry()
 )
-
-
-nodon.add_to_registry()
-adeo.add_to_registry()
-fps.add_to_registry()
