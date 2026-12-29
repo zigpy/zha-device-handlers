@@ -17,7 +17,7 @@ class OnOffSIN4_1_20(OnOff, CustomCluster):
     class AttributeDefs(OnOff.AttributeDefs):
         """Attribute definitions."""
 
-        """Select the switch type wire to the device. Available from version > V3.4.0."""
+        # Type of the switch wired to the device, from firmware above 3.4.0
         switch_type = ZCLAttributeDef(
             id=0x1001,
             type=NodOnSwitchType,
@@ -26,7 +26,7 @@ class OnOffSIN4_1_20(OnOff, CustomCluster):
             is_manufacturer_specific=True,
         )
 
-        """Set the impulse duration in milliseconds (set value to 0 to deactivate the impulse mode). """
+        # Impulse duration in milliseconds, 0 turns the impulse mode off
         impulse_mode_duration = ZCLAttributeDef(
             id=0x0001,
             type=t.uint16_t,
@@ -41,7 +41,7 @@ class OnOffSIN4_2_20(OnOff, CustomCluster):
     class AttributeDefs(OnOff.AttributeDefs):
         """Attribute definitions."""
 
-        """Select the switch type wire to the device. Available from version > V3.4.0."""
+        # Type of the switch wired to the device, from firmware above 3.4.0
         switch_type = ZCLAttributeDef(
             id=0x1001,
             type=NodOnSwitchType,
@@ -89,18 +89,18 @@ class OnOffSIN4_2_20(OnOff, CustomCluster):
     .replaces(OnOffSIN4_2_20, endpoint_id=1)
     .replaces(OnOffSIN4_2_20, endpoint_id=2)
     .enum(
-        attribute_name=OnOffSIN4_1_20.AttributeDefs.switch_type.name,
+        attribute_name=OnOffSIN4_2_20.AttributeDefs.switch_type.name,
         enum_class=NodOnSwitchType,
-        cluster_id=OnOffSIN4_1_20.cluster_id,
+        cluster_id=OnOffSIN4_2_20.cluster_id,
         endpoint_id=1,
         initially_disabled=True,
         translation_key="switch_type",
         fallback_name="Switch type",
     )
     .enum(
-        attribute_name=OnOffSIN4_1_20.AttributeDefs.switch_type.name,
+        attribute_name=OnOffSIN4_2_20.AttributeDefs.switch_type.name,
         enum_class=NodOnSwitchType,
-        cluster_id=OnOffSIN4_1_20.cluster_id,
+        cluster_id=OnOffSIN4_2_20.cluster_id,
         endpoint_id=2,
         initially_disabled=True,
         translation_key="switch_type",
