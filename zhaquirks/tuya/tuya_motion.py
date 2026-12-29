@@ -524,6 +524,18 @@ base_tuya_motion = (
     )
     .tuya_number(
         dp_id=107,
+        attribute_name="detection_distance_max",
+        type=t.uint16_t,
+        device_class=NumberDeviceClass.DISTANCE,
+        unit=UnitOfLength.CENTIMETERS,
+        min_value=0,
+        max_value=840,
+        step=1,
+        translation_key="detection_distance_max",
+        fallback_name="Maximum range",
+    )
+    .tuya_number(
+        dp_id=108,
         attribute_name="detection_distance_min",
         type=t.uint16_t,
         device_class=NumberDeviceClass.DISTANCE,
@@ -533,18 +545,6 @@ base_tuya_motion = (
         step=1,
         translation_key="detection_distance_min",
         fallback_name="Minimum range",
-    )
-    .tuya_number(
-        dp_id=108,
-        attribute_name="detection_distance_max",
-        type=t.uint16_t,
-        device_class=NumberDeviceClass.DISTANCE,
-        unit=UnitOfLength.CENTIMETERS,
-        min_value=0.75,
-        max_value=840,
-        step=1,
-        translation_key="detection_distance_max",
-        fallback_name="Maximum range",
     )
     .tuya_number(
         dp_id=111,
@@ -1681,17 +1681,6 @@ base_tuya_motion = (
     )
     .tuya_number(
         dp_id=111,
-        attribute_name="breath_detection_min",
-        type=t.uint16_t,
-        min_value=0,
-        max_value=600,
-        step=10,
-        unit=UnitOfLength.CENTIMETERS,
-        translation_key="breath_detection_min",
-        fallback_name="Breath detection min",
-    )
-    .tuya_number(
-        dp_id=112,
         attribute_name="breath_detection_max",
         type=t.uint16_t,
         min_value=0,
@@ -1700,6 +1689,17 @@ base_tuya_motion = (
         unit=UnitOfLength.CENTIMETERS,
         translation_key="breath_detection_max",
         fallback_name="Breath detection max",
+    )
+    .tuya_number(
+        dp_id=112,
+        attribute_name="breath_detection_min",
+        type=t.uint16_t,
+        min_value=0,
+        max_value=600,
+        step=10,
+        unit=UnitOfLength.CENTIMETERS,
+        translation_key="breath_detection_min",
+        fallback_name="Breath detection min",
     )
     .skip_configuration()
     .add_to_registry()
