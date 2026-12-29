@@ -27,12 +27,17 @@ class TuyaOccupancySensing(OccupancySensing, TuyaLocalCluster):
     """Tuya local OccupancySensing cluster."""
 
 
-class TuyaMotionWithReset(IasZone, TuyaLocalCluster):
-    """Tuya local IAS motion cluster with reset."""
+class TuyaMotion(IasZone, TuyaLocalCluster):
+    """Tuya local IAS motion cluster."""
 
     _CONSTANT_ATTRIBUTES = {
         IasZone.AttributeDefs.zone_type.id: IasZone.ZoneType.Motion_Sensor
     }
+
+
+class TuyaMotionWithReset(TuyaMotion):
+    """Tuya local IAS motion cluster with reset."""
+
     reset_s: int = 15
 
     def __init__(self, *args, **kwargs):
@@ -1716,11 +1721,12 @@ base_tuya_motion = (
 )
 
 # Tuya PIR & luminance sensor, TS0601
+# Reports the end of motion itself, so no software reset.
 (
     TuyaQuirkBuilder("_TZE200_f1pvdgoh", "TS0601")
     .tuya_ias(
         dp_id=1,
-        ias_cfg=TuyaMotionWithReset,
+        ias_cfg=TuyaMotion,
         converter=lambda x: IasZone.ZoneStatus.Alarm_1 if x == 0 else 0,
     )
     .tuya_illuminance(dp_id=101)
