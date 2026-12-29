@@ -33,7 +33,8 @@ class VoltagePowerConfiguration(XiaomiPowerConfiguration):
     sets the battery percentage for it.
     """
 
-    # one CR2450 cell, reported in 100 mV steps
+    # One CR2450 cell, reported in 100 mV steps. The sensor keeps working down to
+    # about 2.1 V, and starting at 2.85 V would only leave 0, 33 and 100%.
     MAX_VOLTS_MV = 3000
     MIN_VOLTS_MV = 2100
 
