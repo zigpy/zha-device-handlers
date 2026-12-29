@@ -544,7 +544,7 @@ class TuyaWindowCovering(WindowCovering, TuyaLocalCluster):
                 endpoint_id=self.endpoint.endpoint_id,
                 cluster_name=self.ep_attribute,
                 cluster_attr=WindowCovering.AttributeDefs.current_position_lift_percentage.name,
-                attr_value=args[0],
+                attr_value=args[0] if args else kwargs["percentage_lift_value"],
                 expect_reply=expect_reply,
                 manufacturer=manufacturer,
             )

@@ -2,7 +2,8 @@
 
 from zigpy import types
 import zigpy.types as t
-from zigpy.zcl.clusters.general import OnOff
+from zigpy.zcl import ClusterType
+from zigpy.zcl.clusters.general import KeepAlive, OnOff
 from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, ZCLAttributeDef
 
 from zhaquirks.builder import QuirkBuilder
@@ -162,6 +163,8 @@ zb2gs_l_quirk = (
 zb2gs_quirk = (
     zb2gs_l_quirk.clone()
     .applies_to("SONOFF", "MINI-ZB2GS")
+    # The device reads the coordinator's KeepAlive cluster without advertising it.
+    .adds(KeepAlive, cluster_type=ClusterType.Client, endpoint_id=1)
     .switch(
         SonoffCluster.AttributeDefs.turbo_mode.name,
         SonoffCluster.cluster_id,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
@@ -10,10 +10,12 @@ from typing import TYPE_CHECKING, Any
 # `discovery` must be imported before `zha.zigbee.device`: the platform modules
 # it loads participate in an import cycle with the device module and cannot be
 # loaded while `zha.zigbee.device` is only partially initialized.
-from zha.application import Platform, discovery  # noqa: F401
-from zha.application.platforms import PlatformEntity, ZclPlatformEntity
+from zha.application import EntityType, Platform, discovery  # noqa: F401
+from zha.application.platforms import EntityCategory, PlatformEntity, ZclPlatformEntity
+from zha.zigbee.child_device import ChildDevice
 from zha.zigbee.device import BaseDevice, ZigbeeDevice
 import zigpy.device
+from zigpy.typing import UNDEFINED
 import zigpy.zcl
 from zigpy.zcl import ClusterType
 
@@ -25,6 +27,12 @@ from zhaquirks.builder.metadata import AddedEntityMetadata, QuirkDefinition
 
 if TYPE_CHECKING:
     from zha.application.gateway import Gateway
+
+_ENTITY_TYPE_TO_CATEGORY: dict[EntityType, EntityCategory | None] = {
+    EntityType.CONFIG: EntityCategory.CONFIG,
+    EntityType.DIAGNOSTIC: EntityCategory.DIAGNOSTIC,
+    EntityType.STANDARD: None,
+}
 
 
 def create_added_entities(
@@ -181,6 +189,21 @@ class QuirkV2Device(ZigbeeDevice):
     ) -> dict[tuple[str, str], dict[str, str]]:
         return dict(self._quirk_definition.device_automation_triggers)
 
+    def _quirk_child_devices(self) -> Sequence[ChildDevice] | None:
+        if self._quirk_definition.child_devices is None:
+            return None
+
+        return [
+            ChildDevice(
+                id=child_device.id,
+                endpoint_ids=child_device.endpoint_ids,
+                translation_key=child_device.translation_key,
+                translation_placeholders=child_device.translation_placeholders or None,
+                fallback_name=child_device.fallback_name,
+            )
+            for child_device in self._quirk_definition.child_devices
+        ]
+
     def _is_entity_removed_by_quirk(self, entity: PlatformEntity) -> bool:
         if entity.PLATFORM == Platform.VIRTUAL:
             return False
@@ -213,13 +236,18 @@ class QuirkV2Device(ZigbeeDevice):
             if meta.new_state_class is not None:
                 entity._attr_state_class = meta.new_state_class
             if meta.new_entity_category is not None:
-                entity._attr_entity_category = meta.new_entity_category
+                # A standard entity has no category, as in ZHA's entity base
+                entity._attr_entity_category = _ENTITY_TYPE_TO_CATEGORY.get(
+                    meta.new_entity_category, meta.new_entity_category
+                )
             if meta.new_entity_registry_enabled_default is not None:
                 entity._attr_entity_registry_enabled_default = (
                     meta.new_entity_registry_enabled_default
                 )
             if meta.new_fallback_name is not None:
                 entity._attr_fallback_name = meta.new_fallback_name
+            if meta.new_child_device_id is not UNDEFINED:
+                entity._attr_child_device_id = meta.new_child_device_id
 
 
 @dataclass(frozen=True)
