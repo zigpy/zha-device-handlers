@@ -243,3 +243,28 @@ async def test_giex_03_quirk(zigpy_device_from_v2_quirk, model, manuf):
         assert status == [
             foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
         ]
+
+
+@pytest.mark.parametrize(
+    "payload,flow", [(b"\x00\x00\x00\x00", 0), (b"\x00\x00\x01\x90", 400)]
+)
+def test_ultrasonic_water_meter_flow(zigpy_device_from_v2_quirk, payload, flow):
+    """Test that the raw flow rate of the 214C water meter is decoded."""
+
+    quirked = zigpy_device_from_v2_quirk("_TZE200_zlwr0raf", "TS0601")
+    tuya_cluster = quirked.endpoints[1].tuya_manufacturer
+    metering = quirked.endpoints[1].smartenergy_metering
+    listener = ClusterListener(metering)
+
+    hdr, data = tuya_cluster.deserialize(
+        b"\x09\x01\x02\x00\x01\x15\x00\x00\x04" + payload
+    )
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+    assert listener.attribute_updates == [
+        (metering.AttributeDefs.instantaneous_demand.id, flow)
+    ]
+    assert metering.get("instantaneous_demand") == flow
+
+    # an earlier version of the quirk stored the bytes, which stopped ZHA from starting
+    metering.update_attribute("instantaneous_demand", payload)
+    assert metering.get("instantaneous_demand") == flow

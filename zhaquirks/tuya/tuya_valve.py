@@ -1,6 +1,7 @@
 """Collection of Tuya Valve devices e.g. water valves, gas valve etc."""
 
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import zigpy.types as t
 from zigpy.zcl.clusters.smartenergy import Metering
@@ -706,10 +707,21 @@ class GiexIrrigationStatus(t.enum8):
 )
 
 
+class UltrasonicWaterMeterCluster(TuyaValveWaterConsumed):
+    """Metering cluster of the 214C, which reports its flow rate as raw bytes."""
+
+    def get(self, key: int | str, default: Any | None = None) -> Any:
+        """Decode a flow rate that an earlier version stored as bytes."""
+        value = super().get(key, default)
+        if isinstance(value, bytes):
+            return int.from_bytes(value, "big")
+        return value
+
+
 # Tuya 214C Ultrasonic water meter valve
 (
     TuyaQuirkBuilder("_TZE200_zlwr0raf", "TS0601")
-    .tuya_metering(dp_id=1, metering_cfg=TuyaValveWaterConsumed)
+    .tuya_metering(dp_id=1, metering_cfg=UltrasonicWaterMeterCluster)
     # Skipped DP 2,3,4,5,6,16,18
     .tuya_onoff(dp_id=13)
     .tuya_switch(
@@ -721,8 +733,10 @@ class GiexIrrigationStatus(t.enum8):
     )
     .tuya_dp(
         dp_id=21,
-        ep_attribute=TuyaValveWaterConsumed.ep_attribute,
+        ep_attribute=UltrasonicWaterMeterCluster.ep_attribute,
         attribute_name=Metering.AttributeDefs.instantaneous_demand.name,
+        # raw datapoint: 4 bytes, in litres per hour
+        converter=lambda x: t.uint32_t_be.deserialize(x)[0],
     )
     .tuya_temperature(dp_id=22)
     .tuya_sensor(
