@@ -484,6 +484,7 @@ class QuirkBuilder:
         self.device_automation_triggers_metadata: dict[
             tuple[str, str], dict[str, str]
         ] = {}
+        self.multicast_groups: list[int] = []
         self.child_devices: list[ChildDeviceMetadata] | None = None
 
         current_frame: FrameType = inspect.currentframe()
@@ -1339,6 +1340,13 @@ class QuirkBuilder:
         self.device_automation_triggers_metadata.update(device_automation_triggers)
         return self
 
+    def subscribes_to_multicast_group(self, group_id: int) -> Self:
+        """Register a group ID the coordinator must subscribe to."""
+        if group_id not in self.multicast_groups:
+            self.multicast_groups.append(group_id)
+
+        return self
+
     def child_device(
         self,
         child_device_id: str,
@@ -1652,6 +1660,7 @@ class QuirkBuilder:
             replaced_entities=tuple(self.replaced_entities),
             device_automation_triggers=self.device_automation_triggers_metadata,
             skip_configuration=self.skip_device_configuration,
+            multicast_groups=tuple(self.multicast_groups),
             child_devices=(
                 tuple(self.child_devices) if self.child_devices is not None else None
             ),

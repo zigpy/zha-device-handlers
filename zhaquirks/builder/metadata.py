@@ -664,5 +664,6 @@ class QuirkDefinition:
         attrs.field(factory=frozendict, converter=recursive_freeze)
     )
     skip_configuration: bool = attrs.field(default=False)
+    multicast_groups: tuple[int, ...] = attrs.field(factory=tuple, converter=tuple)
     # `None` leaves child devices to ZHA, an empty tuple disables them
     child_devices: tuple[ChildDeviceMetadata, ...] | None = attrs.field(default=None)
