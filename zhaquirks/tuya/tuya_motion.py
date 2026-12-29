@@ -192,7 +192,7 @@ class TuyaMotionDetectionMode(t.enum8):
 
     Only_PIR = 0x00
     PIR_and_radar = 0x01
-    Only_radar = 0x03
+    Only_radar = 0x02
 
 
 base_tuya_motion = (
@@ -1339,7 +1339,7 @@ base_tuya_motion = (
         dp_id=1,
         ep_attribute=TuyaOccupancySensing.ep_attribute,
         attribute_name=OccupancySensing.AttributeDefs.occupancy.name,
-        converter=lambda x: x == 1,
+        converter=lambda x: x == 0,
     )
     .adds(TuyaOccupancySensing)
     .tuya_battery(dp_id=4)
