@@ -8,7 +8,7 @@ from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
 from zhaquirks import CustomCluster
 from zhaquirks.bosch import BOSCH
-from zhaquirks.builder import QuirkBuilder, UnitOfTime
+from zhaquirks.builder import EntityPlatform, EntityType, QuirkBuilder, UnitOfTime
 
 
 class BoschDeviceMode(t.enum8):
@@ -34,6 +34,9 @@ class BoschMotorState(t.enum8):
     Stopped = 0x00
     Opening = 0x01
     Closing = 0x02
+    # The meaning of these is not known
+    Unknown_1 = 0x03
+    Unknown_2 = 0x04
 
 
 class BoschLightShutterControlII(CustomCluster):
@@ -118,9 +121,12 @@ class BoschWindowCovering(CustomCluster, WindowCovering):
     .friendly_name(manufacturer=BOSCH, model="BMCT-SLZ")
     .replace_cluster_occurrences(BoschLightShutterControlII)
     .replaces(BoschWindowCovering)
-    .sensor(
+    .enum(
         BoschLightShutterControlII.AttributeDefs.motor_state.name,
+        BoschMotorState,
         BoschLightShutterControlII.cluster_id,
+        entity_platform=EntityPlatform.SENSOR,
+        entity_type=EntityType.STANDARD,
         translation_key="motor_state",
         fallback_name="Motor state",
     )
