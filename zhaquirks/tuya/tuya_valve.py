@@ -58,6 +58,8 @@ class TuyaValveStatus(t.enum8):
     Off = 0x00
     Auto = 0x01
     Disabled = 0x02
+    Manual_app = 0x03
+    Manual_button = 0x04
 
 
 (
@@ -722,7 +724,7 @@ class GiexIrrigationStatus(t.enum8):
         ep_attribute=TuyaValveWaterConsumed.ep_attribute,
         attribute_name=Metering.AttributeDefs.instantaneous_demand.name,
     )
-    .tuya_temperature(dp_id=22)
+    .tuya_temperature(dp_id=22, scale=1)
     .tuya_sensor(
         dp_id=26,
         attribute_name="voltage",
