@@ -89,8 +89,8 @@ class TuyaPresenceStateV02(t.enum8):
     Large = 0x01
     Medium = 0x02
     Small = 0x03
-    Huge = 0x04
-    Gigantic = 0x05
+    Far = 0x04
+    Near = 0x05
 
 
 class TuyaBreakerMode(t.enum8):
@@ -570,15 +570,15 @@ base_tuya_motion = (
         converter=lambda x: x != TuyaPresenceState.Unoccupied,
     )
     .adds(TuyaOccupancySensing)
-    .tuya_number(
+    .tuya_sensor(
         dp_id=101,
         attribute_name="target_distance",
         type=t.uint16_t,
-        min_value=0,
-        max_value=10,
-        step=0.01,
+        divisor=100,
+        state_class=SensorStateClass.MEASUREMENT,
+        device_class=SensorDeviceClass.DISTANCE,
         unit=UnitOfLength.METERS,
-        multiplier=0.01,
+        entity_type=EntityType.STANDARD,
         translation_key="target_distance",
         fallback_name="Target distance",
     )
@@ -1450,8 +1450,10 @@ base_tuya_motion = (
         dp_id=101,
         attribute_name="motion_state",
         enum_class=TuyaPresenceStateV02,
-        translation_key="motion_state",
-        fallback_name="Motion state",
+        entity_platform=EntityPlatform.SENSOR,
+        entity_type=EntityType.STANDARD,
+        translation_key="human_motion_state",
+        fallback_name="Human motion state",
     )
     .tuya_number(
         dp_id=102,
