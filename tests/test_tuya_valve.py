@@ -243,3 +243,26 @@ async def test_giex_03_quirk(zigpy_device_from_v2_quirk, model, manuf):
         assert status == [
             foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
         ]
+
+
+@pytest.mark.parametrize(
+    "manufacturer", ["_TZE204_rzrrjkz2", "_TZE204_uab532m0", "_TZE204_z7a2jmyy"]
+)
+def test_neo_water_metering(zigpy_device_from_v2_quirk, manufacturer):
+    """Test the scale of the water flow and total of the NEO NAS-WV03B."""
+
+    quirked = zigpy_device_from_v2_quirk(manufacturer, "TS0601")
+    tuya_cluster = quirked.endpoints[1].tuya_manufacturer
+    metering = quirked.endpoints[1].smartenergy_metering
+
+    hdr, data = tuya_cluster.deserialize(
+        b"\x09\x01\x02\x00\x01"
+        b"\x09\x02\x00\x04\x00\x00\x07\xd0"  # flow: 2.000 per minute
+        b"\x0f\x02\x00\x04\x00\x00\x13\xec"  # total: 5.100
+    )
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+
+    # ZHA divides both by the divisor and shows the flow per hour
+    divisor = metering.get("divisor") or 1
+    assert metering.get("instantaneous_demand") / divisor == 120
+    assert metering.get("current_summ_delivered") / divisor == 5.1
