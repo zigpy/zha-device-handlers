@@ -193,6 +193,8 @@ class TuyaSingleSwitchTO(TuyaSwitch):
 class TuyaSingleSwitchGP(TuyaFastDefaultResponseMixin, TuyaSwitch):
     """Tuya single channel switch with GreenPowerProxy cluster device."""
 
+    quirk_id = TUYA_PLUG_MANUFACTURER
+
     signature = {
         MODELS_INFO: [
             ("_TZE200_d0ypnbvn", "TS0601"),  # reported in #1335
@@ -322,6 +324,7 @@ def _add_gangs(
     builder = (
         builder.filter(_reports_one_endpoint)
         .zigpy_device_class(TuyaFastResponseSwitch)
+        .exposes_feature(TUYA_PLUG_MANUFACTURER)
         .replaces_endpoint(1, device_type=device_type)
     )
     for endpoint_id in range(2, gangs + 1):
@@ -367,7 +370,6 @@ def _add_metering(builder: QuirkBuilder) -> QuirkBuilder:
         onoff_cluster=TuyaOnOff,
     )
     .replaces(MoesSwitchManufCluster)
-    .exposes_feature(TUYA_PLUG_MANUFACTURER)
     .add_to_registry()
 )
 
@@ -381,7 +383,6 @@ def _add_metering(builder: QuirkBuilder) -> QuirkBuilder:
         onoff_cluster=TuyaOnOffNM,
     )
     .replaces(MoesSwitchManufCluster)
-    .exposes_feature(TUYA_PLUG_MANUFACTURER)
     .add_to_registry()
 )
 
@@ -419,7 +420,6 @@ def _add_metering(builder: QuirkBuilder) -> QuirkBuilder:
         onoff_cluster=TuyaOnOff,
     )
     .replaces(MoesSwitchManufCluster)
-    .exposes_feature(TUYA_PLUG_MANUFACTURER)
     .add_to_registry()
 )
 
@@ -434,7 +434,6 @@ def _add_metering(builder: QuirkBuilder) -> QuirkBuilder:
         onoff_cluster=TuyaOnOffNM,
     )
     .replaces(MoesSwitchManufCluster)
-    .exposes_feature(TUYA_PLUG_MANUFACTURER)
     .add_to_registry()
 )
 
@@ -459,7 +458,6 @@ def _add_metering(builder: QuirkBuilder) -> QuirkBuilder:
         onoff_cluster=TuyaOnOff,
     )
     .replaces(MoesSwitchManufCluster)
-    .exposes_feature(TUYA_PLUG_MANUFACTURER)
     .add_to_registry()
 )
 
@@ -485,7 +483,6 @@ def _add_metering(builder: QuirkBuilder) -> QuirkBuilder:
         onoff_cluster=TuyaOnOffNM,
     )
     .replaces(TuyaOnOffManufCluster)
-    .exposes_feature(TUYA_PLUG_MANUFACTURER)
     .add_to_registry()
 )
 
@@ -508,7 +505,6 @@ _add_metering(
         onoff_cluster=TuyaOnOffNM,
     )
     .replaces(TuyaOnOffManufCluster)
-    .exposes_feature(TUYA_PLUG_MANUFACTURER)
     .add_to_registry()
 )
 
