@@ -896,9 +896,11 @@ async def test_change_entity_metadata_with_filter() -> None:
             Platform.SENSOR, unique_id=f"{IEEE}-1-1026"
         )
         identify = next(e for e in entities if type(e) is IdentifyButton)
-        others = [e for e in entities if e not in (temperature, identify)]
+        others = [e for e in entities if e is not temperature]
 
+        # Each change only applies to the entity its filter matches
         assert temperature.fallback_name == "Changed temperature"
+        assert temperature.entity_registry_enabled_default is True
         assert identify.entity_registry_enabled_default is False
         assert all(
             e.fallback_name not in ("Changed temperature", "Not applied")

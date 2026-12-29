@@ -423,6 +423,8 @@ Available `new_*` parameters: `new_primary`, `new_unique_id`, `new_translation_k
 
 To match by entity class, platform, translation key or device class, pass `filter=EntityFilter(...)` instead of `endpoint_id`, `cluster_id`, `cluster_type`, `unique_id_suffix` and `function` (its fields are listed under removing entities below; without a `cluster_type`, a filter's `cluster_id` matches server and client clusters). Match an entity by its class rather than with a `function` that compares class names:
 ```python
+from zha.application.platforms.switch import Switch
+
 # Disable ZHA's default On/Off switch by default
 .change_entity_metadata(
     filter=EntityFilter(entity_cls=Switch, endpoint_id=1, cluster_id=OnOff.cluster_id),
