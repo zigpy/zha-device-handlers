@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import asyncio
+from collections.abc import Callable, Coroutine
+import dataclasses
 import datetime
 import logging
+import time
 from typing import Any, Final
 
 import zigpy.types as t
@@ -562,6 +565,17 @@ class TuyaWindowCovering(WindowCovering, TuyaLocalCluster):
         ].schema(command_id=command_id, status=foundation.Status.UNSUP_CLUSTER_COMMAND)
 
 
+@dataclasses.dataclass(eq=False)
+class _OnOffCommand:
+    """An on/off command sent to a gang that the switch may not have answered yet."""
+
+    sent_at: float
+    value: bool
+    send: Coroutine[Any, Any, None] | None = None
+    task: asyncio.Task | None = None
+    started: bool = False
+
+
 class TuyaOnOffManufCluster(TuyaMCUCluster):
     """Tuya with On/Off data points."""
 
@@ -675,6 +689,146 @@ class TuyaOnOffManufCluster(TuyaMCUCluster):
 
     def _dp_ignore(self, datapoint: TuyaDatapointData) -> None:
         """Acknowledge a datapoint that has no attribute."""
+
+    # How long a switch can take to report a gang's state after an on/off command
+    ON_OFF_ANSWER_WINDOW: Final = 15
+    # How long a report that answers a replaced command is held back before it is
+    # taken as the real state
+    ON_OFF_SETTLE_TIME: Final = 11
+
+    def __init__(self, *args, **kwargs):
+        """Init."""
+        super().__init__(*args, **kwargs)
+        # Per data point: the on/off command being sent, the commands the switch has
+        # not answered yet, oldest first, and the timer of a held back report
+        self._on_off_sending: dict[int, _OnOffCommand] = {}
+        self._on_off_unanswered: dict[int, list[_OnOffCommand]] = {}
+        self._on_off_settle: dict[int, asyncio.TimerHandle] = {}
+
+    def _is_on_off_dp(self, dp: int) -> bool:
+        """Return whether the data point is the on/off state of a gang."""
+        return any(
+            mapping.attribute_name == "on_off"
+            for mapping in self._dp_to_attributes.get(dp, [])
+        )
+
+    def _stop_on_off_settle(self, dp: int) -> None:
+        if (handle := self._on_off_settle.pop(dp, None)) is not None:
+            handle.cancel()
+
+    async def _send_on_off_command(
+        self,
+        command: _OnOffCommand,
+        tuya_command: TuyaCommand,
+        cluster_data: TuyaClusterData,
+    ) -> None:
+        """Send an on/off command that a newer one may cancel.
+
+        Being cancelled is expected here, so it ends the command quietly instead of
+        being logged as an error by `catching_coro`.
+        """
+        command.started = True
+        try:
+            await self.command(
+                self.mcu_write_command,
+                tuya_command,
+                expect_reply=cluster_data.expect_reply,
+                manufacturer=cluster_data.manufacturer,
+            )
+        except asyncio.CancelledError:
+            self.debug("On/off command replaced by a newer one")
+
+    def tuya_mcu_command(self, cluster_data: TuyaClusterData):
+        """Send an on/off command, cancelling the older one of the same gang.
+
+        Without this, an older command that the coordinator retries can reach the
+        switch after a newer one, and the light goes back to the old state.
+        """
+        if cluster_data.cluster_attr != "on_off":
+            return super().tuya_mcu_command(cluster_data)
+
+        tuya_commands = self.from_cluster_data(cluster_data)
+        if not tuya_commands:
+            self.warning("no MCU command for data %s", cluster_data)
+            return None
+
+        loop = asyncio.get_running_loop()
+        for tuya_command in tuya_commands:
+            dp = tuya_command.datapoints[0].dp
+            self._stop_on_off_settle(dp)
+            command = _OnOffCommand(time.monotonic(), bool(cluster_data.attr_value))
+            unanswered = self._on_off_unanswered.setdefault(dp, [])
+            older = self._on_off_sending.get(dp)
+            if older is not None and older.task is not None and not older.task.done():
+                self.debug("Cancelling the older on/off command of dp %s", dp)
+                older.task.cancel()
+                if not older.started and older.send is not None:
+                    # Its task never ran, so close it to not leave it unawaited
+                    older.send.close()
+                # An older command that never started will never be answered, and one
+                # with the same value gets the same answer as the new one
+                if (not older.started or older.value == command.value) and (
+                    older in unanswered
+                ):
+                    unanswered.remove(older)
+            unanswered.append(command)
+            command.send = self._send_on_off_command(
+                command, tuya_command, cluster_data
+            )
+            command.task = loop.create_task(self.catching_coro(command.send))
+            self._tasks.add(command.task)
+            command.task.add_done_callback(self._tasks.discard)
+            self._on_off_sending[dp] = command
+
+        endpoint = self.endpoint.device.endpoints[cluster_data.endpoint_id]
+        cluster = getattr(endpoint, cluster_data.cluster_name)
+        cluster.update_attribute(cluster_data.cluster_attr, cluster_data.attr_value)
+        return None
+
+    def _dp_2_attr_update(self, datapoint: TuyaDatapointData) -> None:
+        """Apply a report, unless it answers an on/off command that was replaced.
+
+        The switch answers every on/off command with a report of the gang's state,
+        sometimes seconds late. A late answer to an older command is held back while
+        the answer to a newer one is still due. If nothing newer arrives within
+        `ON_OFF_SETTLE_TIME`, the held back report is the real state and is applied.
+        """
+        dp = datapoint.dp
+        if not self._is_on_off_dp(dp):
+            return super()._dp_2_attr_update(datapoint)
+
+        self._stop_on_off_settle(dp)
+        value = bool(datapoint.data.payload)
+        oldest = time.monotonic() - self.ON_OFF_ANSWER_WINDOW
+        unanswered = [
+            command
+            for command in self._on_off_unanswered.get(dp, [])
+            if command.sent_at > oldest
+        ]
+        # The report answers the first unanswered command with the same value, and
+        # every command before it
+        answered = next(
+            (i for i, command in enumerate(unanswered) if command.value == value),
+            None,
+        )
+        if answered is not None:
+            del unanswered[: answered + 1]
+        self._on_off_unanswered[dp] = unanswered
+
+        if not unanswered:
+            return super()._dp_2_attr_update(datapoint)
+
+        self.debug("Holding back report %s of dp %s, a newer answer is due", value, dp)
+
+        def settled() -> None:
+            self._on_off_settle.pop(dp, None)
+            self._on_off_unanswered[dp] = []
+            super(TuyaOnOffManufCluster, self)._dp_2_attr_update(datapoint)
+
+        self._on_off_settle[dp] = asyncio.get_running_loop().call_later(
+            self.ON_OFF_SETTLE_TIME, settled
+        )
+        return None
 
 
 class MoesSwitchManufCluster(TuyaOnOffManufCluster):
