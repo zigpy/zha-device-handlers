@@ -1,51 +1,49 @@
-"""Third Reality Siren device quirk - ZHA."""
+"""Third Reality siren devices."""
 
 from typing import Final
 
-from zigpy.quirks import CustomCluster
-from zigpy.quirks.v2 import QuirkBuilder
 import zigpy.types as t
-from zigpy.zcl.clusters.general import LevelControl
+from zigpy.zcl.clusters.general import MultistateValue
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
+from zhaquirks.builder import QuirkBuilder, UnitOfTime
+from zhaquirks.clusters import CustomCluster
 
-class SirenLevelControl(CustomCluster, LevelControl):
-    """Override Level Control.
 
-    1. Intercept write to current_level -> send move_to_level command
-    2. Only expose current_level attribute (hide on_level etc.)
-    """
+class ThirdRealitySirenCluster(CustomCluster):
+    """Third Reality's siren private cluster."""
 
-    cluster_id = LevelControl.cluster_id  # 0x0008
+    cluster_id = 0xFF01
 
     class AttributeDefs(BaseAttributeDefs):
-        """Only expose current_level, hide all other Level Control attributes."""
+        """Define the attributes of a private cluster."""
 
-        current_level: Final = ZCLAttributeDef(
-            id=0x0000,
+        siren_wait_seconds: Final = ZCLAttributeDef(
+            id=0x0080,
             type=t.uint8_t,
+            access="rwp",
+            manufacturer_code=0x1407,
         )
-
-    async def write_attributes(self, attributes, manufacturer=None):
-        """Intercept write to current_level and send move_to_level command."""
-        if "current_level" in attributes:
-            level = int(attributes.pop("current_level"))
-            await self.move_to_level(level=level, transition_time=0)
-            # Update local cache so ZHA UI reflects the new value immediately
-            self._attr_cache[self.AttributeDefs.current_level.id] = level
-            return [[], []]
-        return await super().write_attributes(attributes, manufacturer)
 
 
 (
     QuirkBuilder("Third Reality, Inc", "3RAS1098Z")
-    .replaces(SirenLevelControl)
+    .replaces(ThirdRealitySirenCluster)
     .number(
-        cluster_id=SirenLevelControl.cluster_id,
-        attribute_name="current_level",
+        attribute_name=ThirdRealitySirenCluster.AttributeDefs.siren_wait_seconds.name,
+        min_value=0,
+        max_value=255,
+        unit=UnitOfTime.SECONDS,
+        cluster_id=ThirdRealitySirenCluster.cluster_id,
+        translation_key="siren_wait_seconds",
+        fallback_name="Siren wait seconds",
+    )
+    .number(
+        attribute_name=MultistateValue.AttributeDefs.present_value.name,
         min_value=1,
         max_value=100,
-        step=1,
+        mode="box",
+        cluster_id=MultistateValue.cluster_id,
         translation_key="current_song",
         fallback_name="Current song",
     )
