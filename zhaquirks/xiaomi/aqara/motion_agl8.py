@@ -129,7 +129,6 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
             manufacturer_code=0x115F,
         )
 
-        # Names match the closed quirk in #5259, not the Zigbee2MQTT expose name.
         temp_humidity_sampling: Final = ZCLAttributeDef(
             id=0x0170,
             type=SamplingFrequency,
@@ -183,7 +182,6 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
         translation_key="presence_sensitivity",
         fallback_name="Presence sensitivity",
     )
-    # Zigbee2MQTT calls this temp_and_humidity_sampling. The attribute name stays temp_humidity_sampling so the unique_id does not change.
     .enum(
         attribute_name=AqaraFP300ManuCluster.AttributeDefs.temp_humidity_sampling.name,
         enum_class=SamplingFrequency,
