@@ -1,0 +1,308 @@
+{
+  "version": 3,
+  "ieee": "00:12:4b:00:18:03:8d:d6",
+  "nwk": "0x7071",
+  "manufacturer": "LIVOLO",
+  "model": "TI0001          ",
+  "friendly_manufacturer": "LIVOLO",
+  "friendly_model": "TI0001          ",
+  "name": "LIVOLO TI0001          ",
+  "quirk_applied": true,
+  "quirk_class": "zhaquirks.livolo.ti0001:(None / TI0001)",
+  "exposes_features": [],
+  "manufacturer_code": 0,
+  "power_source": "Battery or Unknown",
+  "lqi": null,
+  "rssi": null,
+  "last_seen": "2026-11-19T09:01:51.739494+00:00",
+  "available": true,
+  "device_type": "EndDevice",
+  "active_coordinator": false,
+  "node_descriptor": {
+    "logical_type": "EndDevice",
+    "complex_descriptor_available": false,
+    "user_descriptor_available": false,
+    "reserved": 0,
+    "aps_flags": 0,
+    "frequency_band": 8,
+    "mac_capability_flags": 128,
+    "manufacturer_code": 0,
+    "maximum_buffer_size": 80,
+    "maximum_incoming_transfer_size": 160,
+    "server_mask": 0,
+    "maximum_outgoing_transfer_size": 160,
+    "descriptor_capability_field": 0
+  },
+  "endpoints": {
+    "6": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "ON_OFF_SWITCH",
+        "id": 0
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0000",
+          "endpoint_attribute": "basic",
+          "attributes": [
+            {
+              "id": "0x0004",
+              "name": "manufacturer",
+              "zcl_type": "string",
+              "value": "LIVOLO"
+            },
+            {
+              "id": "0x0005",
+              "name": "model",
+              "zcl_type": "string",
+              "value": "TI0001          "
+            }
+          ]
+        },
+        {
+          "cluster_id": "0x0001",
+          "endpoint_attribute": "livolo_power",
+          "attributes": [
+            {
+              "id": "0x1010",
+              "name": "device_type",
+              "zcl_type": "uint8",
+              "value": 0
+            },
+            {
+              "id": "0x1000",
+              "name": "left",
+              "zcl_type": "bool",
+              "value": false
+            },
+            {
+              "id": "0x1001",
+              "name": "right",
+              "zcl_type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "cluster_id": "0x0003",
+          "endpoint_attribute": "identify",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0008",
+          "endpoint_attribute": "level",
+          "attributes": []
+        }
+      ],
+      "out_clusters": [
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": []
+        }
+      ]
+    }
+  },
+  "zha_lib_entities": {
+    "button": [
+      {
+        "fallback_name": null,
+        "unique_id": "00:12:4b:00:18:03:8d:d6-6-3",
+        "migrate_unique_ids": [],
+        "platform": "button",
+        "class_name": "IdentifyButton",
+        "translation_key": null,
+        "translation_placeholders": null,
+        "device_class": "identify",
+        "state_class": null,
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "00:12:4b:00:18:03:8d:d6",
+        "endpoint_id": 6,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "command": "identify",
+        "args": [
+          5
+        ],
+        "kwargs": {}
+      },
+      {
+        "fallback_name": "Refresh",
+        "unique_id": "00:12:4b:00:18:03:8d:d6-6-refresh",
+        "migrate_unique_ids": [],
+        "platform": "button",
+        "class_name": "Button",
+        "translation_key": "livolo_refresh",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "00:12:4b:00:18:03:8d:d6",
+        "endpoint_id": 6,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "command": "refresh",
+        "args": [],
+        "kwargs": {}
+      }
+    ],
+    "sensor": [
+      {
+        "fallback_name": null,
+        "unique_id": "00:12:4b:00:18:03:8d:d6-6-0-lqi",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "LQISensor",
+        "translation_key": "lqi",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": "measurement",
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": false,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "00:12:4b:00:18:03:8d:d6",
+        "endpoint_id": null,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": null,
+        "suggested_display_precision": null,
+        "unit": null
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "00:12:4b:00:18:03:8d:d6-6-0-rssi",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "RSSISensor",
+        "translation_key": "rssi",
+        "translation_placeholders": null,
+        "device_class": "signal_strength",
+        "state_class": "measurement",
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": false,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "00:12:4b:00:18:03:8d:d6",
+        "endpoint_id": null,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": null,
+        "suggested_display_precision": null,
+        "unit": "dBm"
+      }
+    ],
+    "switch": [
+      {
+        "fallback_name": "Left",
+        "unique_id": "00:12:4b:00:18:03:8d:d6-6-left",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "ConfigurableAttributeSwitch",
+        "translation_key": "livolo_left",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "00:12:4b:00:18:03:8d:d6",
+        "endpoint_id": 6,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": false,
+        "inverted": false,
+        "attribute_name": "left",
+        "invert_attribute_name": null,
+        "force_inverted": false,
+        "off_value": 0,
+        "on_value": 1
+      },
+      {
+        "fallback_name": "Right",
+        "unique_id": "00:12:4b:00:18:03:8d:d6-6-right",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "ConfigurableAttributeSwitch",
+        "translation_key": "livolo_right",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "00:12:4b:00:18:03:8d:d6",
+        "endpoint_id": 6,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": false,
+        "inverted": false,
+        "attribute_name": "right",
+        "invert_attribute_name": null,
+        "force_inverted": false,
+        "off_value": 0,
+        "on_value": 1
+      }
+    ]
+  },
+  "child_devices": [],
+  "neighbors": [],
+  "routes": [],
+  "original_signature": {
+    "manufacturer": "LIVOLO",
+    "model": "TI0001          ",
+    "node_desc": {
+      "logical_type": 2,
+      "complex_descriptor_available": 0,
+      "user_descriptor_available": 0,
+      "reserved": 0,
+      "aps_flags": 0,
+      "frequency_band": 8,
+      "mac_capability_flags": 128,
+      "manufacturer_code": 0,
+      "maximum_buffer_size": 80,
+      "maximum_incoming_transfer_size": 160,
+      "server_mask": 0,
+      "maximum_outgoing_transfer_size": 160,
+      "descriptor_capability_field": 0
+    },
+    "endpoints": {
+      "6": {
+        "profile_id": "0x0104",
+        "device_type": "0x0000",
+        "input_clusters": [
+          "0x0000",
+          "0x0003"
+        ],
+        "output_clusters": [
+          "0x0006"
+        ]
+      }
+    }
+  }
+}
