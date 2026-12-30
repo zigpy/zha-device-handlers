@@ -166,9 +166,9 @@ class ParksideTuyaValveManufCluster(TuyaMCUCluster):
         fallback_name="Time left",
     )
     .tuya_battery(dp_id=11, battery_type=BatterySize.AA, battery_qty=4)
-    # DP 108 is True while the frost guard is active and blocks irrigation. It can only
-    # be cleared (DP 109), not set. The LOCK device class is on when unlocked, so the
-    # entity inverts it. The attribute keeps the device's own value.
+    # DP 108 is True while the frost guard is active and blocks irrigation. The guard
+    # can't be enabled by hand, only reset (DP 109). The LOCK device class is on when
+    # unlocked, so the entity inverts it. The attribute keeps the device's own value.
     .tuya_dp_attribute(
         dp_id=108,
         attribute_name="frost_lock",
