@@ -164,7 +164,6 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
         translation_key="presence_sensitivity",
         fallback_name="Presence sensitivity",
     )
-    # Zigbee2MQTT allows 1–300 s in steps of 1. The closed quirk used 10–300 s in steps of 5.
     .number(
         attribute_name=AqaraFP300ManuCluster.AttributeDefs.absence_delay_timer.name,
         cluster_id=AqaraFP300ManuCluster.cluster_id,
