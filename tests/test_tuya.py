@@ -7,13 +7,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 import time_machine
-from zha.quirks import DEVICE_REGISTRY
+from zha.quirks import DEVICE_REGISTRY, QUIRK_REGISTRY_ENTRY_ATTR
 from zigpy.device import Device
 from zigpy.profiles import zha
 import zigpy.types as t
 from zigpy.zcl import ClusterType, foundation
 from zigpy.zcl.clusters.general import (
     GreenPowerProxy,
+    Groups,
     LevelControl,
     OnOff,
     PowerConfiguration,
@@ -59,6 +60,7 @@ from zhaquirks.tuya import (
     TuyaZBMeteringCluster,
     TuyaZBOnOffAttributeCluster,
 )
+from zhaquirks.tuya.mcu import TuyaOnOffManufCluster
 import zhaquirks.tuya.sm0202_motion
 import zhaquirks.tuya.ts000f
 import zhaquirks.tuya.ts0021
@@ -192,15 +194,16 @@ async def test_ts0021_remote(
     )
 
 
-@pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_switch.TuyaDoubleSwitchTO,))
-async def test_doubleswitch_state_report(zigpy_device_from_quirk, quirk):
+async def test_doubleswitch_state_report(zigpy_device_from_v2_quirk):
     """Test tuya double switch."""
 
     ZCL_TUYA_SWITCH_COMMAND_03 = b"\tQ\x03\x006\x01\x01\x00\x01\x01"
     ZCL_TUYA_SWITCH_EP2_ON = b"\tQ\x02\x006\x02\x01\x00\x01\x01"
     ZCL_TUYA_SWITCH_EP2_OFF = b"\tQ\x02\x006\x02\x01\x00\x01\x00"
 
-    switch_dev = zigpy_device_from_quirk(quirk)
+    switch_dev = zigpy_device_from_v2_quirk(
+        "_TZE200_nkjintbl", "TS0601", cluster_ids=_ts0601_switch_clusters()
+    )
 
     switch1_cluster = switch_dev.endpoints[1].on_off
     switch1_listener = ClusterListener(switch1_cluster)
@@ -264,6 +267,129 @@ async def test_doubleswitch_state_report(zigpy_device_from_quirk, quirk):
     # no switch attribute updated (TUYA_SET_TIME command)
     assert len(switch1_listener.attribute_updates) == 2
     assert len(switch2_listener.attribute_updates) == 2
+
+
+def _ts0601_switch_clusters(
+    green_power_endpoint: bool = False,
+) -> dict[int, dict[int, ClusterType]]:
+    """Return the server clusters of a TS0601 multi-gang switch as it reports them."""
+    clusters = {1: {TuyaOnOffManufCluster.cluster_id: ClusterType.Server}}
+    if green_power_endpoint:
+        clusters[242] = {GreenPowerProxy.cluster_id: ClusterType.Client}
+    return clusters
+
+
+@pytest.mark.parametrize(
+    "manufacturer, gangs",
+    (
+        ("_TZE200_g1ib5ldv", 2),
+        ("_TZE200_wunufsil", 2),
+        ("_TZE200_nkjintbl", 2),
+        ("_TZE204_wvovwe9h", 2),
+        ("_TZE200_7deq70b8", 2),
+        ("_TZE200_nh9m9emk", 2),
+        ("_TZE204_nh9m9emk", 2),
+        ("_TZE200_wvovwe9h", 2),
+        ("_TZE200_tz32mtza", 3),
+        ("_TZE200_vhy3iakz", 3),
+        ("_TZE200_2hf7x9n3", 3),
+        ("_TZE200_go3tvswy", 3),
+        ("_TZE204_go3tvswy", 3),
+        ("_TZE204_2imwyigp", 3),
+        ("_TZE200_kyfqmmyl", 3),
+        ("_TZE200_aqnazj70", 4),
+        ("_TZE200_1ozguk6x", 4),
+        ("_TZE200_k6jhsr0q", 4),
+        ("_TZE200_1n2kyphz", 4),
+        ("_TZE200_mexisfik", 4),
+        ("_TZE204_mexisfik", 4),
+        ("_TZE204_58of2pfn", 4),
+        ("_TZE200_leaqthqq", 5),
+        ("_TZE200_jwsjbxjs", 5),
+        ("_TZE200_9mahtqtg", 6),
+        ("_TZE200_wnp4d4va", 6),
+        ("_TZE200_emxxanvi", 6),
+        ("_TZE204_w1wwxoja", 6),
+        ("_TZE200_wktrysab", 8),
+        ("_TZE204_wktrysab", 8),
+        ("_TZE204_dqolcpcp", 12),
+        ("_TZE204_vmcgja59", 16),
+    ),
+)
+@pytest.mark.parametrize("green_power_endpoint", (False, True))
+async def test_ts0601_multi_gang_switch(
+    zigpy_device_from_v2_quirk, manufacturer, gangs, green_power_endpoint
+):
+    """Test that the on/off DP of the last gang updates only its own endpoint."""
+
+    switch = zigpy_device_from_v2_quirk(
+        manufacturer,
+        "TS0601",
+        cluster_ids=_ts0601_switch_clusters(green_power_endpoint),
+    )
+    tuya_cluster = switch.endpoints[1].tuya_manufacturer
+
+    onoff_dp = gangs if gangs <= 6 else 0x64 + gangs - 6
+    listeners = {
+        ep_id: ClusterListener(switch.endpoints[ep_id].on_off)
+        for ep_id in range(1, gangs + 1)
+    }
+
+    hdr, data = tuya_cluster.deserialize(
+        b"\x09\x01\x02\x00\x01" + bytes([onoff_dp]) + b"\x01\x00\x01\x01"
+    )
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+
+    for ep_id, listener in listeners.items():
+        if ep_id == gangs:
+            assert listener.attribute_updates == [(OnOff.AttributeDefs.on_off.id, True)]
+        else:
+            assert listener.attribute_updates == []
+
+
+@pytest.mark.parametrize(
+    "cluster_ids",
+    (
+        # an endpoint with an OnOff cluster per gang (zha snapshot: wktrysab)
+        {
+            ep_id: {
+                OnOff.cluster_id: ClusterType.Server,
+                **(
+                    {TuyaOnOffManufCluster.cluster_id: ClusterType.Server}
+                    if ep_id == 1
+                    else {}
+                ),
+            }
+            for ep_id in range(1, 9)
+        },
+        # the Tuya MCU cluster on endpoint 1 and an endpoint per gang
+        {
+            1: {TuyaOnOffManufCluster.cluster_id: ClusterType.Server},
+            **{ep_id: {OnOff.cluster_id: ClusterType.Server} for ep_id in range(2, 9)},
+        },
+        # one endpoint with an OnOff cluster of its own
+        {
+            1: {
+                OnOff.cluster_id: ClusterType.Server,
+                TuyaOnOffManufCluster.cluster_id: ClusterType.Server,
+            }
+        },
+        # one endpoint without the Tuya MCU cluster
+        {1: {Groups.cluster_id: ClusterType.Server}},
+    ),
+)
+async def test_ts0601_multi_gang_switch_other_layouts(
+    zigpy_device_from_v2_quirk, cluster_ids
+):
+    """Test that a unit not reporting its gangs on one Tuya MCU endpoint is unquirked."""
+
+    switch = zigpy_device_from_v2_quirk(
+        "_TZE200_wktrysab", "TS0601", cluster_ids=cluster_ids
+    )
+    assert not hasattr(switch, QUIRK_REGISTRY_ENTRY_ATTR)
+    for ep_id, clusters in cluster_ids.items():
+        if OnOff.cluster_id in clusters:
+            assert type(switch.endpoints[ep_id].on_off) is OnOff
 
 
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_switch.TuyaSingleSwitchTI,))
@@ -500,7 +626,7 @@ async def test_zonnsmart_state_report(zigpy_device_from_quirk, quirk):
     assert thermostat_listener.attribute_updates[4][0] == 0x0014  # HOLIDAY
     assert thermostat_listener.attribute_updates[4][1] == 1700
     assert thermostat_listener.attribute_updates[5][0] == 0x0010  # OFFSET
-    assert thermostat_listener.attribute_updates[5][1] == 110
+    assert thermostat_listener.attribute_updates[5][1] == 11
     assert thermostat_listener.attribute_updates[6][0] == 0x0025  # MANUAL
     assert thermostat_listener.attribute_updates[6][1] == 0
     assert thermostat_listener.attribute_updates[7][0] == 0x4002
@@ -511,6 +637,72 @@ async def test_zonnsmart_state_report(zigpy_device_from_quirk, quirk):
     assert thermostat_listener.attribute_updates[9][1] == 0
     assert thermostat_listener.attribute_updates[10][0] == 0x001C  # HEAT ON
     assert thermostat_listener.attribute_updates[10][1] == 4
+
+
+@pytest.mark.parametrize(
+    ("dp_value", "calibration"),
+    (
+        (b"\x00\x00\x00\x5f", 95),  # 9.5 °C
+        (b"\xff\xff\xff\xf1", -15),  # -1.5 °C
+    ),
+)
+@pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_haozee.HY08WE,))
+async def test_haozee_temperature_calibration_report(
+    zigpy_device_from_quirk, quirk, dp_value, calibration
+):
+    """Test Haozee calibration reports map 1:1, both being in 0.1 °C."""
+
+    thermostat_dev = zigpy_device_from_quirk(quirk)
+    tuya_cluster = thermostat_dev.endpoints[1].tuya_manufacturer
+    thermostat_cluster = thermostat_dev.endpoints[1].thermostat
+
+    thermostat_listener = ClusterListener(thermostat_cluster)
+
+    hdr, args = tuya_cluster.deserialize(
+        b"\x09\x71\x02\x00\x03\x6d\x02\x00\x04" + dp_value
+    )
+    tuya_cluster.handle_message(hdr, args)
+
+    assert thermostat_listener.attribute_updates == [
+        (Thermostat.AttributeDefs.local_temperature_calibration.id, calibration)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("calibration", "dp_value"),
+    (
+        (10, b"\x00\x00\x00\x0a"),  # 1.0 °C
+        (-15, b"\xff\xff\xff\xf1"),  # -1.5 °C
+    ),
+)
+@pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_haozee.HY08WE,))
+async def test_haozee_temperature_calibration_write(
+    zigpy_device_from_quirk, quirk, calibration, dp_value
+):
+    """Test Haozee calibration writes map 1:1, both being in 0.1 °C."""
+
+    thermostat_dev = zigpy_device_from_quirk(quirk)
+    tuya_cluster = thermostat_dev.endpoints[1].tuya_manufacturer
+    thermostat_cluster = thermostat_dev.endpoints[1].thermostat
+
+    async def async_success(*args, **kwargs):
+        return foundation.Status.SUCCESS
+
+    with mock.patch.object(
+        tuya_cluster.endpoint, "request", side_effect=async_success
+    ) as m1:
+        (status,) = await thermostat_cluster.write_attributes(
+            {
+                Thermostat.AttributeDefs.local_temperature_calibration.name: calibration,
+            }
+        )
+        m1.assert_called_once()
+        assert m1.call_args.kwargs["data"] == (
+            b"\x01\x01\x00\x00\x01\x6d\x02\x00\x04" + dp_value
+        )
+        assert status == [
+            foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
+        ]
 
 
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_trv.ZonnsmartTV01_ZG,))
@@ -542,6 +734,41 @@ async def test_zonnsmart_quirk_values_survive_cache_clear(
     assert temperature_offset.get("description") == "Temperature Offset"
     assert temperature_offset.get("min_present_value") == -5
     assert temperature_offset.get("max_present_value") == 5
+
+
+@pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_trv.ZonnsmartTV01_ZG,))
+async def test_zonnsmart_local_temperature_calibration(zigpy_device_from_quirk, quirk):
+    """Test the calibration uses the 0.1 °C steps of DP 27 and of the ZCL attribute."""
+
+    valve_dev = zigpy_device_from_quirk(quirk)
+    tuya_cluster = valve_dev.endpoints[1].tuya_manufacturer
+    thermostat_cluster = valve_dev.endpoints[1].thermostat
+
+    # the device reports a calibration of 1.1 °C
+    hdr, args = tuya_cluster.deserialize(ZCL_TUYA_VALVE_ZONNSMART_TEMP_OFFSET)
+    tuya_cluster.handle_message(hdr, args)
+
+    assert valve_dev.endpoints[1].analog_output.get("present_value") == 1.1
+    assert thermostat_cluster.get("local_temperature_calibration") == 11
+
+    async def async_success(*args, **kwargs):
+        return foundation.Status.SUCCESS
+
+    with mock.patch.object(
+        tuya_cluster.endpoint, "request", side_effect=async_success
+    ) as m1:
+        # -1.5 °C
+        (status,) = await thermostat_cluster.write_attributes(
+            {"local_temperature_calibration": -15}
+        )
+        m1.assert_called_once()
+        assert (
+            m1.call_args.kwargs["data"]
+            == b"\x01\x01\x00\x00\x01\x1b\x02\x00\x04\xff\xff\xff\xf1"
+        )
+        assert status == [
+            foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
+        ]
 
 
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_haozee.HY08WE,))
@@ -719,6 +946,40 @@ async def test_valve_state_report(zigpy_device_from_quirk, quirk):
     assert thermostat_listener.attribute_updates[12][1] == 0x01
 
 
+@pytest.mark.parametrize(
+    "quirk",
+    (
+        zhaquirks.tuya.ts0601_trv.SiterwellGS361_Type1,
+        zhaquirks.tuya.ts0601_trv.SiterwellGS361_Type2,
+    ),
+)
+async def test_siterwell_setpoint_limits(zigpy_device_from_quirk, quirk):
+    """Test the Siterwell TRV serves 5-30 °C setpoint limits, also after a restart."""
+
+    valve_dev = zigpy_device_from_quirk(quirk)
+
+    # zigpy's appdb clears the attribute cache of every cluster after applying quirks
+    for ep in valve_dev.non_zdo_endpoints:
+        for cluster in (*ep.in_clusters.values(), *ep.out_clusters.values()):
+            cluster._attr_cache.clear()
+
+    thermostat = valve_dev.endpoints[1].thermostat
+    for attr, value in (
+        (Thermostat.AttributeDefs.abs_min_heat_setpoint_limit, 500),
+        (Thermostat.AttributeDefs.abs_max_heat_setpoint_limit, 3000),
+        (
+            Thermostat.AttributeDefs.ctrl_sequence_of_oper,
+            Thermostat.ControlSequenceOfOperation.Heating_Only,
+        ),
+    ):
+        assert thermostat.get(attr.name) == value
+        assert not thermostat.is_attribute_unsupported(attr)
+
+    # the writable limits stay unset, so ZHA falls back to the absolute ones
+    assert thermostat.get(Thermostat.AttributeDefs.min_heat_setpoint_limit.name) is None
+    assert thermostat.get(Thermostat.AttributeDefs.max_heat_setpoint_limit.name) is None
+
+
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_trv.SiterwellGS361_Type1,))
 async def test_valve_send_attribute(zigpy_device_from_quirk, quirk):
     """Test thermostatic valve outgoing commands."""
@@ -833,6 +1094,25 @@ async def test_valve_send_attribute(zigpy_device_from_quirk, quirk):
             cluster=0xEF00,
             sequence=5,
             data=b"\x01\x05\x00\x00\x05\x02\x02\x00\x04\x00\x00\x00F",
+            command_id=0,
+            timeout=5,
+            expect_reply=False,
+            use_ieee=False,
+            ask_for_ack=None,
+            priority=None,
+            retries=None,
+            retry_delay=None,
+            aps_encryption=False,
+        )
+        assert status == foundation.Status.SUCCESS
+
+        # the same with keyword arguments, as ZHA sends a command with parameters
+        tuya_cluster.handle_message(hdr, args)
+        _, status = await thermostat_cluster.setpoint_raise_lower(mode=0x00, amount=20)
+        m1.assert_called_with(
+            cluster=0xEF00,
+            sequence=6,
+            data=b"\x01\x06\x00\x00\x06\x02\x02\x00\x04\x00\x00\x00F",
             command_id=0,
             timeout=5,
             expect_reply=False,
@@ -2166,3 +2446,67 @@ async def test_ts000f_attribute_report(
     attr_id = onoff_cluster.attributes_by_name[attribute].id
     assert listener.attribute_updates == [(attr_id, expected_value)]
     assert isinstance(listener.attribute_updates[0][1], type(expected_value))
+
+
+@pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_trv.ZonnsmartTV01_ZG,))
+async def test_zonnsmart_writes_go_to_own_device(zigpy_device_from_quirk, quirk):
+    """Writes on helper clusters are sent to the device they belong to.
+
+    Regression test for https://github.com/zigpy/zha-device-handlers/issues/5639:
+    a module-level reference to the last instantiated manufacturer cluster
+    routed writes to whichever device was added last.
+    """
+
+    valve_dev_1 = zigpy_device_from_quirk(quirk, nwk=t.NWK(0x1234))
+    valve_dev_2 = zigpy_device_from_quirk(quirk, nwk=t.NWK(0x5678))
+
+    async def async_success(*args, **kwargs):
+        return foundation.Status.SUCCESS
+
+    request_1 = mock.patch.object(
+        valve_dev_1.endpoints[1].tuya_manufacturer.endpoint,
+        "request",
+        side_effect=async_success,
+    )
+    request_2 = mock.patch.object(
+        valve_dev_2.endpoints[1].tuya_manufacturer.endpoint,
+        "request",
+        side_effect=async_success,
+    )
+
+    with request_1 as m1, request_2 as m2:
+        # child lock switch lives on endpoint 2
+        (status,) = await valve_dev_1.endpoints[2].on_off.write_attributes(
+            {"on_off": 1}
+        )
+        assert status == [
+            foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
+        ]
+        m1.assert_called_once()
+        m2.assert_not_called()
+
+        m1.reset_mock()
+        m2.reset_mock()
+
+        # online mode switch lives on endpoint 3
+        (status,) = await valve_dev_2.endpoints[3].on_off.write_attributes(
+            {"on_off": 0}
+        )
+        assert status == [
+            foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
+        ]
+        m2.assert_called_once()
+        m1.assert_not_called()
+
+        m1.reset_mock()
+        m2.reset_mock()
+
+        # opened-window temperature analog output lives on endpoint 2
+        (status,) = await valve_dev_1.endpoints[2].analog_output.write_attributes(
+            {"present_value": 19}
+        )
+        assert status == [
+            foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
+        ]
+        m1.assert_called_once()
+        m2.assert_not_called()

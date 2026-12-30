@@ -1,10 +1,26 @@
 """Frient Electricity Meter Interface P1 variant."""
 
+from zha.application.platforms.sensor import (
+    Tier1SmartEnergySummation,
+    Tier2SmartEnergySummation,
+)
+from zigpy.zcl.clusters.smartenergy import Metering
+
 from zhaquirks import PowerConfigurationCluster
 from zhaquirks.builder import QuirkBuilder
 
 (
     QuirkBuilder("frient A/S", "EMIZB-151")
+    .adds_entity(
+        Tier1SmartEnergySummation,
+        endpoint_id=2,
+        cluster_id=Metering.cluster_id,
+    )
+    .adds_entity(
+        Tier2SmartEnergySummation,
+        endpoint_id=2,
+        cluster_id=Metering.cluster_id,
+    )
     # These endpoints are duplicates and completely broken: each one is a "mirror" of
     # endpoint 2 and will set up duplicate attribute reporting for every attribute, the
     # attribute reports will instead be emitted from endpoint 2!
