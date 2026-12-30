@@ -370,6 +370,7 @@ async def test_doubledimmer_state_report(zigpy_device_from_v2_quirk):
         ("_TZE204_jtbgusdc", 2),
         ("_TZE200_vm1gyrso", 3),
         ("_TZE204_1v1dxkck", 3),
+        ("_TZE204_znvwzxkq", 3),
     ),
 )
 async def test_multi_gang_dimmer(zigpy_device_from_v2_quirk, manufacturer, gangs):
