@@ -1,5 +1,6 @@
 """Tuya 1,2,3 gang no neutral light switch."""
 
+from zha.quirks import TUYA_PLUG_ONOFF
 from zigpy.profiles import zha
 from zigpy.zcl.clusters.general import Basic, Groups, Identify, OnOff, Ota, Scenes, Time
 
@@ -235,6 +236,9 @@ class TuyaTripleNoNeutralSwitch(EnchantedDevice, TuyaSwitch):
 class TuyaSingleNoNeutralSwitch_2(EnchantedDevice, TuyaSwitch):
     """Tuya 1 gang no neutral light switch (v2)."""
 
+    # Power-on state and backlight mode selects
+    quirk_id = TUYA_PLUG_ONOFF  # reported in #6048
+
     signature = {
         # "node_descriptor": "NodeDescriptor(byte1=2, byte2=64, mac_capability_flags=128, manufacturer_code=4098,
         # maximum_buffer_size=82, maximum_incoming_transfer_size=82, server_mask=11264,
@@ -279,6 +283,9 @@ class TuyaSingleNoNeutralSwitch_2(EnchantedDevice, TuyaSwitch):
 
 class TuyaDoubleNoNeutralSwitch_2(EnchantedDevice, TuyaSwitch):
     """Tuya 2 gang no neutral light switch (v2)."""
+
+    # Power-on state and backlight mode selects
+    quirk_id = TUYA_PLUG_ONOFF  # reported in #6048
 
     signature = {
         # "node_descriptor": "NodeDescriptor(byte1=2, byte2=64, mac_capability_flags=128, manufacturer_code=4098,
@@ -352,6 +359,9 @@ class TuyaDoubleNoNeutralSwitch_2(EnchantedDevice, TuyaSwitch):
 
 class TuyaTripleNoNeutralSwitch_2(EnchantedDevice, TuyaSwitch):
     """Tuya 3 gang no neutral light switch (v2)."""
+
+    # Power-on state and backlight mode selects
+    quirk_id = TUYA_PLUG_ONOFF  # reported in #6048
 
     signature = {
         # "node_descriptor": "NodeDescriptor(byte1=2, byte2=64, mac_capability_flags=128, manufacturer_code=4098,
