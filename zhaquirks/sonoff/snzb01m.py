@@ -2,11 +2,11 @@
 
 import zigpy.types as t
 from zigpy.zcl import ClusterType
-from zigpy.zcl.clusters.general import LevelControl
+from zigpy.zcl.clusters.general import LevelControl, OnOffConfiguration
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
 from zhaquirks import CustomCluster
-from zhaquirks.builder import ButtonEvent, ButtonEventType, QuirkBuilder
+from zhaquirks.builder import ButtonEvent, ButtonEventType, EntityType, QuirkBuilder
 from zhaquirks.const import (
     BUTTON_1,
     BUTTON_2,
@@ -41,6 +41,10 @@ ACTION_MAP = {
     4: COMMAND_TRIPLE,
 }
 
+# Firmware 1.1.1 adds the On/Off Switch Configuration cluster to each button's
+# endpoint, so a bound press can send On/Off, Off/On or Toggle.
+SNZB01M_SWITCH_ACTIONS_FW_VERSION = 0x00001101
+
 TRIGGER_MAP = {
     COMMAND_SINGLE: SHORT_PRESS,
     COMMAND_DOUBLE: DOUBLE_PRESS,
@@ -72,6 +76,8 @@ class SonoffButtonCluster(CustomCluster):
                 self.listener_event(ZHA_SEND_EVENT, action, {})
 
 
+# base for both firmware variants below, holding what applies to every firmware
+# version. It is only cloned from, never added to the registry itself.
 snzb01m_quirk = (
     QuirkBuilder("SONOFF", "SNZB-01M")
     .replaces(SonoffButtonCluster, endpoint_id=1)
@@ -132,4 +138,29 @@ for ep, button in BUTTONS.items():
         endpoint_id=ep,
     )
 
-snzb01m_quirk.add_to_registry()
+(
+    # firmware before 1.1.1, and devices not reporting a firmware version at all
+    snzb01m_quirk.clone(omit_man_model_data=False)
+    .firmware_version_filter(
+        max_version=SNZB01M_SWITCH_ACTIONS_FW_VERSION, allow_missing=True
+    )
+    .add_to_registry()
+)
+
+snzb01m_switch_actions_quirk = snzb01m_quirk.clone(
+    omit_man_model_data=False
+).firmware_version_filter(
+    min_version=SNZB01M_SWITCH_ACTIONS_FW_VERSION, allow_missing=False
+)
+# 1.1.1 and newer: what each button sends to its bindings
+for ep in BUTTONS:
+    snzb01m_switch_actions_quirk.enum(
+        attribute_name=OnOffConfiguration.AttributeDefs.switch_actions.name,
+        enum_class=OnOffConfiguration.SwitchActions,
+        cluster_id=OnOffConfiguration.cluster_id,
+        endpoint_id=ep,
+        entity_type=EntityType.CONFIG,
+        translation_key="switch_actions",
+        fallback_name="Switch actions",
+    )
+snzb01m_switch_actions_quirk.add_to_registry()
