@@ -14,6 +14,7 @@ from zha.application.platforms.light import HueLight, Light
 from zha.application.platforms.number import OnLevelConfigurationEntity
 from zha.application.platforms.sensor import BaseSensor, RSSISensor, Sensor, Temperature
 from zha.application.platforms.sensor.device_class import SensorDeviceClass
+from zha.application.platforms.switch import Switch
 from zha.quirks import DeviceRegistry
 from zha.zigbee.device import ZigbeeDevice
 from zigpy.zcl import ClusterType
@@ -67,6 +68,10 @@ class QuirkOnLevel(OnLevelConfigurationEntity):
 
 class QuirkRSSISensor(RSSISensor):
     """RSSI sensor subclass to replace the default device-bound one."""
+
+
+class QuirkSwitch(Switch):
+    """Switch subclass to replace the default one."""
 
 
 class BrokenTemperature(Temperature):
@@ -371,6 +376,32 @@ async def test_replaces_entity_no_match(caplog) -> None:
 
         assert type(entity) is HueLight
         assert "must match one entity, matched 0" in caplog.text
+
+
+async def test_replaces_entity_multiple_matches(caplog) -> None:
+    """Test that a replacement matching several entities keeps the default ones."""
+    registry = DeviceRegistry()
+    (
+        QuirkBuilder("AEOTEC", "ZGA003")
+        .replaces_entity(Switch, QuirkSwitch)
+        .add_to_registry(registry)
+    )
+
+    async with zha_gateway() as gateway:
+        device = await join_device_from_diagnostics(
+            gateway, "aeotec-zga003-0x00000106.json", registry
+        )
+        switches = {
+            entity.unique_id: type(entity)
+            for entity in device.platform_entities.values()
+            if isinstance(entity, Switch)
+        }
+
+        assert switches == {
+            f"{device.ieee}-1-6": Switch,
+            f"{device.ieee}-2-6": Switch,
+        }
+        assert "must match one entity, matched 2" in caplog.text
 
 
 async def test_replaces_entity_unique_id_change(caplog) -> None:
