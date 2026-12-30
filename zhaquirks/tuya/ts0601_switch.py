@@ -225,7 +225,9 @@ def _add_gangs(
     """Give each gang its own endpoint with a Tuya MCU OnOff cluster.
 
     The DPs are mapped to the gang endpoints by the manufacturer cluster that
-    replaces the Tuya MCU cluster on endpoint 1.
+    replaces the Tuya MCU cluster on endpoint 1. Each gang is a child device, with
+    the id and name ZHA's automatic split gives the channels of the multi-gang models
+    on its allowlist, which can't match `TS0601` by model.
     """
     builder = builder.filter(_reports_one_endpoint).replaces_endpoint(
         1, device_type=device_type
@@ -233,8 +235,20 @@ def _add_gangs(
     for endpoint_id in range(2, gangs + 1):
         builder = builder.adds_endpoint(endpoint_id, device_type=device_type)
     for endpoint_id in range(1, gangs + 1):
-        builder = builder.adds(onoff_cluster, endpoint_id=endpoint_id)
-    return builder
+        builder = builder.adds(onoff_cluster, endpoint_id=endpoint_id).child_device(
+            str(endpoint_id),
+            endpoint_id=endpoint_id,
+            translation_key="channel",
+            translation_placeholders={"index": str(endpoint_id)},
+            fallback_name=f"Channel {endpoint_id}",
+        )
+    # The settings of the Tuya MCU cluster on endpoint 1 (power-on state, backlight)
+    # are the whole device's, so they stay on the main device
+    return builder.change_entity_metadata(
+        endpoint_id=1,
+        cluster_id=TuyaOnOffManufCluster.cluster_id,
+        new_child_device_id=None,
+    )
 
 
 # 2 gangs
@@ -296,6 +310,7 @@ def _add_gangs(
     _add_gangs(
         QuirkBuilder("_TZE200_2hf7x9n3", "TS0601")  # reported in #1597
         .applies_to("_TZE200_go3tvswy", "TS0601")  # reported in #1634
+        .applies_to("_TZE204_go3tvswy", "TS0601")  # reported in #6025
         .applies_to("_TZE204_2imwyigp", "TS0601"),
         gangs=3,
         onoff_cluster=TuyaOnOffNM,
@@ -335,6 +350,7 @@ def _add_gangs(
     _add_gangs(
         QuirkBuilder("_TZE200_1n2kyphz", "TS0601")
         .applies_to("_TZE200_mexisfik", "TS0601")  # reported in #1634
+        .applies_to("_TZE204_mexisfik", "TS0601")  # reported in #6026
         .applies_to("_TZE204_58of2pfn", "TS0601"),  # 4-channel relay
         gangs=4,
         onoff_cluster=TuyaOnOffNM,
@@ -371,7 +387,8 @@ def _add_gangs(
     _add_gangs(
         QuirkBuilder("_TZE200_9mahtqtg", "TS0601")
         .applies_to("_TZE200_wnp4d4va", "TS0601")
-        .applies_to("_TZE200_emxxanvi", "TS0601"),
+        .applies_to("_TZE200_emxxanvi", "TS0601")
+        .applies_to("_TZE204_w1wwxoja", "TS0601"),
         gangs=6,
         onoff_cluster=TuyaOnOffNM,
     )

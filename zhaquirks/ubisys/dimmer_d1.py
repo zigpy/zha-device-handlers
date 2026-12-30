@@ -395,7 +395,8 @@ class UbisysD1InputConfigCluster(UbisysInputConfigCluster):
     # modes are for latching switches. The stops are only sent after a hold, from the
     # held input's endpoint, so they end the hold without `while_held`, which would
     # drop a release after a restart in the middle of a hold.
-    .button_event(
+    .button_event_numbered(
+        number=1,
         events=[
             ButtonEvent(
                 event_type=ButtonEventType.PRESS_END,
@@ -433,12 +434,9 @@ class UbisysD1InputConfigCluster(UbisysInputConfigCluster):
         cluster_id=OnOff.cluster_id,
         cluster_type=ClusterType.Client,
         endpoint_id=2,
-        unique_id_suffix="button_1",
-        translation_key="button_numbered",
-        fallback_name="Button 1",
-        translation_placeholders={"number": "1"},
     )
-    .button_event(
+    .button_event_numbered(
+        number=2,
         events=[
             ButtonEvent(
                 event_type=ButtonEventType.PRESS_END,
@@ -476,10 +474,6 @@ class UbisysD1InputConfigCluster(UbisysInputConfigCluster):
         cluster_id=OnOff.cluster_id,
         cluster_type=ClusterType.Client,
         endpoint_id=3,
-        unique_id_suffix="button_2",
-        translation_key="button_numbered",
-        fallback_name="Button 2",
-        translation_placeholders={"number": "2"},
     )
     .add_to_registry()
 )

@@ -293,6 +293,7 @@ class BoschUserInterfaceCluster(CustomCluster, UserInterface):
         unit=UnitOfTemperature.CELSIUS,
         multiplier=0.01,
         device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
         reporting_config=ReportingConfig(
             min_interval=30, max_interval=900, reportable_change=25
         ),
@@ -307,6 +308,7 @@ class BoschUserInterfaceCluster(CustomCluster, UserInterface):
         unit=UnitOfTemperature.CELSIUS,
         multiplier=0.01,
         device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
         reporting_config=ReportingConfig(
             min_interval=30, max_interval=900, reportable_change=25
         ),
