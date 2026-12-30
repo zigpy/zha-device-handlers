@@ -16,6 +16,7 @@ THERMOSTAT_CHANNEL = "thermostat"
 
 MANUFACTURER = 0x1037  # 4151
 
+PI_HEATING_DEMAND_ATTR = Thermostat.AttributeDefs.pi_heating_demand.id
 OCCUPIED_HEATING_SETPOINT_ATTR = 0x0012
 CTRL_SEQ_OF_OPER_ATTR = 0x001B
 SYSTEM_MODE_ATTR = 0x001C
@@ -75,6 +76,10 @@ class ThermostatCluster(CustomCluster, Thermostat):
             else:
                 super()._update_attribute(SYSTEM_MODE_ATTR, 0x4)
                 _LOGGER.debug("set system_mode to [heat]")
+        elif attrid == PI_HEATING_DEMAND_ATTR and value:
+            # The valve reports its heating demand as 0-255, not as 0-100 %. A small
+            # demand stays above 0 %, which is what shows the valve as heating.
+            value = max(1, round(value * 100 / 255))
 
         _LOGGER.debug("update attribute %04x to %s... [ ok ]", attrid, value)
         super()._update_attribute(attrid, value)
