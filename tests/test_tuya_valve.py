@@ -69,6 +69,36 @@ async def test_parkside_handle_get_data(
     assert ep.tuya_manufacturer.get(attr_id) == value
 
 
+@pytest.mark.parametrize(
+    "frame,active,unlocked",
+    [
+        (b"\x09\x56\x02\x00\x21\x6c\x01\x00\x01\x01", True, False),
+        (b"\x09\x56\x02\x00\x21\x6c\x01\x00\x01\x00", False, True),
+    ],
+)
+async def test_parkside_frost_lock_inverted(
+    zigpy_device_from_v2_quirk, frame, active, unlocked
+):
+    """DP 108 is True while the frost guard is active; LOCK entity shows inverse."""
+    quirked = zigpy_device_from_v2_quirk("_TZE200_htnnfasr", "TS0601")
+    tuya_cluster = quirked.endpoints[1].tuya_manufacturer
+
+    hdr, data = tuya_cluster.deserialize(frame)
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+
+    # The attribute keeps the device's own value.
+    assert tuya_cluster.get("frost_lock") == active
+
+    entry = DEVICE_REGISTRY.match_entry(quirked)
+    (entity,) = (
+        metadata
+        for metadata in entry.zha_device_factory.quirk_definition.entity_metadata
+        if getattr(metadata, "attribute_name", None) == "frost_lock"
+    )
+    # On means unlocked for the LOCK device class.
+    assert entity.attribute_converter(tuya_cluster.get("frost_lock")) is unlocked
+
+
 async def test_command_psbzs(zigpy_device_from_v2_quirk):
     """Test executing cluster commands for PARKSIDE water valve."""
 
