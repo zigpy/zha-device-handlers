@@ -850,14 +850,19 @@ class RemoteB286OPCN01V3(XiaomiCustomDevice):
                     LevelControl.cluster_id,
                     Color.cluster_id,
                 ],
-            }
+            },
+            2: {
+                PROFILE_ID: zha.PROFILE_ID,
+                DEVICE_TYPE: zha.DeviceType.ON_OFF_LIGHT_SWITCH,
+                INPUT_CLUSTERS: [Identify.cluster_id, MultistateInputCluster],
+                OUTPUT_CLUSTERS: [Identify.cluster_id, OnOff.cluster_id],
+            },
         },
     }
 
     device_automation_triggers = RemoteB286OPCN01.device_automation_triggers
 
-    # The replacement has no endpoint 2, so the events of button 2 never arrive
-    button_event_entities = _button_event_entities(1)
+    button_event_entities = _button_event_entities(2)
 
 
 class RemoteB286OPCN01V4(XiaomiCustomDevice):
