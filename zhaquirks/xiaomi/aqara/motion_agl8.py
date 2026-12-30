@@ -205,7 +205,7 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
     .number(
         attribute_name=AqaraFP300ManuCluster.AttributeDefs.temp_reporting_threshold.name,
         cluster_id=AqaraFP300ManuCluster.cluster_id,
-        device_class=NumberDeviceClass.TEMPERATURE,
+        device_class=NumberDeviceClass.TEMPERATURE_DELTA,
         entity_type=EntityType.CONFIG,
         min_value=0.2,
         max_value=3.0,
@@ -221,9 +221,9 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
         enum_class=ReportMode,
         cluster_id=AqaraFP300ManuCluster.cluster_id,
         entity_type=EntityType.CONFIG,
+        initially_disabled=True,
         translation_key="temp_reporting_mode",
         fallback_name="Temperature reporting mode",
-        initially_disabled=True,
     )
     .add_to_registry()
 )
