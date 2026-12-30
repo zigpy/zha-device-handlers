@@ -7,6 +7,9 @@ resolution-markers = [
     "python_full_version < '3.15'",
 ]
 
+[manifest]
+overrides = [{ name = "zha", git = "https://github.com/zigpy/zha?rev=6d986807dd49c8d7996bd460743d0d7e913b3dec" }]
+
 [[package]]
 name = "aiohappyeyeballs"
 version = "2.7.1"
@@ -2456,8 +2459,8 @@ wheels = [
 
 [[package]]
 name = "zha"
-version = "2.5.2"
-source = { registry = "https://pypi.org/simple" }
+version = "2.4.3.post27+git.6d986807"
+source = { git = "https://github.com/zigpy/zha?rev=6d986807dd49c8d7996bd460743d0d7e913b3dec#6d986807dd49c8d7996bd460743d0d7e913b3dec" }
 dependencies = [
     { name = "attrs" },
     { name = "bellows" },
@@ -2468,10 +2471,6 @@ dependencies = [
     { name = "zigpy-zigate" },
     { name = "zigpy-ziggurat" },
     { name = "zigpy-znp" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/5a/66/547d90e80076640cad7ecdc88b9676d0e5197c17cf175a0c1f90c7b4d8cf/zha-2.5.2.tar.gz", hash = "sha256:82fe3cc35bc044d5ae4da1cf13936608653b881fab9dd4d05565918ae94046f7", size = 315592, upload-time = "2026-12-02T03:15:11.087Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/cc/f4/f578b73d1dfe71c378744e42df505de033f6617b971f03af2316c4b8dc0b/zha-2.5.2-py3-none-any.whl", hash = "sha256:f7e14f4a2bdaeff93369b0546d0c50ad0202e5aa05f86b84ad5136b0ac0136a0", size = 210570, upload-time = "2026-12-02T03:15:09.652Z" },
 ]
 
 [[package]]
@@ -2534,7 +2533,7 @@ dev = [
 
 [[package]]
 name = "zigpy"
-version = "2.5.2"
+version = "2.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -2548,9 +2547,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "voluptuous" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/61/5f/046d690cef5c7b32a54f03885b7ba07a73c931475fdaf50e676d1aef77ed/zigpy-2.5.2.tar.gz", hash = "sha256:74900f2e993a118587146ff1a8eb4c5e09ee19e0615ec57930924a138e6939c5", size = 434956, upload-time = "2026-12-01T22:52:25.943Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a0/13/8c91e8f391a887c1412e4582aa96e8759014690347ea6c2ce55f53d2a332/zigpy-2.5.0.tar.gz", hash = "sha256:4a61f1f8d4e0f4bcbbb8ce515d07054b36b2ae062880927557580c28f10e0573", size = 434046, upload-time = "2026-11-25T02:02:20.643Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5e/7b/21974064810d998826019b0019eaf40c15e800129c7e23ff3d793d430332/zigpy-2.5.2-py3-none-any.whl", hash = "sha256:dbee965eec8faf2a722defe244d0181cfbb9951896cfa2f838ee2795e7f0fcb0", size = 313447, upload-time = "2026-12-01T22:52:24.804Z" },
+    { url = "https://files.pythonhosted.org/packages/9f/fc/173fb32332bb262929e47c1e54f0bc20ca8674da87b673eaf43d66683944/zigpy-2.5.0-py3-none-any.whl", hash = "sha256:58ff54fbb1dd93bc8c2d7b77b5eff59e370abdbdc5867b9fae09293e2c1f8ebc", size = 313262, upload-time = "2026-11-25T02:02:19.258Z" },
 ]
 
 [[package]]
@@ -2609,7 +2608,7 @@ wheels = [
 
 [[package]]
 name = "zigpy-znp"
-version = "1.1.2"
+version = "1.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "coloredlogs" },
@@ -2617,7 +2616,7 @@ dependencies = [
     { name = "voluptuous" },
     { name = "zigpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ff/cc/df54568ab0f2863cd0e27032353b9536e14d85f734c9aca2bc9519054e4b/zigpy_znp-1.1.2.tar.gz", hash = "sha256:4b59ebdd74c3f7d56fa5a6b67b51b8ac224201b1ee527adcfef71c51080ebf47", size = 116494, upload-time = "2026-11-25T11:45:35.795Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5b/5a/ed90178a3c25f8731c9e4249785514a38860d7677255038bb8860b8e9b31/zigpy_znp-1.1.1.tar.gz", hash = "sha256:95edd2eed8432f27d59177d292f8ef56d897c722885b757510ca2cdc1eca9250", size = 116279, upload-time = "2026-09-08T17:46:06.853Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6e/cc/8c7e6907472fcabf5f4717d92478cc42c75f7252c55ccf008a56f02da177/zigpy_znp-1.1.2-py3-none-any.whl", hash = "sha256:3311a5060ef133834e15b1680ff37e6092539a47edf85a221ae44a975dcde5f1", size = 119527, upload-time = "2026-11-25T11:45:34.749Z" },
+    { url = "https://files.pythonhosted.org/packages/0e/09/eac8fad0e3adf53703f87a754f3432140d8e6177f08c905ec26d043a86da/zigpy_znp-1.1.1-py3-none-any.whl", hash = "sha256:8860dc834048d321a94ce06fde648274f27797b9474d1c980a77aee25b8ef97c", size = 119295, upload-time = "2026-09-08T17:46:05.688Z" },
 ]
