@@ -51,7 +51,11 @@ from zhaquirks.const import (
 from zhaquirks.legacy import CustomDevice, get_device
 from zhaquirks.tuya import (
     Data,
+    DPToAttributeMapping,
     PowerOnState,
+    TuyaCommand,
+    TuyaData,
+    TuyaDatapointData,
     TuyaManufClusterAttributes,
     TuyaNewManufCluster,
     TuyaZBE000Cluster,
@@ -1869,6 +1873,40 @@ async def test_tuya_wildcard_manufacturer(zigpy_device_from_quirk, quirk, manufa
 
     quirked_dev = get_device(zigpy_dev)
     assert isinstance(quirked_dev, quirk)
+
+
+async def test_tuya_data_point_handlers(zigpy_device_mock) -> None:
+    """Test mapped datapoints update their attribute unless they have a handler."""
+
+    class TestCluster(TuyaNewManufCluster):
+        """Cluster with two mapped datapoints, one of them has a handler."""
+
+        dp_to_attribute = {
+            dp: DPToAttributeMapping("on_off", attribute)
+            for dp, attribute in ((1, "on_time"), (2, "off_wait_time"))
+        }
+        data_point_handlers = {2: "handle_dp_2"}
+        handle_dp_2 = mock.Mock()
+
+    endpoint = zigpy_device_mock().add_endpoint(1)
+    on_off = endpoint.add_input_cluster(OnOff.cluster_id)
+    cluster = TestCluster(endpoint)
+
+    def report(dp: int) -> foundation.Status:
+        data = TuyaData(t.uint32_t(5))
+        return cluster.handle_get_data(
+            TuyaCommand(status=0, tsn=1, datapoints=[TuyaDatapointData(dp, data)])
+        )
+
+    assert report(1) == foundation.Status.SUCCESS
+    assert on_off.get("on_time") == 5
+    assert cluster.handle_dp_2.call_count == 0
+
+    assert report(2) == foundation.Status.SUCCESS
+    assert on_off.get("off_wait_time") is None
+    assert cluster.handle_dp_2.call_count == 1
+
+    assert report(3) == foundation.Status.UNSUPPORTED_ATTRIBUTE
 
 
 async def test_ts0043_six_endpoint_button_events(zigpy_device_from_quirk):

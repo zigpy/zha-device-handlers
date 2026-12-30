@@ -486,31 +486,6 @@ class TuyaRCBOManufCluster(TuyaMCUCluster):
         ),
     }
 
-    data_point_handlers: dict[int, str] = {
-        TUYA_DP_STATE: "_dp_2_attr_update",
-        TUYA_DP_COUNTDOWN_TIMER: "_dp_2_attr_update",
-        TUYA_DP_FAULT_CODE: "_dp_2_attr_update",
-        TUYA_DP_RELAY_STATUS: "_dp_2_attr_update",
-        TUYA_DP_CHILD_LOCK: "_dp_2_attr_update",
-        TUYA_DP_VOLTAGE: "_dp_2_attr_update",
-        TUYA_DP_CURRENT: "_dp_2_attr_update",
-        TUYA_DP_ACTIVE_POWER: "_dp_2_attr_update",
-        TUYA_DP_LEAKAGE_CURRENT: "_dp_2_attr_update",
-        TUYA_DP_TEMPERATURE: "_dp_2_attr_update",
-        TUYA_DP_REMAINING_ENERGY: "_dp_2_attr_update",
-        TUYA_DP_COST_PARAMETERS: "_dp_2_attr_update",
-        TUYA_DP_LEAKAGE_PARAMETERS: "_dp_2_attr_update",
-        TUYA_DP_VOLTAGE_THRESHOLD: "_dp_2_attr_update",
-        TUYA_DP_CURRENT_THRESHOLD: "_dp_2_attr_update",
-        TUYA_DP_TEMPERATURE_THRESHOLD: "_dp_2_attr_update",
-        TUYA_DP_TOTAL_ACTIVE_POWER: "_dp_2_attr_update",
-        TUYA_DP_EQUIPMENT_NUMBER_AND_TYPE: "_dp_2_attr_update",
-        TUYA_DP_LOCKING: "_dp_2_attr_update",
-        TUYA_DP_TOTAL_REVERSE_ACTIVE_POWER: "_dp_2_attr_update",
-        TUYA_DP_HISTORICAL_VOLTAGE: "_dp_2_attr_update",
-        TUYA_DP_HISTORICAL_CURRENT: "_dp_2_attr_update",
-    }
-
 
 class TuyaCircuitBreaker(CustomDevice):
     """Tuya RCBO with power meter device."""

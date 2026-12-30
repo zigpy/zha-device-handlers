@@ -522,8 +522,6 @@ class TuyaOnOffManufCluster(TuyaMCUCluster):
         for endpoint_id, dp in enumerate((*range(2, 7), *range(0x65, 0x6F)), start=2)
     }
 
-    data_point_handlers = dict.fromkeys(dp_to_attribute, "_dp_2_attr_update")
-
 
 class MoesSwitchManufCluster(TuyaOnOffManufCluster):
     """On/Off Tuya cluster with extra device attributes."""
@@ -555,10 +553,6 @@ class MoesSwitchManufCluster(TuyaOnOffManufCluster):
             ),
         }
     )
-
-    data_point_handlers = TuyaOnOffManufCluster.data_point_handlers.copy()
-    data_point_handlers.update({14: "_dp_2_attr_update"})
-    data_point_handlers.update({15: "_dp_2_attr_update"})
 
 
 class TuyaLevelControl(LevelControl, TuyaLocalCluster):
@@ -667,5 +661,3 @@ class TuyaLevelControlManufCluster(TuyaMCUCluster):
         **_dimmer_channel(7, endpoint_id=2),
         **_dimmer_channel(15, endpoint_id=3),
     }
-
-    data_point_handlers = dict.fromkeys(dp_to_attribute, "_dp_2_attr_update")

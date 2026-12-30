@@ -1717,6 +1717,8 @@ class TuyaNewManufCluster(CustomCluster):
         )
 
     dp_to_attribute: dict[int, DPToAttributeMapping | list[DPToAttributeMapping]] = {}
+    # Handler method names for datapoints that need more than updating the attributes
+    # they are mapped to in `dp_to_attribute`
     data_point_handlers: dict[int, str] = {}
 
     def __init__(self, *args, **kwargs):
@@ -1812,8 +1814,13 @@ class TuyaNewManufCluster(CustomCluster):
                 record.data.raw,
             )
             try:
-                dp_handler = self.data_point_handlers[record.dp]
-                getattr(self, dp_handler)(record)
+                if (
+                    record.dp in self._dp_to_attributes
+                    and record.dp not in self.data_point_handlers
+                ):
+                    self._dp_2_attr_update(record)
+                else:
+                    getattr(self, self.data_point_handlers[record.dp])(record)
             except (AttributeError, KeyError):
                 self.debug("No datapoint handler for %s", record)
                 dp_error = True

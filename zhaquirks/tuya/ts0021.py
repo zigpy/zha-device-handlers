@@ -49,11 +49,6 @@ class TuyaCustomCluster(TuyaNewManufCluster, EventableCluster):
         ),
     }
 
-    data_point_handlers = {
-        1: "_dp_2_attr_update",
-        2: "_dp_2_attr_update",
-    }
-
 
 class TS0021(CustomDevice):
     """Tuya TS0021 2-button remote device."""
