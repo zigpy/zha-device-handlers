@@ -640,6 +640,25 @@ def recursive_freeze(obj: Any) -> Any:
     return obj
 
 
+def thaw_device_automation_triggers(
+    triggers: Mapping[tuple[str, str], Mapping[str, Any]],
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """Return mutable copies of frozen triggers.
+
+    Home Assistant compares the data of a trigger with the `zha_event`, whose `args`
+    are a list, and a list never equals a tuple.
+    """
+    return {trigger: _recursive_thaw(data) for trigger, data in triggers.items()}
+
+
+def _recursive_thaw(obj: Any) -> Any:
+    if isinstance(obj, Mapping):
+        return {k: _recursive_thaw(v) for k, v in obj.items()}
+    if isinstance(obj, tuple):
+        return [_recursive_thaw(v) for v in obj]
+    return obj
+
+
 @attrs.define(frozen=True, kw_only=True, repr=True)
 class QuirkDefinition:
     """ZHA-level metadata of a quirk.
