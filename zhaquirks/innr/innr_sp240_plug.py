@@ -1,7 +1,8 @@
-"""Innr SP 240 and SP 242 plugs.
+"""Innr SP 240, SP 242, SP 244 and OSP 240 plugs.
 
 The SP 242 is the UK version of the SP 240, with the same clusters and firmware
-versions.
+versions. The SP 244 (US) and the OSP 240 (outdoor) are from the same family and
+also have only eight attribute reporting slots.
 """
 
 from zigpy.zcl import ReportingConfig
@@ -66,6 +67,8 @@ class ElectricalMeasurementClusterSP240(CustomCluster, ElectricalMeasurement):
 (
     QuirkBuilder(manufacturer="innr", model="SP 240")
     .applies_to(manufacturer="innr", model="SP 242")
+    .applies_to(manufacturer="innr", model="SP 244")
+    .applies_to(manufacturer="innr", model="OSP 240")
     # Firmware version 421410437 fixed the divisor and multiplier bug,
     # so only apply this quirk to versions older than that (max_version is exclusive).
     .firmware_version_filter(max_version=0x191B3685, allow_missing=False)
@@ -80,6 +83,8 @@ class ElectricalMeasurementClusterSP240(CustomCluster, ElectricalMeasurement):
 (
     QuirkBuilder(manufacturer="innr", model="SP 240")
     .applies_to(manufacturer="innr", model="SP 242")
+    .applies_to(manufacturer="innr", model="SP 244")
+    .applies_to(manufacturer="innr", model="OSP 240")
     # Firmware version 421410437 fixed the divisor and multiplier bug,
     # so apply this quirk to that and newer versions to force correct new values,
     # in case the old quirk persisted the old values into the database.
