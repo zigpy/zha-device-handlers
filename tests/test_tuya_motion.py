@@ -143,6 +143,26 @@ async def test_tuya_motion_quirk_ias(zigpy_device_from_v2_quirk, model, manuf, o
     assert ias_zone_listener.attribute_updates[1][1] == 0
 
 
+async def test_f1pvdgoh_motion_not_reset(zigpy_device_from_v2_quirk):
+    """Test that motion stays on until the sensor reports the end of motion."""
+    ep = zigpy_device_from_v2_quirk("_TZE200_f1pvdgoh", "TS0601").endpoints[1]
+    zone_status = IasZone.AttributeDefs.zone_status
+
+    # a software reset would clear the motion right away
+    ep.ias_zone.reset_s = 0
+
+    hdr, data = ep.tuya_manufacturer.deserialize(ZCL_TUYA_MOTION_V7)
+    ep.tuya_manufacturer.handle_get_data(data.data)
+    assert ep.ias_zone.get(zone_status) == IasZone.ZoneStatus.Alarm_1
+
+    await asyncio.sleep(0.01)
+    assert ep.ias_zone.get(zone_status) == IasZone.ZoneStatus.Alarm_1
+
+    hdr, data = ep.tuya_manufacturer.deserialize(ZCL_TUYA_MOTION)
+    ep.tuya_manufacturer.handle_get_data(data.data)
+    assert ep.ias_zone.get(zone_status) == 0
+
+
 @pytest.mark.parametrize(
     "model,manuf,illum_msg,exp_value",
     [
