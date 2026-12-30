@@ -3,11 +3,21 @@
 from zigpy import types
 import zigpy.types as t
 from zigpy.zcl import ClusterType
-from zigpy.zcl.clusters.general import KeepAlive
+from zigpy.zcl.clusters.general import KeepAlive, OnOff
 from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, ZCLAttributeDef
 
 from zhaquirks.builder import QuirkBuilder
 from zhaquirks.clusters import CustomCluster
+from zhaquirks.const import (
+    CLUSTER_ID,
+    COMMAND,
+    COMMAND_TOGGLE,
+    ENDPOINT_ID,
+    ZHA_SEND_EVENT,
+)
+
+# Attribute Define
+RELAY_DETACH_ATTR_ID = 0x0028
 
 
 class SonoffExternalSwitchTriggerType(types.enum8):
@@ -26,6 +36,17 @@ class SonoffDetachRelayType(types.enum8):
     CH1_enabled = 0x01
     CH2_enabled = 0x02
     All_channels_enabled = 0x03
+
+
+class RelaySperaKeyAction(types.enum8):
+    """Relay detached key action enumeration."""
+
+    Unknown = 0x00
+    Single_click = 0x01
+    Double_click = 0x02
+    Long_press = 0x03
+    Follow_on = 0x04
+    Follow_off = 0x05
 
 
 class SonoffCluster(CustomCluster):
@@ -58,8 +79,47 @@ class SonoffCluster(CustomCluster):
             type=t.Bool,
             manufacturer_code=None,
         )
+        relay_spera_key_action_event = ZCLAttributeDef(
+            id=RELAY_DETACH_ATTR_ID,
+            type=RelaySperaKeyAction,
+            zcl_type=DataTypeId.uint8,
+            manufacturer_code=None,
+        )
+
+    def _update_attribute(self, attrid, value):
+        """Cache the key action and pass its name on as a ZHA event."""
+        # clearing the attribute passes None
+        is_key_action = attrid == RELAY_DETACH_ATTR_ID and isinstance(value, int)
+        if is_key_action:
+            value = RelaySperaKeyAction(value)
+
+        super()._update_attribute(attrid, value)
+
+        if is_key_action:
+            self.listener_event(ZHA_SEND_EVENT, value.name, {})
 
 
+def _add_key_action_triggers(builder: QuirkBuilder) -> QuirkBuilder:
+    """Add the double/long press and follow on/off triggers of both endpoints."""
+    return builder.device_automation_triggers(
+        {
+            (f"External Switch {endpoint_id} action", action): {
+                CLUSTER_ID: SonoffCluster.cluster_id,
+                ENDPOINT_ID: endpoint_id,
+                COMMAND: command,
+            }
+            for endpoint_id in (1, 2)
+            for action, command in (
+                ("Double Click", "Double_click"),
+                ("Long Press", "Long_press"),
+                ("Follow On", "Follow_on"),
+                ("Follow Off", "Follow_off"),
+            )
+        }
+    )
+
+
+# base for the MINI-ZB2GS-L, only cloned from and never registered itself
 zb2gs_l_quirk = (
     QuirkBuilder("SONOFF", "MINI-ZB2GS-L")
     .replaces(SonoffCluster, endpoint_id=1)
@@ -88,9 +148,20 @@ zb2gs_l_quirk = (
         translation_key="external_trigger_mode",
         fallback_name="External trigger mode",
     )
+    # every firmware version sends a single click as an OnOff toggle command
+    .device_automation_triggers(
+        {
+            (f"External Switch {endpoint_id} action", "Single Click"): {
+                CLUSTER_ID: OnOff.cluster_id,
+                ENDPOINT_ID: endpoint_id,
+                COMMAND: COMMAND_TOGGLE,
+            }
+            for endpoint_id in (1, 2)
+        }
+    )
 )
-zb2gs_l_quirk.add_to_registry()
 
+# base for the MINI-ZB2GS, only cloned from and never registered itself
 zb2gs_quirk = (
     zb2gs_l_quirk.clone()
     .applies_to("SONOFF", "MINI-ZB2GS")
@@ -113,4 +184,42 @@ zb2gs_quirk = (
         fallback_name="Network LED",
     )
 )
-zb2gs_quirk.add_to_registry()
+
+# first firmware version exposing the multi-action triggers, per model.
+# SONOFF encodes the version as `<major><minor><patch>`.
+ZB2GS_TRIGGER_MIN_FW_VERSION = 0x00001101  # MINI-ZB2GS: v1.1.1
+ZB2GS_L_TRIGGER_MIN_FW_VERSION = 0x00001006  # MINI-ZB2GS-L: v1.0.6
+
+# (base quirk, first firmware version exposing the multi-action triggers).
+# Only the oldest tier is the fallback for devices without a reported version.
+ZB2GS_FIRMWARE_TIERS = (
+    (zb2gs_l_quirk, ZB2GS_L_TRIGGER_MIN_FW_VERSION),
+    (zb2gs_quirk, ZB2GS_TRIGGER_MIN_FW_VERSION),
+)
+
+
+def _register_zb2gs_quirks() -> None:
+    """Register both models for each firmware tier."""
+    for base_quirk, trigger_min_version in ZB2GS_FIRMWARE_TIERS:
+        (
+            # older firmware, and devices not reporting a version, only expose
+            # the single click trigger
+            base_quirk.clone(omit_man_model_data=False)
+            .firmware_version_filter(
+                max_version=trigger_min_version, allow_missing=True
+            )
+            .add_to_registry()
+        )
+
+        (
+            # firmware from the model's threshold on exposes the multi-action
+            # (double/long press and follow on/off) triggers as well
+            _add_key_action_triggers(base_quirk.clone(omit_man_model_data=False))
+            .firmware_version_filter(
+                min_version=trigger_min_version, allow_missing=False
+            )
+            .add_to_registry()
+        )
+
+
+_register_zb2gs_quirks()
