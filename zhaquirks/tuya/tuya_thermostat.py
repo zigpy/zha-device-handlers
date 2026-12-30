@@ -69,12 +69,26 @@ class PresetModeV04(t.enum8):
     Eco = 0x03
 
 
+class PresetModeV05(t.enum8):
+    """Tuya preset mode v05 enum."""
+
+    Auto = 0x00
+    Manual = 0x01
+
+
 class SensorMode(t.enum8):
     """Tuya sensor mode enum."""
 
     Air = 0x00
     Floor = 0x01
     Both = 0x02
+
+
+class SensorModeV02(t.enum8):
+    """Tuya sensor mode v02 enum."""
+
+    Internal = 0x00
+    External = 0x01
 
 
 class BacklightMode(t.enum8):
@@ -84,6 +98,14 @@ class BacklightMode(t.enum8):
     Low = 0x01
     Medium = 0x02
     High = 0x03
+
+
+class BacklightModeV02(t.enum8):
+    """Tuya backlight mode v02 enum."""
+
+    Off = 0x00
+    Half = 0x01
+    Full = 0x02
 
 
 class WorkingDayV01(t.enum8):
@@ -606,6 +628,114 @@ base_avatto_quirk = (
         fallback_name="Invert relay",
     )
     .adds(TuyaThermostat)
+    .skip_configuration()
+    .add_to_registry()
+)
+
+
+# Floor heating thermostat, Tuya product ID 8byfmxdv
+# DP map: https://github.com/slacky1965/tuya_thermostat_zrd (model r0B)
+(
+    TuyaQuirkBuilder("_TZE204_8byfmxdv", "TS0601")
+    .tuya_dp(
+        dp_id=1,
+        ep_attribute=TuyaThermostat.ep_attribute,
+        attribute_name=TuyaThermostat.AttributeDefs.system_mode.name,
+        converter=lambda x: {
+            True: Thermostat.SystemMode.Heat,
+            False: Thermostat.SystemMode.Off,
+        }[x],
+        dp_converter=lambda x: {
+            Thermostat.SystemMode.Heat: True,
+            Thermostat.SystemMode.Off: False,
+        }[x],
+    )
+    .tuya_enum(
+        dp_id=2,
+        attribute_name="preset_mode",
+        enum_class=PresetModeV05,
+        translation_key="preset_mode",
+        fallback_name="Preset mode",
+    )
+    .tuya_dp(
+        dp_id=16,
+        ep_attribute=TuyaThermostat.ep_attribute,
+        attribute_name=TuyaThermostat.AttributeDefs.occupied_heating_setpoint.name,
+        converter=lambda x: x * 10,
+        dp_converter=lambda x: x // 10,
+    )
+    .tuya_dp(
+        dp_id=19,
+        ep_attribute=TuyaThermostat.ep_attribute,
+        attribute_name=TuyaThermostat.AttributeDefs.max_heat_setpoint_limit.name,
+        converter=lambda x: x * 10,
+        dp_converter=lambda x: x // 10,
+    )
+    .tuya_dp(
+        dp_id=24,
+        ep_attribute=TuyaThermostat.ep_attribute,
+        attribute_name=TuyaThermostat.AttributeDefs.local_temperature.name,
+        converter=lambda x: x * 10,
+    )
+    .tuya_dp(
+        dp_id=26,
+        ep_attribute=TuyaThermostat.ep_attribute,
+        attribute_name=TuyaThermostat.AttributeDefs.min_heat_setpoint_limit.name,
+        converter=lambda x: x * 10,
+        dp_converter=lambda x: x // 10,
+    )
+    .tuya_number(
+        dp_id=27,
+        attribute_name=TuyaThermostat.AttributeDefs.local_temperature_calibration.name,
+        type=t.int32s,
+        min_value=-9,
+        max_value=9,
+        unit=UnitOfTemperature.CELSIUS,
+        step=1,
+        translation_key="local_temperature_calibration",
+        fallback_name="Local temperature calibration",
+    )
+    .tuya_dp(
+        dp_id=36,
+        ep_attribute=TuyaThermostat.ep_attribute,
+        attribute_name=TuyaThermostat.AttributeDefs.running_state.name,
+        converter=lambda x: RunningState.Idle if x else RunningState.Heat_State_On,
+    )
+    .tuya_switch(
+        dp_id=40,
+        attribute_name="child_lock",
+        translation_key="child_lock",
+        fallback_name="Child lock",
+    )
+    .tuya_enum(
+        dp_id=43,
+        attribute_name="temperature_sensor_select",
+        enum_class=SensorModeV02,
+        translation_key="sensor_mode",
+        fallback_name="Sensor mode",
+    )
+    # 48 schedule, skipped
+    .tuya_enum(
+        dp_id=52,
+        attribute_name="backlight_mode",
+        enum_class=BacklightModeV02,
+        translation_key="backlight_mode",
+        fallback_name="Backlight mode",
+    )
+    .tuya_number(
+        dp_id=101,
+        attribute_name="deadzone_temperature",
+        type=t.uint16_t,
+        unit=UnitOfTemperature.CELSIUS,
+        min_value=0.5,
+        max_value=5,
+        step=0.5,
+        multiplier=0.1,
+        translation_key="deadzone_temperature",
+        fallback_name="Deadzone temperature",
+    )
+    .adds(TuyaThermostat)
+    .tuya_enchantment(data_query_spell=True)
     .skip_configuration()
     .add_to_registry()
 )
