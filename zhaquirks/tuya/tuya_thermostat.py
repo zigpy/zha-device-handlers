@@ -439,9 +439,10 @@ base_avatto_quirk = (
 )
 
 
-# Avatto ZWT100, "_TZE204_lzriup1j" (M4-MB-WIFI-V1 board): same as the clone above,
-# plus the beeper on DP105, verified on hardware - the panel's option 8 toggles it
-# and the switch follows. Split out because DP105 is untested on the siblings.
+# Avatto ZWT100, "_TZE204_lzriup1j" (M4-MB-WIFI-V1 board): same as the
+# "_TZE204_gops3slb" / "_TZE284_aaeaifez" clone, plus the beeper on DP105,
+# verified on hardware - the panel's option 8 toggles it and the switch follows.
+# Split out because DP105 is untested on the siblings.
 (
     base_avatto_quirk.clone()
     .applies_to("_TZE204_lzriup1j", "TS0601")
