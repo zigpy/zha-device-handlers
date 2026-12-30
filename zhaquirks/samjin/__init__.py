@@ -1,7 +1,5 @@
 """Module for Samjin quirks implementations."""
 
-from typing import Any
-
 import zigpy.types as t
 from zigpy.zcl import foundation
 import zigpy.zcl.clusters.security
@@ -23,7 +21,7 @@ class SamjinIASCluster(CustomCluster, zigpy.zcl.clusters.security.IasZone):
     def handle_cluster_request(
         self,
         hdr: foundation.ZCLHeader,
-        args: list[Any],
+        args: foundation.CommandSchema | bytes,
         *,
         dst_addressing: t.AddrMode | None = None,
     ):

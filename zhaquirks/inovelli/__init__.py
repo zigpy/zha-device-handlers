@@ -1,12 +1,12 @@
 """Module for Inovelli quirks implementations."""
 
 import logging
-from typing import Any
 
 import zigpy.types as t
 from zigpy.zcl.foundation import (
     BaseAttributeDefs,
     BaseCommandDefs,
+    CommandSchema,
     ZCLAttributeDef,
     ZCLCommandDef,
     ZCLHeader,
@@ -231,7 +231,7 @@ class InovelliCluster(CustomCluster):
     def handle_cluster_request(
         self,
         hdr: ZCLHeader,
-        args: list[Any],
+        args: CommandSchema | bytes,
         *,
         dst_addressing: t.AddrMode | None = None,
     ):

@@ -1,7 +1,6 @@
 """zigfred device handler."""
 
 import logging
-from typing import Any
 
 from zigpy.profiles import zgp, zha
 import zigpy.types as t
@@ -105,7 +104,7 @@ class ZigfredCluster(CustomCluster):
     def handle_cluster_request(
         self,
         hdr: foundation.ZCLHeader,
-        args: list[Any],
+        args: foundation.CommandSchema | bytes,
         *,
         dst_addressing: t.AddrMode | None = None,
     ) -> None:

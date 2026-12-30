@@ -5,7 +5,7 @@ DM2550ZB-G2.
 """
 
 import logging
-from typing import Any, Final
+from typing import Final
 
 import zigpy.profiles.zha as zha_p
 import zigpy.types as t
@@ -163,7 +163,7 @@ class SinopeTechnologiesManufacturerCluster(CustomCluster):
     def handle_cluster_general_request(
         self,
         hdr: foundation.ZCLHeader,
-        args: list[Any],
+        args: foundation.CommandSchema | bytes,
         *,
         dst_addressing: t.AddrMode | None = None,
     ):

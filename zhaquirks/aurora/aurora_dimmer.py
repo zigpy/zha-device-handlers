@@ -61,7 +61,7 @@ class AuroraDimmerBatteryPowered(CustomDevice):
         def handle_cluster_general_request(
             self,
             hdr: foundation.ZCLHeader,
-            args: list,
+            args: foundation.CommandSchema | bytes,
             *,
             dst_addressing: t.AddrMode | None = None,
         ) -> None:

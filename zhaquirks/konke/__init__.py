@@ -1,6 +1,6 @@
 """Konke sensors."""
 
-from typing import Any, Final
+from typing import Final
 
 import zigpy.types as t
 from zigpy.zcl.clusters.general import OnOff
@@ -62,7 +62,7 @@ class KonkeOnOffCluster(CustomCluster):
     def handle_cluster_general_request(
         self,
         header: zigpy.zcl.foundation.ZCLHeader,
-        args: list[Any],
+        args: zigpy.zcl.foundation.CommandSchema | bytes,
         *,
         dst_addressing: t.AddrMode | None = None,
     ):

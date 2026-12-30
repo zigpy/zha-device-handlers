@@ -195,7 +195,7 @@ class EventableCluster(CustomCluster):
     def handle_cluster_request(
         self,
         hdr: foundation.ZCLHeader,
-        args: list[Any],
+        args: foundation.CommandSchema | bytes,
         *,
         dst_addressing: t.AddrMode | None = None,
     ):
@@ -243,7 +243,7 @@ class LevelControlWithMoveDirection(CustomCluster, LevelControl):
     def handle_cluster_request(
         self,
         hdr: foundation.ZCLHeader,
-        args: list[Any],
+        args: foundation.CommandSchema | bytes,
         *,
         # This parameter is unused and kept only for backwards compatibility
         dst_addressing: t.AddrMode | None = None,
@@ -409,7 +409,7 @@ class MotionWithReset(_Motion):
     def handle_cluster_request(
         self,
         hdr: foundation.ZCLHeader,
-        args: list[Any],
+        args: foundation.CommandSchema | bytes,
         *,
         dst_addressing: t.AddrMode | None = None,
     ):

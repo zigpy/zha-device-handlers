@@ -81,7 +81,7 @@ class CandeoSceneSwitchRemoteRingActionMap(t.enum8):
     continued_rotating = 0x03
 
 
-class CandeoSceneSwitchRemoteClusterCommand(t.Struct):
+class CandeoSceneSwitchRemoteClusterCommand(foundation.CommandSchema):
     """CandeoSceneSwitchRemoteClusterCommand."""
 
     message_type: CandeoSceneSwitchRemoteMessageType
@@ -120,7 +120,7 @@ class CandeoSceneSwitchRemoteCluster(CustomCluster):
     def handle_cluster_request(
         self,
         hdr: foundation.ZCLHeader,
-        args: CandeoSceneSwitchRemoteClusterCommand,
+        args: foundation.CommandSchema | bytes,
         *,
         dst_addressing: t.AddrMode | None = None,
     ):
