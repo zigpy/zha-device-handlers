@@ -3,8 +3,10 @@
 from unittest import mock
 
 import pytest
+from zha.application import Platform
+from zha.quirks import DEVICE_REGISTRY
 import zigpy.types as t
-from zigpy.zcl import ClusterType, foundation
+from zigpy.zcl import ClusterType, ReportingConfig, foundation
 from zigpy.zcl.clusters.general import (
     Basic,
     LevelControl,
@@ -16,6 +18,7 @@ from zigpy.zcl.clusters.hvac import Fan
 from zigpy.zcl.clusters.measurement import PM25
 
 from tests.common import ClusterListener
+from tests.zha_helpers import join_device_from_diagnostics, zha_gateway
 import zhaquirks
 from zhaquirks import LevelControlWithMoveDirection
 from zhaquirks.const import (
@@ -44,6 +47,7 @@ from zhaquirks.ikea.twobtnremote import (
     IkeaTradfriRemote2Btn,
     IkeaTradfriRemote2BtnZLL,
 )
+from zhaquirks.ikea.vindstyrka import VindstyrkaPM25Sensor
 
 zhaquirks.setup()
 
@@ -566,3 +570,28 @@ async def test_styrbar_stray_on_default_response(
         assert status == foundation.Status.SUCCESS
     else:
         send_default_rsp.assert_not_called()
+
+
+async def test_vindstyrka_pm25_reporting():
+    """Test that the PM2.5 sensor configures a reportable change of 1."""
+    async with zha_gateway() as gateway:
+        device = await join_device_from_diagnostics(
+            gateway, "ikea-of-sweden-vindstyrka-0x00010010.json", DEVICE_REGISTRY
+        )
+        entity = device.get_platform_entity(
+            Platform.SENSOR, unique_id="0c:43:14:ff:fe:47:10:01-1-1066"
+        )
+        assert type(entity) is VindstyrkaPM25Sensor
+
+        pm25 = device.device.endpoints[1].in_clusters[PM25.cluster_id]
+        pm25.configure_reporting_multiple.reset_mock()
+        await device.async_configure()
+
+        # ZHA's own PM2.5 sensor would configure 30 s, 900 s and 0.1
+        pm25.configure_reporting_multiple.assert_awaited_once_with(
+            {
+                PM25.AttributeDefs.measured_value: ReportingConfig(
+                    min_interval=20, max_interval=120, reportable_change=1
+                )
+            }
+        )
