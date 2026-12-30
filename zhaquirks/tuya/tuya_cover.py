@@ -13,12 +13,12 @@ from zhaquirks.tuya.mcu import TuyaMCUCluster, TuyaWindowCovering
 
 
 class MoesMotorCalibration(t.enum8):
-    """Values written to the motor's calibration attribute."""
+    """Calibration commands and the completion state reported by the motor."""
 
     Enter = 0
     Up_Start = 1
     Down_Start = 2
-    Completed = 3
+    Completed = 3  # Reported automatically after the second Stop.
 
 
 class MoesWindowCovering(TuyaWindowCovering):
@@ -129,14 +129,6 @@ class MoesFault(t.enum8):
         unique_id_suffix="mark_calibrated",
         translation_key="mark_calibrated",
         fallback_name="Stop and save current limit",
-    )
-    .write_attr_button(
-        attribute_name="motor_calibration",
-        attribute_value=MoesMotorCalibration.Completed,
-        cluster_id=WindowCovering.cluster_id,
-        unique_id_suffix="calibration_finish",
-        translation_key="finish_calibration",
-        fallback_name="Finish calibration",
     )
     .tuya_enum(
         dp_id=7,

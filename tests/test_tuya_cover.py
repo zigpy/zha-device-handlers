@@ -337,11 +337,10 @@ async def test_zc301_cover_command(zc301, command, params, payload):
         (MoesMotorCalibration.Enter, 0),
         (MoesMotorCalibration.Up_Start, 1),
         (MoesMotorCalibration.Down_Start, 2),
-        (MoesMotorCalibration.Completed, 3),
     ],
 )
 async def test_zc301_calibration_write(zc301, mode, value):
-    """Verify the unprefixed enum8 write sent on the wire for each calibration step."""
+    """Verify the enum8 writes for entering calibration and starting each direction."""
     response = [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
     with mock.patch.object(zc301, "request", return_value=response) as request:
         await zc301.window_covering.write_attributes({"motor_calibration": mode})
@@ -356,6 +355,24 @@ async def test_zc301_calibration_write(zc301, mode, value):
     assert header.command_id == foundation.GeneralCommand.Write_Attributes
     # Attribute 0xF002 (little endian), enum8, calibration step.
     assert data == bytes([0x02, 0xF0, 0x30, value])
+
+
+async def test_zc301_calibration_completion(zc301):
+    """Replay the motor's completion and travel time reports after the second Stop."""
+    cover = zc301.window_covering
+    cluster = zc301.tuya_manufacturer
+    with (
+        mock.patch.object(zc301, "request") as request,
+        mock.patch.object(cluster, "send_default_rsp"),
+    ):
+        cover.handle_message(*cover.deserialize(bytes.fromhex("18 c4 0a 02 f0 30 03")))
+        frame = bytes.fromhex("09 c6 05 01 81 0a 02 00 04 00 00 2b 5c")
+        cluster.handle_cluster_request(*cluster.deserialize(frame))
+        await wait_for_zigpy_tasks()
+
+    assert cover.get("motor_calibration") == MoesMotorCalibration.Completed
+    assert cluster.get("time_total") == 11100
+    request.assert_not_awaited()
 
 
 def test_zc301_data_report(zc301):
