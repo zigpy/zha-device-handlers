@@ -4,11 +4,12 @@ import zigpy.types as t
 from zigpy.zcl.clusters.general import OnOff, Time
 from zigpy.zcl.clusters.lightlink import LightLink
 from zigpy.zcl.clusters.security import IasZone
-from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
+from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeAccess, ZCLAttributeDef
 
 from zhaquirks import LocalDataCluster
 from zhaquirks.builder import BinarySensorDeviceClass, EntityType, QuirkBuilder
 from zhaquirks.tuya import (
+    TUYA_CLUSTER_ID,
     BatterySize,
     TuyaManufClusterAttributes,
     TuyaPowerConfigurationCluster2AAA,
@@ -86,7 +87,7 @@ class TuyaSmokeDetectorCluster(TuyaManufClusterAttributes):
 )
 
 (
-    TuyaQuirkBuilder("TZE200_0zaf1cr8", "TS0601")
+    TuyaQuirkBuilder("_TZE200_0zaf1cr8", "TS0601")
     .applies_to("_TZE284_0zaf1cr8", "TS0601")
     .tuya_smoke(dp_id=1)
     .tuya_binary_sensor(
@@ -150,9 +151,17 @@ class TuyaSmokeDetectorCluster(TuyaManufClusterAttributes):
         translation_key="silence_alarm",
         fallback_name="Silence alarm",
     )
-    .tuya_binary_sensor(
+    # The device reports True for a passed self test, so invert it for PROBLEM
+    .tuya_dp_attribute(
         dp_id=101,
         attribute_name="self_test_result",
+        type=t.Bool,
+        access=ZCLAttributeAccess.Read | ZCLAttributeAccess.Report,
+    )
+    .binary_sensor(
+        attribute_name="self_test_result",
+        cluster_id=TUYA_CLUSTER_ID,
+        attribute_converter=lambda x: not x,
         device_class=BinarySensorDeviceClass.PROBLEM,
         entity_type=EntityType.DIAGNOSTIC,
         fallback_name="Self test result",
@@ -161,8 +170,8 @@ class TuyaSmokeDetectorCluster(TuyaManufClusterAttributes):
         dp_id=102,
         attribute_name="motion_sensitivity",
         enum_class=TuyaSensitivityMode,
-        translation_key="motion_sensitivity",
-        fallback_name="Motion sensitivity",
+        translation_key="sensitivity",
+        fallback_name="Sensitivity",
     )
     .skip_configuration()
     .add_to_registry()
