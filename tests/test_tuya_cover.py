@@ -2,6 +2,7 @@
 
 from unittest import mock
 
+import pytest
 from zigpy.zcl import foundation
 from zigpy.zcl.clusters.closures import WindowCovering
 
@@ -12,6 +13,7 @@ from zhaquirks.tuya import TuyaCommand, TuyaData, TuyaDatapointData
 from zhaquirks.tuya.mcu import TuyaMCUCluster, TuyaWindowCovering
 from zhaquirks.tuya.ts0601_cover import TuyaMoesCover0601
 from zhaquirks.tuya.ts130f import TuyaTS130FTI
+from zhaquirks.tuya.tuya_cover import MoesMotorCalibration, MoesWorkState
 
 zhaquirks.setup()
 
@@ -290,3 +292,101 @@ async def test_tuya_legacy_cover_go_to_lift_percentage(zigpy_device_from_quirk):
         # the same frame, apart from the ZCL sequence number
         assert request.call_args.kwargs["data"][2:] == positional_data[2:]
         assert request.call_args.kwargs["data"][-1] == 70
+
+
+@pytest.fixture
+def zc301(zigpy_device_from_v2_quirk):
+    """Return the ZC301 motor endpoint."""
+    return zigpy_device_from_v2_quirk("_TZ3210_hs01bacp", "TS030F").endpoints[1]
+
+
+@pytest.mark.parametrize(
+    ("command", "params", "payload"),
+    [
+        (WindowCovering.ServerCommandDefs.up_open, {}, b""),
+        (WindowCovering.ServerCommandDefs.down_close, {}, b""),
+        (WindowCovering.ServerCommandDefs.stop, {}, b""),
+        (
+            WindowCovering.ServerCommandDefs.go_to_lift_percentage,
+            {"percentage_lift_value": 25},
+            bytes([25]),
+        ),
+    ],
+)
+async def test_zc301_cover_command(zc301, command, params, payload):
+    """Send one standard cover command, preserving the requested percentage."""
+    with mock.patch.object(
+        zc301, "request", return_value=foundation.Status.SUCCESS
+    ) as request:
+        await zc301.window_covering.command(command.id, expect_reply=False, **params)
+        await wait_for_zigpy_tasks()
+
+    request.assert_awaited_once()
+    frame = request.call_args.kwargs
+    assert frame["cluster"] == WindowCovering.cluster_id
+    assert frame["expect_reply"] is False
+    header, data = foundation.ZCLHeader.deserialize(frame["data"])
+    assert header.frame_control.is_cluster
+    assert header.command_id == command.id
+    assert data == payload
+
+
+@pytest.mark.parametrize(
+    ("mode", "value"),
+    [
+        (MoesMotorCalibration.Enter, 0),
+        (MoesMotorCalibration.Up_Start, 1),
+        (MoesMotorCalibration.Down_Start, 2),
+    ],
+)
+async def test_zc301_calibration_write(zc301, mode, value):
+    """Verify the enum8 writes for entering calibration and starting each direction."""
+    response = [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
+    with mock.patch.object(zc301, "request", return_value=response) as request:
+        await zc301.window_covering.write_attributes({"motor_calibration": mode})
+        await wait_for_zigpy_tasks()
+
+    request.assert_awaited_once()
+    frame = request.call_args.kwargs
+    assert frame["cluster"] == WindowCovering.cluster_id
+    header, data = foundation.ZCLHeader.deserialize(frame["data"])
+    assert header.frame_control.is_general
+    assert header.manufacturer is None
+    assert header.command_id == foundation.GeneralCommand.Write_Attributes
+    # Attribute 0xF002 (little endian), enum8, calibration step.
+    assert data == bytes([0x02, 0xF0, 0x30, value])
+
+
+async def test_zc301_calibration_completion(zc301):
+    """Replay the motor's completion and travel time reports after the second Stop."""
+    cover = zc301.window_covering
+    cluster = zc301.tuya_manufacturer
+    with (
+        mock.patch.object(zc301, "request") as request,
+        mock.patch.object(cluster, "send_default_rsp"),
+    ):
+        cover.handle_message(*cover.deserialize(bytes.fromhex("18 c4 0a 02 f0 30 03")))
+        frame = bytes.fromhex("09 c6 05 01 81 0a 02 00 04 00 00 2b 5c")
+        cluster.handle_cluster_request(*cluster.deserialize(frame))
+        await wait_for_zigpy_tasks()
+
+    assert cover.get("motor_calibration") == MoesMotorCalibration.Completed
+    assert cluster.get("time_total") == 11100
+    request.assert_not_awaited()
+
+
+def test_zc301_data_report(zc301):
+    """Route captured 0x05 work state and position reports through the Tuya handler."""
+    cluster = zc301.tuya_manufacturer
+    with mock.patch.object(cluster, "send_default_rsp") as reply:
+        for frame in (
+            "09 79 05 02 4b 07 04 00 01 01",
+            "09 7c 05 02 4d 03 02 00 04 00 00 00 64",
+        ):
+            header, args = cluster.deserialize(bytes.fromhex(frame))
+            cluster.handle_cluster_request(header, args)
+            reply.assert_called_once_with(header, status=foundation.Status.SUCCESS)
+            reply.reset_mock()
+
+    assert cluster.get("work_state") == MoesWorkState.Opening
+    assert zc301.window_covering.get("current_position_lift_percentage") == 100
