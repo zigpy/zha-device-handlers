@@ -216,15 +216,14 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
         translation_key="humidity_reporting_threshold",
         fallback_name="Humidity reporting threshold",
     )
-    # Zigbee2MQTT calls this humidity_report_mode. The attribute name stays humidity_reporting_mode so the unique_id does not change.
     .enum(
         attribute_name=AqaraFP300ManuCluster.AttributeDefs.humidity_reporting_mode.name,
         enum_class=ReportMode,
         cluster_id=AqaraFP300ManuCluster.cluster_id,
         entity_type=EntityType.CONFIG,
+        initially_disabled=True,
         translation_key="humidity_reporting_mode",
         fallback_name="Humidity reporting mode",
-        initially_disabled=True,
     )
     .add_to_registry()
 )
