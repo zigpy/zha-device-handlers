@@ -76,6 +76,7 @@ from zhaquirks.builder.metadata import (
     ZCLCommandButtonMetadata,
     ZCLEnumMetadata,
     ZCLSensorMetadata,
+    thaw_device_automation_triggers,
     validate_event_entities,
     validate_event_matches,
     validate_event_triggers,
@@ -358,7 +359,9 @@ class SetDeviceAutomationTriggers:
 
     def __call__(self, device: zigpy.device.Device) -> zigpy.device.Device:
         """Apply this operation to the given zigpy device."""
-        device.device_automation_triggers = dict(self.triggers)
+        device.device_automation_triggers = thaw_device_automation_triggers(
+            self.triggers
+        )
 
         return device
 
