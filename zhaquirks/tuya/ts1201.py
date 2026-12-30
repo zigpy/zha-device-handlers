@@ -136,6 +136,20 @@ class ZosungIRControl(CustomCluster):
                 failure[attribute] = foundation.Status.UNSUPPORTED_ATTRIBUTE
         return success, failure
 
+    @staticmethod
+    def _bind_fields(
+        command: foundation.ZCLCommandDef, args: tuple, kwargs: dict[str, Any]
+    ) -> Any:
+        """Return the command's fields, given by keyword or positionally.
+
+        ZHA's cluster command service passes the `args` of a call positionally.
+        Like zigpy for any other command, refuse missing or extra fields. Not
+        through serialize(): an IR code can be longer than a CharacterString holds.
+        """
+        fields = command.schema(*args, **kwargs)
+        fields.assigned_fields(strict=True)
+        return fields
+
     async def command(
         self,
         command_id: Union[foundation.GeneralCommand, int, t.uint8_t],
@@ -147,8 +161,9 @@ class ZosungIRControl(CustomCluster):
     ):
         """Override the default cluster command."""
         if command_id == self.ServerCommandDefs.IRLearn.id:
+            fields = self._bind_fields(self.ServerCommandDefs.IRLearn, args, kwargs)
             # The device reads "study" backwards: 0 starts learning, 1 stops it.
-            study = b'{"study":0}' if kwargs["on_off"] else b'{"study":1}'
+            study = b'{"study":0}' if fields.on_off else b'{"study":1}'
             return await super().command(
                 self.ServerCommandDefs.data.id,
                 t.Bytes(study),
@@ -157,10 +172,11 @@ class ZosungIRControl(CustomCluster):
                 tsn=tsn,
             )
         elif command_id == self.ServerCommandDefs.IRSend.id:
+            fields = self._bind_fields(self.ServerCommandDefs.IRSend, args, kwargs)
             ir_msg = ir_msg_for_code(
-                kwargs["code"],
-                freq=kwargs.get("freq") or DEFAULT_IR_FREQUENCY,
-                repeats=kwargs.get("repeats") or 0,
+                fields.code,
+                freq=fields.freq or DEFAULT_IR_FREQUENCY,
+                repeats=fields.repeats or 0,
             )
             _LOGGER.debug(
                 "Sending IR code: %s to %s", ir_msg, self.endpoint.device.ieee
@@ -176,6 +192,7 @@ class ZosungIRControl(CustomCluster):
                 manufacturer=manufacturer,
                 expect_reply=expect_reply,
                 tsn=tsn,
+                **kwargs,
             )
 
 
