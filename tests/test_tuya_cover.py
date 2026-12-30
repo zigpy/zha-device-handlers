@@ -35,6 +35,21 @@ def test_ts601_moes_signature(assert_signature_matches_quirk):
     assert_signature_matches_quirk(TuyaMoesCover0601, signature)
 
 
+async def test_moes_cover_unsupported_command(zigpy_device_from_quirk):
+    """Test that an unsupported command is not sent to the device."""
+
+    ep = zigpy_device_from_quirk(TuyaMoesCover0601).endpoints[1]
+    command_id = WindowCovering.ServerCommandDefs.go_to_tilt_value.id
+
+    with mock.patch.object(ep.tuya_manufacturer.endpoint, "request") as req_mock:
+        rsp = await ep.window_covering.command(command_id, 25)
+        await wait_for_zigpy_tasks()
+
+    req_mock.assert_not_called()
+    assert rsp.command_id == command_id
+    assert rsp.status == foundation.Status.UNSUP_CLUSTER_COMMAND
+
+
 async def test_zemismart_zm16b_quirk(zigpy_device_from_v2_quirk):
     """Test Zemismart ZM16B cover motor v2 quirk."""
 
