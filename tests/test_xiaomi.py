@@ -8,6 +8,8 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from zha.application import Platform
+from zha.quirks import DEVICE_REGISTRY
 import zigpy.device
 from zigpy.profiles import zha
 import zigpy.types as t
@@ -43,6 +45,7 @@ from zigpy.zcl.clusters.smartenergy import Metering
 from zigpy.zcl.foundation import Attribute, DataTypeId, TypeValue
 
 from tests.common import ZCL_OCC_ATTR_RPT_OCC, ClusterListener
+from tests.zha_helpers import join_device_from_diagnostics, zha_gateway
 import zhaquirks
 from zhaquirks.const import (
     ATTR_ID,
@@ -82,6 +85,7 @@ from zhaquirks.xiaomi import (
 )
 import zhaquirks.xiaomi.aqara.cube
 import zhaquirks.xiaomi.aqara.cube_aqgl01
+import zhaquirks.xiaomi.aqara.curtain_c3
 import zhaquirks.xiaomi.aqara.driver_curtain_e1
 from zhaquirks.xiaomi.aqara.feeder_acn001 import (
     FEEDER_ATTR,
@@ -3593,3 +3597,165 @@ async def test_aqara_t1_mini_switch_press_events(
     assert listener.zha_send_event.mock_calls == [
         mock.call(command, {VALUE: present_value})
     ]
+
+
+C3_ENDPOINT_CLUSTERS = {
+    1: {
+        WindowCovering.cluster_id: ClusterType.Server,
+        zhaquirks.xiaomi.aqara.curtain_c3.AqaraCurtainC3Cluster.cluster_id: (
+            ClusterType.Server
+        ),
+    }
+}
+
+
+def _c3_device(zigpy_device_from_v2_quirk):
+    """Build the quirked Aqara Curtain Controller C3 device."""
+    return zigpy_device_from_v2_quirk(
+        "Aqara", "lumi.curtain.acn04", cluster_ids=C3_ENDPOINT_CLUSTERS
+    )
+
+
+def test_c3_quirk_applied(zigpy_device_from_v2_quirk):
+    """Test the C3 quirk replaces the WindowCovering and Aqara clusters."""
+    device = _c3_device(zigpy_device_from_v2_quirk)
+    ep = device.endpoints[1]
+
+    assert isinstance(
+        ep.in_clusters[WindowCovering.cluster_id],
+        zhaquirks.xiaomi.aqara.curtain_c3.WindowCoveringC3,
+    )
+    assert isinstance(
+        ep.in_clusters[
+            zhaquirks.xiaomi.aqara.curtain_c3.AqaraCurtainC3Cluster.cluster_id
+        ],
+        zhaquirks.xiaomi.aqara.curtain_c3.AqaraCurtainC3Cluster,
+    )
+
+
+def test_c3_manufacturer_attributes():
+    """Test the C3 manufacturer-cluster attribute ids and types."""
+    attrs = zhaquirks.xiaomi.aqara.curtain_c3.AqaraCurtainC3Cluster.AttributeDefs
+
+    assert attrs.hand_open.id == 0x0401
+    assert attrs.manual_stop.id == 0x043A
+    assert attrs.adaptive_pulling_speed.id == 0x0442
+    # 0x0442 is uint8 on this firmware: a bool write is rejected (INVALID_DATA_TYPE)
+    assert attrs.adaptive_pulling_speed.type is t.uint8_t
+    assert attrs.curtain_speed.id == 0x043B
+    assert attrs.status.id == 0x0421
+    assert attrs.last_manual_operation.id == 0x0425
+    assert attrs.calibration_status.id == 0x0426
+
+    # reverse_direction (0x0400) is UNSUPPORTED on this model, so it is not exposed
+    assert not hasattr(attrs, "reverse_direction")
+
+
+@pytest.mark.parametrize(
+    "command, command_id, value",
+    [
+        (
+            WindowCovering.ServerCommandDefs.up_open.id,
+            WindowCovering.ServerCommandDefs.go_to_lift_percentage.id,
+            0,
+        ),
+        (
+            WindowCovering.ServerCommandDefs.down_close.id,
+            WindowCovering.ServerCommandDefs.go_to_lift_percentage.id,
+            100,
+        ),
+        (
+            WindowCovering.ServerCommandDefs.stop.id,
+            WindowCovering.ServerCommandDefs.stop.id,
+            None,
+        ),
+    ],
+)
+async def test_c3_commands(zigpy_device_from_v2_quirk, command, command_id, value):
+    """Test the C3 remaps open/close to go_to_lift_percentage and passes stop through.
+
+    The motor honors the discrete up_open/down_close commands only inverted, while
+    go_to_lift_percentage is correct, so open/close are remapped to the right end.
+    """
+    device = _c3_device(zigpy_device_from_v2_quirk)
+    window_covering_cluster = device.endpoints[1].window_covering
+    p = mock.patch.object(window_covering_cluster, "request", mock.AsyncMock())
+
+    with p as request_mock:
+        request_mock.return_value = (foundation.Status.SUCCESS, "done")
+
+        await window_covering_cluster.command(command)
+        assert request_mock.call_count == 1
+        assert request_mock.call_args[0][1] == command_id
+        if value is not None:
+            assert request_mock.call_args[0][3] == value
+
+
+async def test_c3_go_to_lift_percentage_passthrough(zigpy_device_from_v2_quirk):
+    """Test a real percentage move (the position slider) is not remapped."""
+    device = _c3_device(zigpy_device_from_v2_quirk)
+    window_covering_cluster = device.endpoints[1].window_covering
+    gotlp = WindowCovering.ServerCommandDefs.go_to_lift_percentage.id
+    p = mock.patch.object(window_covering_cluster, "request", mock.AsyncMock())
+
+    with p as request_mock:
+        request_mock.return_value = (foundation.Status.SUCCESS, "done")
+
+        await window_covering_cluster.command(gotlp, 37)
+        assert request_mock.call_count == 1
+        assert request_mock.call_args[0][1] == gotlp
+        assert request_mock.call_args[0][3] == 37
+
+
+def test_c3_enum_label_converter():
+    """Test the C3 sensor enum-label converter handles value, None and unknowns."""
+    curtain_status = zhaquirks.xiaomi.aqara.curtain_c3.CurtainStatus
+    convert = zhaquirks.xiaomi.aqara.curtain_c3._enum_label(curtain_status)
+
+    assert convert(curtain_status.Opening) == "Opening"
+    assert convert(0x00) == "Opening"
+    assert convert(None) is None
+    # a value outside the enum surfaces zigpy's undefined member name
+    assert convert(0xEE) == "undefined_0xee"
+
+
+async def test_c3_entities_from_diagnostics():
+    """Test the C3 quirk builds the expected entities from a real device dump."""
+    async with zha_gateway() as gateway:
+        device = await join_device_from_diagnostics(
+            gateway, "aqara-lumi-curtain-acn04-0xd7f8578b.json", DEVICE_REGISTRY
+        )
+
+        assert device.quirk_applied
+        endpoint = device.device.endpoints[1]
+        assert isinstance(
+            endpoint.in_clusters[WindowCovering.cluster_id],
+            zhaquirks.xiaomi.aqara.curtain_c3.WindowCoveringC3,
+        )
+        assert isinstance(
+            endpoint.in_clusters[
+                zhaquirks.xiaomi.aqara.curtain_c3.AqaraCurtainC3Cluster.cluster_id
+            ],
+            zhaquirks.xiaomi.aqara.curtain_c3.AqaraCurtainC3Cluster,
+        )
+
+        created = {
+            (platform, getattr(entity, "translation_key", None))
+            for (platform, _uid), entity in device.platform_entities.items()
+        }
+
+    # the quirk-provided entities for every configurable setting and sensor
+    assert (Platform.COVER, "cover") in created
+    assert (Platform.SWITCH, "hand_open") in created  # assisted open/close
+    assert (Platform.SWITCH, "manual_stop") in created
+    assert (Platform.SWITCH, "adaptive_pulling_speed") in created
+    assert (Platform.NUMBER, "curtain_speed") in created
+    assert (Platform.BUTTON, "set_end_1") in created
+    assert (Platform.BUTTON, "set_end_2") in created
+    assert (Platform.BUTTON, "reset_calibration") in created
+    assert (Platform.BUTTON, "beep") in created
+    assert (Platform.SENSOR, "status") in created
+    assert (Platform.SENSOR, "last_manual_operation") in created
+    assert (Platform.SENSOR, "calibration_status") in created
+    assert (Platform.SENSOR, "traverse_time") in created
+    assert (Platform.BINARY_SENSOR, "calibrated") in created
