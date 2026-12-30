@@ -217,13 +217,14 @@ async def test_xiaomi_motion(zigpy_device_from_quirk, quirk):
 @pytest.mark.parametrize(
     "quirk",
     (
+        zhaquirks.xiaomi.aqara.motion_agl04.LumiLumiMotionAgl04,
         zhaquirks.xiaomi.aqara.motion_aq2.MotionAQ2,
         zhaquirks.xiaomi.aqara.motion_aq2b.MotionAQ2,
         zhaquirks.xiaomi.mija.motion.Motion,
     ),
 )
 async def test_xiaomi_motion_occupancy_read(zigpy_device_from_quirk, quirk):
-    """Test that reading an occupied state sends motion and is reset like a report."""
+    """Test that reading an occupied state sends motion and is reset."""
 
     motion_dev = zigpy_device_from_quirk(quirk)
     motion_listener = ClusterListener(motion_dev.endpoints[1].ias_zone)
@@ -247,21 +248,68 @@ async def test_xiaomi_motion_occupancy_read(zigpy_device_from_quirk, quirk):
         assert success == {occupancy.id: value}
         assert not failure
 
-    # reading an unoccupied state doesn't send motion or start the timer
+    # reading an unoccupied state doesn't send motion
     await read_occupancy(OccupancySensing.Occupancy.Unoccupied)
     assert len(motion_listener.cluster_commands) == 0
-    assert occupancy_cluster._timer_handle is None
 
-    # reading an occupied state does both
     with mock.patch.object(occupancy_cluster, "reset_s", 0):
+        # reading an occupied state sends motion and starts the timer
         await read_occupancy(OccupancySensing.Occupancy.Occupied)
+        assert len(motion_listener.cluster_commands) == 1
+        assert motion_listener.cluster_commands[0][1] == ZONE_STATUS_CHANGE_COMMAND
+        assert motion_listener.cluster_commands[0][2][0] == ON
+        timer = occupancy_cluster._timer_handle
+        assert timer is not None
 
-    assert len(motion_listener.cluster_commands) == 1
-    assert motion_listener.cluster_commands[0][1] == ZONE_STATUS_CHANGE_COMMAND
-    assert motion_listener.cluster_commands[0][2][0] == ON
-    assert occupancy_cluster.get(occupancy.id) == OccupancySensing.Occupancy.Occupied
+        # reading it again while the timer runs changes nothing
+        await read_occupancy(OccupancySensing.Occupancy.Occupied)
+        assert len(motion_listener.cluster_commands) == 1
+        assert occupancy_cluster._timer_handle is timer
 
     # the timer sets it back to unoccupied
+    assert occupancy_cluster.get(occupancy.id) == OccupancySensing.Occupancy.Occupied
+    await asyncio.sleep(0.1)
+    assert occupancy_cluster.get(occupancy.id) == OccupancySensing.Occupancy.Unoccupied
+
+
+@pytest.mark.parametrize(
+    "quirk",
+    (
+        zhaquirks.xiaomi.aqara.motion_ac02.LumiMotionAC02,
+        zhaquirks.xiaomi.aqara.motion_acn001.MotionE1,
+        zhaquirks.xiaomi.aqara.motion_agl02.MotionT1,
+    ),
+)
+async def test_xiaomi_motion_local_occupancy_read(zigpy_device_from_quirk, quirk):
+    """Test that reading the cached occupancy only starts a missing reset timer."""
+
+    motion_dev = zigpy_device_from_quirk(quirk)
+    motion_listener = ClusterListener(motion_dev.endpoints[1].ias_zone)
+    occupancy_cluster = motion_dev.endpoints[1].occupancy
+    occupancy = OccupancySensing.AttributeDefs.occupancy
+
+    occupancy_cluster.update_attribute(
+        occupancy.id, OccupancySensing.Occupancy.Occupied
+    )
+    assert len(motion_listener.cluster_commands) == 1
+    timer = occupancy_cluster._timer_handle
+    assert timer is not None
+
+    # repeated reads don't send motion again or extend the running timer
+    for _ in range(2):
+        await occupancy_cluster.read_attributes([occupancy.id])
+    assert len(motion_listener.cluster_commands) == 1
+    assert occupancy_cluster._timer_handle is timer
+
+    # the timer is lost when Home Assistant restarts, the cached state is not
+    timer.cancel()
+    occupancy_cluster._timer_handle = None
+
+    with mock.patch.object(occupancy_cluster, "reset_s", 0):
+        await occupancy_cluster.read_attributes([occupancy.id])
+    assert len(motion_listener.cluster_commands) == 2
+
+    assert occupancy_cluster.get(occupancy.id) == OccupancySensing.Occupancy.Occupied
     await asyncio.sleep(0.1)
     assert occupancy_cluster.get(occupancy.id) == OccupancySensing.Occupancy.Unoccupied
 

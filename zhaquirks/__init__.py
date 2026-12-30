@@ -500,6 +500,9 @@ class OccupancyWithReset(_Occupancy):
         """Handle attribute report/update/read event."""
         if event.attribute_id == OCCUPANCY_STATE and event.value == ON:
             if self._timer_handle:
+                # A read is no new motion, a local cluster only repeats its cached state
+                if isinstance(event, AttributeReadEvent):
+                    return
                 self._timer_handle.cancel()
             self.endpoint.device.motion_bus.listener_event(MOTION_EVENT)
             self._timer_handle = self._loop.call_later(self.reset_s, self._turn_off)
