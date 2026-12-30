@@ -19,6 +19,7 @@ from zigpy.zcl.clusters.general import (
     OnOff,
     PowerConfiguration,
 )
+from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
 from zigpy.zcl.clusters.hvac import Thermostat
 from zigpy.zcl.clusters.measurement import TemperatureMeasurement
 from zigpy.zcl.clusters.security import IasZone, ZoneStatus
@@ -2377,6 +2378,62 @@ async def test_ts011f_qeuvnohg_acknowledges_temperature_reports(
         assert bytes(reply.call_args.kwargs["data"]) == expected_response
 
 
+async def test_ts011f_qeuvnohg_default_response_skips_queue(zigpy_device_from_quirk):
+    """Test the Tongou breaker's Default Responses are sent at critical priority.
+
+    The breaker repeats a report until the response arrives, so it must not wait
+    in the request queue. Other replies keep their own priority.
+    """
+    device = DEVICE_REGISTRY.resolve(
+        _tongou_device(zigpy_device_from_quirk, "_TZ3000_qeuvnohg")
+    )
+    device._packet_debouncer.filter = mock.MagicMock(return_value=False)
+
+    with mock.patch.object(device, "request", new_callable=mock.AsyncMock) as request:
+        device.packet_received(
+            t.ZigbeePacket(
+                profile_id=zha.PROFILE_ID,
+                src_ep=1,
+                dst_ep=1,
+                cluster_id=TemperatureMeasurement.cluster_id,
+                data=t.SerializableBytes(TONGOU_TEMPERATURE_REPORT),
+            )
+        )
+        await wait_for_zigpy_tasks()
+
+        request.assert_called_once()
+        assert bytes(request.call_args.kwargs["data"]) == b"\x10\x3b\x0b\x0a\x00"
+        assert request.call_args.kwargs["priority"] == t.PacketPriority.CRITICAL
+
+        # Any other reply (here a Read Attributes Response) keeps its priority
+        request.reset_mock()
+        await device.reply(
+            profile=zha.PROFILE_ID,
+            cluster=TemperatureMeasurement.cluster_id,
+            src_ep=1,
+            dst_ep=1,
+            sequence=1,
+            data=b"\x18\x01\x01\x00\x00\x00\x29\x85\x14",
+            priority=t.PacketPriority.LOW,
+        )
+        assert request.call_args.kwargs["priority"] == t.PacketPriority.LOW
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (b"\x10\x3b\x0b\x0a\x00", True),  # Default Response
+        (b"\x14\x02\x10\x3b\x0b\x0a\x00", True),  # manufacturer specific
+        (b"\x18\x3b\x01\x00\x00\x00", False),  # Read Attributes Response
+        (b"\x11\x3b\x0b\x0a\x00", False),  # cluster command 0x0b
+        (b"", False),
+    ],
+)
+def test_ts011f_is_default_response(data, expected):
+    """Test Default Responses are recognised from the raw ZCL frame."""
+    assert zhaquirks.tuya.is_default_response(data) is expected
+
+
 @pytest.mark.parametrize(
     "attribute,value,expected_data",
     [
@@ -2509,3 +2566,81 @@ async def test_zonnsmart_writes_go_to_own_device(zigpy_device_from_quirk, quirk)
         ]
         m1.assert_called_once()
         m2.assert_not_called()
+
+
+@pytest.mark.parametrize("manufacturer", ("_TZE204_nh9m9emk", "_TZE200_g1ib5ldv"))
+async def test_ts0601_switch_default_response_skips_queue(
+    zigpy_device_from_v2_quirk, manufacturer
+):
+    """Test that the switches send their Default Responses at critical priority.
+
+    They repeat a report every 200 ms until the response arrives.
+    """
+
+    switch = zigpy_device_from_v2_quirk(
+        manufacturer, "TS0601", cluster_ids=_ts0601_switch_clusters(True)
+    )
+    with mock.patch.object(switch, "request", new_callable=mock.AsyncMock) as request:
+        await switch.reply(
+            profile=0x0104,
+            cluster=0xEF00,
+            src_ep=1,
+            dst_ep=1,
+            sequence=0x96,
+            data=b"\x10\x96\x0b\x02\x00",
+        )
+        assert request.call_args.kwargs["priority"] == t.PacketPriority.CRITICAL
+
+
+@pytest.mark.parametrize("dp", (21, 22, 23))
+async def test_ts0601_switch_ignores_measurement_datapoints(
+    zigpy_device_from_v2_quirk, dp
+):
+    """Test that the measurement DPs are acknowledged on switches without metering.
+
+    An unhandled DP makes the cluster answer UNSUPPORTED_ATTRIBUTE to every report.
+    """
+
+    switch = zigpy_device_from_v2_quirk(
+        "_TZE200_nh9m9emk", "TS0601", cluster_ids=_ts0601_switch_clusters(True)
+    )
+    tuya_cluster = switch.endpoints[1].tuya_manufacturer
+
+    # a VALUE datapoint of 2337 (0x0921), as the switches report for DP 23
+    hdr, data = tuya_cluster.deserialize(
+        b"\x09\x01\x02\x00\x01" + bytes([dp]) + b"\x02\x00\x04\x00\x00\x09\x21"
+    )
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+
+
+async def test_ts0601_switch_load_measurement(zigpy_device_from_v2_quirk):
+    """Test that DP 21-23 update the load measurement of the whole switch.
+
+    Values seen on a _TZE204_nh9m9emk with a 45 W load: 196 mA, 45.5 W, 230.4 V.
+    """
+
+    switch = zigpy_device_from_v2_quirk(
+        "_TZE204_nh9m9emk", "TS0601", cluster_ids=_ts0601_switch_clusters(True)
+    )
+    tuya_cluster = switch.endpoints[1].tuya_manufacturer
+    em = switch.endpoints[1].electrical_measurement
+
+    for dp, raw in ((21, b"\x00\xc4"), (22, b"\x01\xc7"), (23, b"\x09\x00")):
+        hdr, data = tuya_cluster.deserialize(
+            b"\x09\x01\x02\x00\x01" + bytes([dp]) + b"\x02\x00\x04\x00\x00" + raw
+        )
+        assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+
+    attrs = ElectricalMeasurement.AttributeDefs
+    assert em.get(attrs.rms_current.id) == 196
+    assert em.get(attrs.active_power.id) == 455
+    assert em.get(attrs.rms_voltage.id) == 2304
+    assert em.get(attrs.ac_current_divisor.id) == 1000
+    assert em.get(attrs.ac_power_divisor.id) == 10
+    assert em.get(attrs.ac_voltage_divisor.id) == 10
+
+    # Never reported, so ZHA must not create sensors for them
+    assert em.is_attribute_unsupported("ac_frequency")
+    assert em.is_attribute_unsupported("apparent_power")
+    assert em.is_attribute_unsupported("power_factor")
+    assert not em.is_attribute_unsupported("active_power")

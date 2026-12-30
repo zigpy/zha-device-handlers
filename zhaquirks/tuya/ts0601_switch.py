@@ -12,6 +12,7 @@ from zigpy.zcl.clusters.general import (
     Scenes,
     Time,
 )
+from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
 
 from zhaquirks.builder import QuirkBuilder
 from zhaquirks.const import (
@@ -22,13 +23,69 @@ from zhaquirks.const import (
     OUTPUT_CLUSTERS,
     PROFILE_ID,
 )
-from zhaquirks.tuya import TuyaSwitch
+from zhaquirks.device import CustomZigpyDevice
+from zhaquirks.tuya import TuyaFastDefaultResponseMixin, TuyaLocalCluster, TuyaSwitch
 from zhaquirks.tuya.mcu import (
+    DPToAttributeMapping,
     MoesSwitchManufCluster,
     TuyaOnOff,
     TuyaOnOffManufCluster,
     TuyaOnOffNM,
 )
+
+
+class TuyaSwitchElectricalMeasurement(ElectricalMeasurement, TuyaLocalCluster):
+    """Load measurement of the switches that report it on DP 21-23.
+
+    DP 21 is the current in mA, DP 22 the active power in 0.1 W and DP 23 the mains
+    voltage in 0.1 V. The values are kept locally, never read from the device.
+    """
+
+    _CONSTANT_ATTRIBUTES = {
+        ElectricalMeasurement.AttributeDefs.ac_current_multiplier.id: 1,
+        ElectricalMeasurement.AttributeDefs.ac_current_divisor.id: 1000,
+        ElectricalMeasurement.AttributeDefs.ac_power_multiplier.id: 1,
+        ElectricalMeasurement.AttributeDefs.ac_power_divisor.id: 10,
+        ElectricalMeasurement.AttributeDefs.ac_voltage_multiplier.id: 1,
+        ElectricalMeasurement.AttributeDefs.ac_voltage_divisor.id: 10,
+    }
+    # Supported before the first report arrives, so the sensors are created
+    _VALID_ATTRIBUTES = {
+        ElectricalMeasurement.AttributeDefs.rms_current.id,
+        ElectricalMeasurement.AttributeDefs.active_power.id,
+        ElectricalMeasurement.AttributeDefs.rms_voltage.id,
+    }
+
+    def is_attribute_unsupported(self, attr) -> bool:
+        """Frequency, apparent power and power factor are never reported."""
+        if self.find_attribute(attr).name in (
+            "ac_frequency",
+            "apparent_power",
+            "power_factor",
+        ):
+            return True
+        return super().is_attribute_unsupported(attr)
+
+
+_METERING_DPS = {21: "rms_current", 22: "active_power", 23: "rms_voltage"}
+
+
+class MoesSwitchManufClusterMetered(MoesSwitchManufCluster):
+    """Tuya switch MCU cluster that maps DP 21-23 to the load measurement."""
+
+    dp_to_attribute: dict[int, DPToAttributeMapping] = {
+        **MoesSwitchManufCluster.dp_to_attribute,
+        **{
+            dp: DPToAttributeMapping(
+                TuyaSwitchElectricalMeasurement.ep_attribute, attribute_name
+            )
+            for dp, attribute_name in _METERING_DPS.items()
+        },
+    }
+    data_point_handlers = {
+        **MoesSwitchManufCluster.data_point_handlers,
+        **dict.fromkeys(_METERING_DPS, "_dp_2_attr_update"),
+    }
 
 
 class TuyaSingleSwitchTI(TuyaSwitch):
@@ -133,8 +190,10 @@ class TuyaSingleSwitchTO(TuyaSwitch):
     }
 
 
-class TuyaSingleSwitchGP(TuyaSwitch):
+class TuyaSingleSwitchGP(TuyaFastDefaultResponseMixin, TuyaSwitch):
     """Tuya single channel switch with GreenPowerProxy cluster device."""
+
+    quirk_id = TUYA_PLUG_MANUFACTURER
 
     signature = {
         MODELS_INFO: [
@@ -144,7 +203,6 @@ class TuyaSingleSwitchGP(TuyaSwitch):
             ("_TZE204_d0ypnbvn", "TS0601"),  # reported in #3220 & #3291
             ("_TZE204_ptaqh9tk", "TS0601"),  # reported in #2780
             ("_TZE204_v5xjyphj", "TS0601"),  # reported in #4078
-            ("_TZE204_gbagoilo", "TS0601"),  # reported in #4101
         ],
         ENDPOINTS: {
             # <SimpleDescriptor endpoint=1 profile=260 device_type=51 device_version=1
@@ -196,6 +254,40 @@ class TuyaSingleSwitchGP(TuyaSwitch):
     }
 
 
+class TuyaFastResponseSwitch(TuyaFastDefaultResponseMixin, CustomZigpyDevice):
+    """Multi-gang Tuya switch whose Default Responses skip the request queue.
+
+    These switches repeat a report until the response arrives.
+    """
+
+
+class TuyaSingleSwitchGPMetered(TuyaSingleSwitchGP):
+    """Tuya single channel switch with GreenPowerProxy that reports its load."""
+
+    signature = {
+        **TuyaSingleSwitchGP.signature,
+        MODELS_INFO: [("_TZE204_gbagoilo", "TS0601")],  # reported in #4101
+    }
+
+    replacement = {
+        ENDPOINTS: {
+            **TuyaSingleSwitchGP.replacement[ENDPOINTS],
+            1: {
+                DEVICE_TYPE: zha.DeviceType.ON_OFF_LIGHT,
+                INPUT_CLUSTERS: [
+                    Basic.cluster_id,
+                    Groups.cluster_id,
+                    Scenes.cluster_id,
+                    MoesSwitchManufClusterMetered,
+                    TuyaOnOffNM,
+                    TuyaSwitchElectricalMeasurement,
+                ],
+                OUTPUT_CLUSTERS: [Time.cluster_id, Ota.cluster_id],
+            },
+        }
+    }
+
+
 GREEN_POWER_ENDPOINT_ID = 242
 
 
@@ -229,8 +321,11 @@ def _add_gangs(
     the id and name ZHA's automatic split gives the channels of the multi-gang models
     on its allowlist, which can't match `TS0601` by model.
     """
-    builder = builder.filter(_reports_one_endpoint).replaces_endpoint(
-        1, device_type=device_type
+    builder = (
+        builder.filter(_reports_one_endpoint)
+        .zigpy_device_class(TuyaFastResponseSwitch)
+        .exposes_feature(TUYA_PLUG_MANUFACTURER)
+        .replaces_endpoint(1, device_type=device_type)
     )
     for endpoint_id in range(2, gangs + 1):
         builder = builder.adds_endpoint(endpoint_id, device_type=device_type)
@@ -251,6 +346,19 @@ def _add_gangs(
     )
 
 
+def _add_metering(builder: QuirkBuilder) -> QuirkBuilder:
+    """Map DP 21-23 to the load measurement of the whole device."""
+    return (
+        builder.replaces(MoesSwitchManufClusterMetered)
+        .adds(TuyaSwitchElectricalMeasurement)
+        .change_entity_metadata(
+            endpoint_id=1,
+            cluster_id=TuyaSwitchElectricalMeasurement.cluster_id,
+            new_child_device_id=None,
+        )
+    )
+
+
 # 2 gangs
 (
     _add_gangs(
@@ -262,20 +370,31 @@ def _add_gangs(
         onoff_cluster=TuyaOnOff,
     )
     .replaces(MoesSwitchManufCluster)
-    .exposes_feature(TUYA_PLUG_MANUFACTURER)
     .add_to_registry()
 )
 
 # 2 gangs, with a Green Power proxy endpoint
 (
     _add_gangs(
-        QuirkBuilder("_TZE200_7deq70b8", "TS0601")
-        .applies_to("_TZE200_nh9m9emk", "TS0601")  # reported in #1634
-        .applies_to("_TZE204_nh9m9emk", "TS0601"),  # reported in #4100
+        QuirkBuilder("_TZE200_7deq70b8", "TS0601").applies_to(
+            "_TZE200_nh9m9emk", "TS0601"
+        ),  # reported in #1634
         gangs=2,
         onoff_cluster=TuyaOnOffNM,
     )
     .replaces(MoesSwitchManufCluster)
+    .add_to_registry()
+)
+
+# 2 gangs, with a Green Power proxy endpoint and load measurement
+(
+    _add_metering(
+        _add_gangs(
+            QuirkBuilder("_TZE204_nh9m9emk", "TS0601"),  # reported in #4100
+            gangs=2,
+            onoff_cluster=TuyaOnOffNM,
+        )
+    )
     .exposes_feature(TUYA_PLUG_MANUFACTURER)
     .add_to_registry()
 )
@@ -301,7 +420,6 @@ def _add_gangs(
         onoff_cluster=TuyaOnOff,
     )
     .replaces(MoesSwitchManufCluster)
-    .exposes_feature(TUYA_PLUG_MANUFACTURER)
     .add_to_registry()
 )
 
@@ -316,7 +434,6 @@ def _add_gangs(
         onoff_cluster=TuyaOnOffNM,
     )
     .replaces(MoesSwitchManufCluster)
-    .exposes_feature(TUYA_PLUG_MANUFACTURER)
     .add_to_registry()
 )
 
@@ -341,7 +458,6 @@ def _add_gangs(
         onoff_cluster=TuyaOnOff,
     )
     .replaces(MoesSwitchManufCluster)
-    .exposes_feature(TUYA_PLUG_MANUFACTURER)
     .add_to_registry()
 )
 
@@ -367,20 +483,17 @@ def _add_gangs(
         onoff_cluster=TuyaOnOffNM,
     )
     .replaces(TuyaOnOffManufCluster)
-    .exposes_feature(TUYA_PLUG_MANUFACTURER)
     .add_to_registry()
 )
 
-# 5 gangs, with a Green Power proxy endpoint
-(
+# 5 gangs, with a Green Power proxy endpoint and load measurement
+_add_metering(
     _add_gangs(
         QuirkBuilder("_TZE200_jwsjbxjs", "TS0601"),  # reported in #4219
         gangs=5,
         onoff_cluster=TuyaOnOffNM,
     )
-    .replaces(MoesSwitchManufCluster)
-    .add_to_registry()
-)
+).add_to_registry()
 
 # 6 gangs, with or without a Green Power proxy endpoint
 (
@@ -393,7 +506,6 @@ def _add_gangs(
         onoff_cluster=TuyaOnOffNM,
     )
     .replaces(TuyaOnOffManufCluster)
-    .exposes_feature(TUYA_PLUG_MANUFACTURER)
     .add_to_registry()
 )
 

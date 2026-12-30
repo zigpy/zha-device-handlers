@@ -664,7 +664,17 @@ class TuyaOnOffManufCluster(TuyaMCUCluster):
         0x6C: "_dp_2_attr_update",
         0x6D: "_dp_2_attr_update",
         0x6E: "_dp_2_attr_update",
+        # Current, power and voltage, which some switches report every few seconds.
+        # They are acknowledged without an entity here: an unhandled datapoint makes
+        # the cluster answer each report with UNSUPPORTED_ATTRIBUTE, which floods the
+        # coordinator. A quirk that wants the values overrides these handlers.
+        21: "_dp_ignore",
+        22: "_dp_ignore",
+        23: "_dp_ignore",
     }
+
+    def _dp_ignore(self, datapoint: TuyaDatapointData) -> None:
+        """Acknowledge a datapoint that has no attribute."""
 
 
 class MoesSwitchManufCluster(TuyaOnOffManufCluster):
