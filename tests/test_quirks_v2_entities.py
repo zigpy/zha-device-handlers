@@ -8,6 +8,7 @@ from unittest import mock
 import pytest
 from zha.application import Platform
 from zha.application.platforms import PlatformEntity
+from zha.application.platforms.binary_sensor import IASZone
 from zha.application.platforms.button import IdentifyButton
 from zha.application.platforms.cover import Cover
 from zha.application.platforms.light import HueLight, Light
@@ -22,7 +23,7 @@ from zigpy.zcl.clusters.general import LevelControl, OnOff, Ota
 from zigpy.zcl.clusters.measurement import TemperatureMeasurement
 
 from tests.zha_helpers import join_device_from_diagnostics, zha_gateway
-from zhaquirks.builder import EntityFilter, QuirkBuilder
+from zhaquirks.builder import EntityFilter, EntityPlatform, QuirkBuilder
 
 IEEE = "00:0d:6f:00:05:65:83:f2"
 
@@ -864,6 +865,51 @@ async def test_change_entity_metadata_uses_entity_filter() -> None:
         assert temperature.primary is True
         assert battery.fallback_name == "Changed battery"
         assert rssi.fallback_name != "Changed battery"
+
+
+async def test_change_entity_metadata_filter_fields() -> None:
+    """Test matching by class, platform, translation key and device class."""
+    registry = DeviceRegistry()
+    (
+        QuirkBuilder("CentraLite", "3405-L")
+        .change_entity_metadata(
+            entity_cls=IdentifyButton, new_fallback_name="Changed by class"
+        )
+        .change_entity_metadata(
+            platform=EntityPlatform.BINARY_SENSOR,
+            new_fallback_name="Changed by platform",
+        )
+        .change_entity_metadata(
+            translation_key="rssi", new_fallback_name="Changed by translation key"
+        )
+        .change_entity_metadata(
+            device_class=SensorDeviceClass.TEMPERATURE,
+            new_fallback_name="Changed by device class",
+        )
+        # All fields have to match, and the device has no endpoint 2
+        .change_entity_metadata(
+            entity_cls=Temperature, endpoint_id=2, new_fallback_name="Changed by none"
+        )
+        .add_to_registry(registry)
+    )
+
+    async with zha_gateway() as gateway:
+        device = await join_device_from_diagnostics(
+            gateway, "centralite-3405-l-0x10025310.json", registry
+        )
+
+        # Each change only applies to the entity it matches
+        changed = [
+            (entity.fallback_name, type(entity))
+            for entity in device.platform_entities.values()
+            if (entity.fallback_name or "").startswith("Changed")
+        ]
+        assert sorted(changed, key=lambda item: item[0]) == [
+            ("Changed by class", IdentifyButton),
+            ("Changed by device class", Temperature),
+            ("Changed by platform", IASZone),
+            ("Changed by translation key", RSSISensor),
+        ]
 
 
 async def test_v2_entity_unique_id_omits_cluster_id() -> None:

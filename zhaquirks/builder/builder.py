@@ -1544,10 +1544,14 @@ class QuirkBuilder:
     def change_entity_metadata(
         self,
         *,
+        entity_cls: type[PlatformEntity] | None = None,
+        platform: EntityPlatform | None = None,
         endpoint_id: int | None = None,
         cluster_id: int | None = None,
         cluster_type: ClusterType | None = None,
         unique_id_suffix: str | None = None,
+        translation_key: str | None = None,
+        device_class: str | None = None,
         function: Callable[[Any], bool] | None = None,
         new_primary: bool | None = None,
         new_unique_id: str | None = None,
@@ -1562,17 +1566,25 @@ class QuirkBuilder:
         new_fallback_name: str | None = None,
         new_child_device_id: str | None | UndefinedType = UNDEFINED,
     ) -> Self:
-        """Change entity metadata for matching entities."""
+        """Change entity metadata for matching entities.
+
+        The `new_*` arguments are the changes, the others are the fields of the
+        `EntityFilter` the entities have to match.
+        """
         if cluster_id is not None and cluster_type is None:
             cluster_type = ClusterType.Server
 
         self.changed_entity_metadata.append(
             ChangedEntityMetadata(
                 filter=EntityFilter(
+                    entity_cls=entity_cls,
+                    platform=platform,
                     endpoint_id=endpoint_id,
                     cluster_id=cluster_id,
                     cluster_type=cluster_type,
                     unique_id_suffix=unique_id_suffix,
+                    translation_key=translation_key,
+                    device_class=device_class,
                     function=function,
                 ),
                 new_primary=new_primary,
