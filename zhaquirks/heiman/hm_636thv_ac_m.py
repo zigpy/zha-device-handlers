@@ -3,7 +3,7 @@
 from zha.quirks import SIREN_BASIC
 import zigpy.types as t
 from zigpy.zcl.clusters.security import IasWd, IasZone
-from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
+from zigpy.zcl.foundation import ZCLAttributeDef
 
 from zhaquirks.builder import (
     BinarySensorDeviceClass,
@@ -12,31 +12,7 @@ from zhaquirks.builder import (
     QuirkBuilder,
     ReportingConfig,
 )
-from zhaquirks.clusters import CustomCluster
-
-
-class SmokeSirenEnum(t.enum8):
-    """Smoke siren type."""
-
-    Stop = 0
-    Smoke_siren = 1
-    CO_siren = 2
-
-
-class ChamberContaminationEnum(t.enum8):
-    """Chamber contamination level."""
-
-    Normal = 0
-    Light_contamination = 1
-    Medium_contamination = 2
-    Critical_contamination = 3
-
-
-class SmokeLevelUnitEnum(t.enum8):
-    """Smoke level unit."""
-
-    dbm = 0
-    pct_ft_obs = 1
+from zhaquirks.heiman import ChamberContaminationEnum, HeimanSmokeCluster
 
 
 class SensorExpiresEnum(t.enum8):
@@ -56,92 +32,20 @@ class SensorAlarmLevelEnum(t.enum8):
     critical_alarm = 3
 
 
-class CustomHeimanCluster(CustomCluster):
-    """Heiman custom cluster."""
+class HeimanSmokeCoCluster(HeimanSmokeCluster):
+    """Heiman custom cluster of a combined smoke and CO alarm."""
 
-    cluster_id = 0xFC90
-
-    class AttributeDefs(BaseAttributeDefs):
+    class AttributeDefs(HeimanSmokeCluster.AttributeDefs):
         """Attribute definitions."""
 
-        sensor_self_check_state = ZCLAttributeDef(
-            id=0x0001,
-            type=t.enum8,
-            manufacturer_code=0x120B,
-        )
-        sensor_fault_state = ZCLAttributeDef(
-            id=0x0002,
-            type=t.uint8_t,
-            manufacturer_code=0x120B,
-        )
         sensor_life_state = ZCLAttributeDef(
             id=0x0006,
             type=SensorExpiresEnum,
             manufacturer_code=0x120B,
         )
-        sensor_mute_state = ZCLAttributeDef(
-            id=0x0009,
-            type=t.uint8_t,
-            manufacturer_code=0x120B,
-        )
-        heartbeat_indicator = ZCLAttributeDef(
-            id=0x1004,
-            type=t.uint8_t,
-            manufacturer_code=0x120B,
-        )
-        siren_for_automation = ZCLAttributeDef(
-            id=0x0012,
-            type=SmokeSirenEnum,
-            manufacturer_code=0x120B,
-        )
         co_alarm_level = ZCLAttributeDef(
             id=0x0013,
             type=SensorAlarmLevelEnum,
-            manufacturer_code=0x120B,
-        )
-        interconnectable = ZCLAttributeDef(
-            id=0x1007,
-            type=t.uint8_t,
-            manufacturer_code=0x120B,
-        )
-        smoke_level = ZCLAttributeDef(
-            id=0x0016,
-            type=t.uint8_t,
-            manufacturer_code=0x120B,
-        )
-        smoke_unit = ZCLAttributeDef(
-            id=0x0018,
-            type=SmokeLevelUnitEnum,
-            manufacturer_code=0x120B,
-        )
-        chamber_contamination = ZCLAttributeDef(
-            id=0x0017,
-            type=ChamberContaminationEnum,
-            manufacturer_code=0x120B,
-        )
-        rebooted_count = ZCLAttributeDef(
-            id=0x0019,
-            type=t.uint16_t,
-            manufacturer_code=0x120B,
-        )
-        rejoined_count = ZCLAttributeDef(
-            id=0x001A,
-            type=t.uint16_t,
-            manufacturer_code=0x120B,
-        )
-        reported_packages = ZCLAttributeDef(
-            id=0x001B,
-            type=t.uint16_t,
-            manufacturer_code=0x120B,
-        )
-        remote_mute = ZCLAttributeDef(
-            id=0x0008,
-            type=t.uint8_t,
-            manufacturer_code=0x120B,
-        )
-        remote_test = ZCLAttributeDef(
-            id=0x1009,
-            type=t.uint8_t,
             manufacturer_code=0x120B,
         )
 
@@ -150,7 +54,7 @@ class CustomHeimanCluster(CustomCluster):
     QuirkBuilder()
     .applies_to("HEIMAN", "HM-636THV-AC-M")
     .friendly_name(manufacturer="HEIMAN", model="HM-636THV-AC-M")
-    .replaces(CustomHeimanCluster)
+    .replaces(HeimanSmokeCoCluster)
     .exposes_feature(SIREN_BASIC)
     .change_entity_metadata(
         endpoint_id=1,
@@ -159,42 +63,42 @@ class CustomHeimanCluster(CustomCluster):
         new_entity_category=EntityType.CONFIG,
     )
     .switch(
-        CustomHeimanCluster.AttributeDefs.heartbeat_indicator.name,
-        CustomHeimanCluster.cluster_id,
+        HeimanSmokeCoCluster.AttributeDefs.heartbeat_indicator.name,
+        HeimanSmokeCoCluster.cluster_id,
         translation_key="heartbeat_indicator",
         fallback_name="Heartbeat indicator",
     )
     # XXX: siren_for_automation should be added as a siren entity, needs zigpy API
     .enum(
-        CustomHeimanCluster.AttributeDefs.chamber_contamination.name,
+        HeimanSmokeCoCluster.AttributeDefs.chamber_contamination.name,
         ChamberContaminationEnum,
-        CustomHeimanCluster.cluster_id,
+        HeimanSmokeCoCluster.cluster_id,
         entity_platform=EntityPlatform.SENSOR,
         entity_type=EntityType.DIAGNOSTIC,
         translation_key="chamber_contamination",
         fallback_name="Chamber contamination",
     )
     .enum(
-        CustomHeimanCluster.AttributeDefs.co_alarm_level.name,
+        HeimanSmokeCoCluster.AttributeDefs.co_alarm_level.name,
         SensorAlarmLevelEnum,
-        CustomHeimanCluster.cluster_id,
+        HeimanSmokeCoCluster.cluster_id,
         entity_platform=EntityPlatform.SENSOR,
         entity_type=EntityType.STANDARD,
         translation_key="alarm_level",
         fallback_name="Alarm level",
     )
     .enum(
-        CustomHeimanCluster.AttributeDefs.sensor_life_state.name,
+        HeimanSmokeCoCluster.AttributeDefs.sensor_life_state.name,
         SensorExpiresEnum,
-        CustomHeimanCluster.cluster_id,
+        HeimanSmokeCoCluster.cluster_id,
         entity_platform=EntityPlatform.SENSOR,
         entity_type=EntityType.DIAGNOSTIC,
         translation_key="sensor_expiration",
         fallback_name="Sensor expiration",
     )
     .binary_sensor(
-        CustomHeimanCluster.AttributeDefs.sensor_self_check_state.name,
-        CustomHeimanCluster.cluster_id,
+        HeimanSmokeCoCluster.AttributeDefs.sensor_self_check_state.name,
+        HeimanSmokeCoCluster.cluster_id,
         reporting_config=ReportingConfig(
             min_interval=2, max_interval=0, reportable_change=1
         ),
@@ -202,26 +106,26 @@ class CustomHeimanCluster(CustomCluster):
         fallback_name="Self-test",
     )
     .binary_sensor(
-        CustomHeimanCluster.AttributeDefs.sensor_fault_state.name,
-        CustomHeimanCluster.cluster_id,
+        HeimanSmokeCoCluster.AttributeDefs.sensor_fault_state.name,
+        HeimanSmokeCoCluster.cluster_id,
         device_class=BinarySensorDeviceClass.PROBLEM,
         fallback_name="Fault",
     )
     .binary_sensor(
-        CustomHeimanCluster.AttributeDefs.sensor_mute_state.name,
-        CustomHeimanCluster.cluster_id,
+        HeimanSmokeCoCluster.AttributeDefs.sensor_mute_state.name,
+        HeimanSmokeCoCluster.cluster_id,
         translation_key="muted",
         fallback_name="Muted",
     )
     .binary_sensor(
-        CustomHeimanCluster.AttributeDefs.interconnectable.name,
-        CustomHeimanCluster.cluster_id,
+        HeimanSmokeCoCluster.AttributeDefs.interconnectable.name,
+        HeimanSmokeCoCluster.cluster_id,
         translation_key="interconnectable",
         fallback_name="Interconnectable",
     )
     .switch(
-        CustomHeimanCluster.AttributeDefs.remote_mute.name,
-        CustomHeimanCluster.cluster_id,
+        HeimanSmokeCoCluster.AttributeDefs.remote_mute.name,
+        HeimanSmokeCoCluster.cluster_id,
         translation_key="buzzer_manual_mute",
         fallback_name="Buzzer manual mute",
     )
@@ -234,32 +138,32 @@ class CustomHeimanCluster(CustomCluster):
     )
     # XXX: The unit depends on the smoke_unit attribute, so we can't use one at all
     .sensor(
-        CustomHeimanCluster.AttributeDefs.smoke_level.name,
-        CustomHeimanCluster.cluster_id,
+        HeimanSmokeCoCluster.AttributeDefs.smoke_level.name,
+        HeimanSmokeCoCluster.cluster_id,
         divisor=100,
         translation_key="smoke_level",
         fallback_name="Smoke level",
     )
     # Zigbee debug sensors:
     .sensor(
-        CustomHeimanCluster.AttributeDefs.rebooted_count.name,
-        CustomHeimanCluster.cluster_id,
+        HeimanSmokeCoCluster.AttributeDefs.rebooted_count.name,
+        HeimanSmokeCoCluster.cluster_id,
         entity_type=EntityType.DIAGNOSTIC,
         initially_disabled=True,
         translation_key="rebooted_count",
         fallback_name="Rebooted count",
     )
     .sensor(
-        CustomHeimanCluster.AttributeDefs.rejoined_count.name,
-        CustomHeimanCluster.cluster_id,
+        HeimanSmokeCoCluster.AttributeDefs.rejoined_count.name,
+        HeimanSmokeCoCluster.cluster_id,
         entity_type=EntityType.DIAGNOSTIC,
         initially_disabled=True,
         translation_key="rejoined_count",
         fallback_name="Rejoined count",
     )
     .sensor(
-        CustomHeimanCluster.AttributeDefs.reported_packages.name,
-        CustomHeimanCluster.cluster_id,
+        HeimanSmokeCoCluster.AttributeDefs.reported_packages.name,
+        HeimanSmokeCoCluster.cluster_id,
         entity_type=EntityType.DIAGNOSTIC,
         initially_disabled=True,
         translation_key="reported_packages",
