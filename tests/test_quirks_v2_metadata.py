@@ -1,7 +1,11 @@
 """Quirks v2 entity-metadata tests migrated from zigpy."""
 
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
 import pytest
 from zha.application import EntityPlatform, EntityType
+from zha.application.platforms import EntityCategory, ZclPlatformEntity
 from zha.application.platforms.sensor.device_class import (
     SensorDeviceClass,
     SensorStateClass,
@@ -12,6 +16,7 @@ from zigpy.zcl import ClusterType
 from zigpy.zcl.clusters.general import OnOff
 
 from zhaquirks.builder import QuirkBuilder
+from zhaquirks.builder.device import QuirkV2Device
 from zhaquirks.builder.metadata import (
     BinarySensorMetadata,
     ChangedEntityMetadata,
@@ -500,6 +505,39 @@ def test_quirks_v2_change_entity_metadata():
             new_fallback_name="Custom Fallback Name",
         ),
     )
+
+
+@pytest.mark.parametrize(
+    ("new_entity_category", "expected"),
+    [
+        (EntityType.STANDARD, None),
+        (EntityType.CONFIG, EntityCategory.CONFIG),
+        (EntityType.DIAGNOSTIC, EntityCategory.DIAGNOSTIC),
+    ],
+)
+def test_quirks_v2_change_entity_category(new_entity_category, expected) -> None:
+    """Test that changing the entity type sets the matching entity category."""
+    entry = (
+        QuirkBuilder("manufacturer", "model")
+        .change_entity_metadata(endpoint_id=1, new_entity_category=new_entity_category)
+        .add_to_registry(DeviceRegistry())
+    )
+    entity = MagicMock(spec=ZclPlatformEntity)
+    entity.PLATFORM = EntityPlatform.SWITCH
+    entity.unique_id = "ab:cd:ef:12:34:56:78:90-1-6"
+    entity.endpoint = SimpleNamespace(id=1)
+    entity._attr_entity_category = "unchanged"
+
+    QuirkV2Device._apply_entity_metadata_changes(
+        SimpleNamespace(_quirk_definition=entry.zha_device_factory.quirk_definition),
+        entity,
+    )
+
+    # A standard entity has no category, and HA only knows the categories
+    # `config` and `diagnostic`
+    assert entity._attr_entity_category == expected
+    if expected is not None:
+        assert type(entity._attr_entity_category) is EntityCategory
 
 
 def test_quirks_v2_exposes_feature():
