@@ -436,3 +436,66 @@ async def test_position_poll_schedule(curtain):
         assert read.await_count == 4
         assert not basic._worker_active
     await wait_for_zigpy_tasks()
+
+
+async def test_startup_timeout_clears_inferred_motion(curtain):
+    """Discard estimated motion if the startup probe times out before a report."""
+    basic = curtain.basic
+    basic.START_DELAY = 0
+    basic._publish_motion(MotorState.opening)
+    assert curtain.curtain_motor.get("motor_running")
+    with patch.object(basic, "_probe_motor", side_effect=TimeoutError):
+        await basic.initialize_motor()
+    assert basic.live_state is None
+    assert curtain.curtain_motor.get("motor_state") is None
+    assert curtain.curtain_motor.get("motor_running") is None
+
+
+async def test_motor_report_between_startup_samples(curtain):
+    """A live report during the sampling delay prevents another startup read."""
+    basic = curtain.basic
+    basic.START_DELAY = basic.SAMPLE_SECONDS = 0
+    basic.read_attributes_raw = AsyncMock(return_value=[])
+
+    async def first_sample(*args, **kwargs):
+        asyncio.get_running_loop().call_soon(report, basic, "18 01 0a 04 04 20 02")
+        return {"present_value": 65}, {}
+
+    read = curtain.analog_output.read_attributes = AsyncMock(side_effect=first_sample)
+    await basic.initialize_motor()
+    read.assert_awaited_once_with(["present_value"], allow_cache=False)
+    assert basic.live_state == MotorState.closing
+    read.side_effect = None
+    read.return_value = ({"present_value": 60}, {})
+    report(basic, "18 01 0a 04 04 20 00")
+    await wait_for_zigpy_tasks()
+
+
+@pytest.mark.parametrize("command", ["up_open", "down_close"])
+async def test_direction_supersedes_target_during_motion(curtain, command):
+    """Ignore late setpoint echoes until a direction command replaces the target."""
+    ao, wc = curtain.analog_output, curtain.window_covering
+    ao.write_attributes = AsyncMock(
+        return_value=[
+            [foundation.WriteAttributesStatusRecord(status=foundation.Status.SUCCESS)]
+        ]
+    )
+    ao.read_attributes = AsyncMock(return_value=({"present_value": 65}, {}))
+    report(ao, "18 01 0a 55 00 39 00 00 c8 42")
+    report(curtain.basic, "18 01 0a 04 04 20 02")
+    await wc.go_to_lift_percentage(35)
+    loop = asyncio.get_running_loop()
+    # Past the four-second guard for unconfirmed motion, still before the watchdog.
+    with patch.object(loop, "time", return_value=loop.time() + 5):
+        report(ao, "18 01 0a 55 00 39 00 00 82 42")
+        assert wc.get(LIFT) == 0
+        with patch.object(WindowCovering, "command", new_callable=AsyncMock) as native:
+            await getattr(wc, command)()
+            assert (
+                native.await_args.args[0]
+                == getattr(WindowCovering.ServerCommandDefs, command).id
+            )
+        report(ao, "18 01 0a 55 00 39 00 00 82 42")
+        assert wc.get(LIFT) == 35
+    report(curtain.basic, "18 01 0a 04 04 20 00")
+    await wait_for_zigpy_tasks()
