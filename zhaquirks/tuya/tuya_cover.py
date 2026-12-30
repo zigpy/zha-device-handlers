@@ -1,6 +1,7 @@
 """MOES ZC301 pull-cord curtain motor quirk for _TZ3210_hs01bacp / TS030F."""
 
-from zigpy.profiles import zha
+from typing import Final
+
 import zigpy.types as t
 from zigpy.zcl import foundation
 from zigpy.zcl.clusters.closures import WindowCovering
@@ -11,22 +12,32 @@ from zhaquirks.tuya.builder import TuyaQuirkBuilder
 from zhaquirks.tuya.mcu import TuyaMCUCluster, TuyaWindowCovering
 
 
+class MoesMotorCalibration(t.enum8):
+    """Values written to the motor's calibration attribute."""
+
+    Enter = 0
+    Up_Start = 1
+    Down_Start = 2
+    Completed = 3
+
+
 class MoesWindowCovering(TuyaWindowCovering):
-    """Window covering that uses the standard ZCL commands for open/close/stop."""
+    """Accept Tuya position reports but control the motor over Window Covering."""
+
+    class AttributeDefs(TuyaWindowCovering.AttributeDefs):
+        """ZC301 Window Covering attributes."""
+
+        motor_calibration: Final = foundation.ZCLAttributeDef(
+            id=0xF002, type=MoesMotorCalibration, access="rw", manufacturer_code=None
+        )
 
     async def command(self, command_id, *args, **kwargs):
-        """Send standard ZCL Window Covering commands instead of Tuya datapoints.
+        """Send standard cover commands, including Stop to mark each limit."""
+        return await WindowCovering.command(self, command_id, *args, **kwargs)
 
-        This firmware implements the standard ZCL WindowCovering cluster, so
-        open/close/stop and go-to-position are sent as ordinary ZCL commands.
-        Tuya datapoints are still used for position reports and calibration.
-        """
-        return await WindowCovering.command(
-            self,
-            command_id,
-            *args,
-            **kwargs,
-        )
+    async def write_attributes(self, attributes, *args, **kwargs):
+        """Send real ZCL calibration writes instead of caching them locally."""
+        return await WindowCovering.write_attributes(self, attributes, *args, **kwargs)
 
 
 class MoesCoverMCUCluster(TuyaMCUCluster):
@@ -41,7 +52,7 @@ class MoesCoverMCUCluster(TuyaMCUCluster):
             manufacturer_code=None,
         )
 
-    def handle_moes_data_report(self, command):
+    def handle_moes_data_report(self, command: TuyaCommand) -> foundation.Status:
         """Process command 0x05 through the normal Tuya datapoint handler."""
         return self.handle_get_data(command)
 
@@ -49,19 +60,10 @@ class MoesCoverMCUCluster(TuyaMCUCluster):
 READ_ONLY = foundation.ZCLAttributeAccess.Read
 
 
-class MoesMotorCalibration(t.enum8):
-    """DP5 motor calibration values."""
-
-    None_ = 0x00
-    Up_Start = 0x01
-    Down_Start = 0x02
-    Completed = 0x03
-
-
 class MoesWorkState(t.enum8):
     """DP7 work state."""
 
-    Stanby = 0x00
+    Standby = 0x00
     Opening = 0x01
     Closing = 0x02
 
@@ -90,10 +92,6 @@ class MoesFault(t.enum8):
 
 (
     TuyaQuirkBuilder("_TZ3210_hs01bacp", "TS030F")
-    .replaces_endpoint(
-        1,
-        device_type=zha.DeviceType.WINDOW_COVERING_DEVICE,
-    )
     .tuya_cover(
         control_dp=1,
         position_state_dp=3,
@@ -101,16 +99,18 @@ class MoesFault(t.enum8):
         invert=False,
         cover_cfg=MoesWindowCovering,
     )
-    .tuya_dp_attribute(
-        dp_id=5,
+    .write_attr_button(
         attribute_name="motor_calibration",
-        type=t.enum8,
-        access=foundation.ZCLAttributeAccess.Read | foundation.ZCLAttributeAccess.Write,
+        attribute_value=MoesMotorCalibration.Enter,
+        cluster_id=WindowCovering.cluster_id,
+        unique_id_suffix="calibration_enter",
+        translation_key="enter_calibration",
+        fallback_name="Enter calibration mode",
     )
     .write_attr_button(
         attribute_name="motor_calibration",
         attribute_value=MoesMotorCalibration.Up_Start,
-        cluster_id=TuyaMCUCluster.cluster_id,
+        cluster_id=WindowCovering.cluster_id,
         unique_id_suffix="calibration_up_start",
         translation_key="calibrate_up",
         fallback_name="Start upward calibration",
@@ -118,18 +118,10 @@ class MoesFault(t.enum8):
     .write_attr_button(
         attribute_name="motor_calibration",
         attribute_value=MoesMotorCalibration.Down_Start,
-        cluster_id=TuyaMCUCluster.cluster_id,
+        cluster_id=WindowCovering.cluster_id,
         unique_id_suffix="calibration_down_start",
         translation_key="calibrate_down",
         fallback_name="Start downward calibration",
-    )
-    .write_attr_button(
-        attribute_name="motor_calibration",
-        attribute_value=MoesMotorCalibration.Completed,
-        cluster_id=TuyaMCUCluster.cluster_id,
-        unique_id_suffix="calibration_finish",
-        translation_key="finish_calibration",
-        fallback_name="Finish calibration",
     )
     .command_button(
         command_name="stop",
@@ -137,6 +129,14 @@ class MoesFault(t.enum8):
         unique_id_suffix="mark_calibrated",
         translation_key="mark_calibrated",
         fallback_name="Stop and save current limit",
+    )
+    .write_attr_button(
+        attribute_name="motor_calibration",
+        attribute_value=MoesMotorCalibration.Completed,
+        cluster_id=WindowCovering.cluster_id,
+        unique_id_suffix="calibration_finish",
+        translation_key="finish_calibration",
+        fallback_name="Finish calibration",
     )
     .tuya_enum(
         dp_id=7,
