@@ -309,6 +309,7 @@ def _ts0601_switch_clusters(
         ("_TZE200_vhy3iakz", 3),
         ("_TZE200_2hf7x9n3", 3),
         ("_TZE200_go3tvswy", 3),
+        ("_TZE204_go3tvswy", 3),
         ("_TZE204_2imwyigp", 3),
         ("_TZE200_kyfqmmyl", 3),
         ("_TZE200_aqnazj70", 4),
@@ -316,12 +317,14 @@ def _ts0601_switch_clusters(
         ("_TZE200_k6jhsr0q", 4),
         ("_TZE200_1n2kyphz", 4),
         ("_TZE200_mexisfik", 4),
+        ("_TZE204_mexisfik", 4),
         ("_TZE204_58of2pfn", 4),
         ("_TZE200_leaqthqq", 5),
         ("_TZE200_jwsjbxjs", 5),
         ("_TZE200_9mahtqtg", 6),
         ("_TZE200_wnp4d4va", 6),
         ("_TZE200_emxxanvi", 6),
+        ("_TZE204_w1wwxoja", 6),
         ("_TZE200_wktrysab", 8),
         ("_TZE204_wktrysab", 8),
         ("_TZE204_dqolcpcp", 12),
@@ -639,7 +642,7 @@ async def test_zonnsmart_state_report(zigpy_device_from_v2_quirk):
     assert thermostat_listener.attribute_updates[4][0] == 0x0014  # HOLIDAY
     assert thermostat_listener.attribute_updates[4][1] == 1700
     assert thermostat_listener.attribute_updates[5][0] == 0x0010  # OFFSET
-    assert thermostat_listener.attribute_updates[5][1] == 110
+    assert thermostat_listener.attribute_updates[5][1] == 11
     assert thermostat_listener.attribute_updates[6][0] == 0x0025  # MANUAL
     assert thermostat_listener.attribute_updates[6][1] == 0
     assert thermostat_listener.attribute_updates[7][0] == 0x4002
@@ -650,6 +653,72 @@ async def test_zonnsmart_state_report(zigpy_device_from_v2_quirk):
     assert thermostat_listener.attribute_updates[9][1] == 0
     assert thermostat_listener.attribute_updates[10][0] == 0x001C  # HEAT ON
     assert thermostat_listener.attribute_updates[10][1] == 4
+
+
+@pytest.mark.parametrize(
+    ("dp_value", "calibration"),
+    (
+        (b"\x00\x00\x00\x5f", 95),  # 9.5 °C
+        (b"\xff\xff\xff\xf1", -15),  # -1.5 °C
+    ),
+)
+@pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_haozee.HY08WE,))
+async def test_haozee_temperature_calibration_report(
+    zigpy_device_from_quirk, quirk, dp_value, calibration
+):
+    """Test Haozee calibration reports map 1:1, both being in 0.1 °C."""
+
+    thermostat_dev = zigpy_device_from_quirk(quirk)
+    tuya_cluster = thermostat_dev.endpoints[1].tuya_manufacturer
+    thermostat_cluster = thermostat_dev.endpoints[1].thermostat
+
+    thermostat_listener = ClusterListener(thermostat_cluster)
+
+    hdr, args = tuya_cluster.deserialize(
+        b"\x09\x71\x02\x00\x03\x6d\x02\x00\x04" + dp_value
+    )
+    tuya_cluster.handle_message(hdr, args)
+
+    assert thermostat_listener.attribute_updates == [
+        (Thermostat.AttributeDefs.local_temperature_calibration.id, calibration)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("calibration", "dp_value"),
+    (
+        (10, b"\x00\x00\x00\x0a"),  # 1.0 °C
+        (-15, b"\xff\xff\xff\xf1"),  # -1.5 °C
+    ),
+)
+@pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_haozee.HY08WE,))
+async def test_haozee_temperature_calibration_write(
+    zigpy_device_from_quirk, quirk, calibration, dp_value
+):
+    """Test Haozee calibration writes map 1:1, both being in 0.1 °C."""
+
+    thermostat_dev = zigpy_device_from_quirk(quirk)
+    tuya_cluster = thermostat_dev.endpoints[1].tuya_manufacturer
+    thermostat_cluster = thermostat_dev.endpoints[1].thermostat
+
+    async def async_success(*args, **kwargs):
+        return foundation.Status.SUCCESS
+
+    with mock.patch.object(
+        tuya_cluster.endpoint, "request", side_effect=async_success
+    ) as m1:
+        (status,) = await thermostat_cluster.write_attributes(
+            {
+                Thermostat.AttributeDefs.local_temperature_calibration.name: calibration,
+            }
+        )
+        m1.assert_called_once()
+        assert m1.call_args.kwargs["data"] == (
+            b"\x01\x01\x00\x00\x01\x6d\x02\x00\x04" + dp_value
+        )
+        assert status == [
+            foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
+        ]
 
 
 async def test_zonnsmart_quirk_values_survive_cache_clear(zigpy_device_from_v2_quirk):
@@ -680,6 +749,42 @@ async def test_zonnsmart_quirk_values_survive_cache_clear(zigpy_device_from_v2_q
     assert temperature_offset.get("description") == "Temperature Offset"
     assert temperature_offset.get("min_present_value") == -5
     assert temperature_offset.get("max_present_value") == 5
+
+
+async def test_zonnsmart_local_temperature_calibration(zigpy_device_from_v2_quirk):
+    """Test the calibration uses the 0.1 °C steps of DP 27 and of the ZCL attribute."""
+
+    valve_dev = zigpy_device_from_v2_quirk(
+        "_TZE200_e9ba97vf", "TS0601", cluster_ids=TUYA_TRV_SIGNATURE_CLUSTERS
+    )
+    tuya_cluster = valve_dev.endpoints[1].tuya_manufacturer
+    thermostat_cluster = valve_dev.endpoints[1].thermostat
+
+    # the device reports a calibration of 1.1 °C
+    hdr, args = tuya_cluster.deserialize(ZCL_TUYA_VALVE_ZONNSMART_TEMP_OFFSET)
+    tuya_cluster.handle_message(hdr, args)
+
+    assert valve_dev.endpoints[1].analog_output.get("present_value") == 1.1
+    assert thermostat_cluster.get("local_temperature_calibration") == 11
+
+    async def async_success(*args, **kwargs):
+        return foundation.Status.SUCCESS
+
+    with mock.patch.object(
+        tuya_cluster.endpoint, "request", side_effect=async_success
+    ) as m1:
+        # -1.5 °C
+        (status,) = await thermostat_cluster.write_attributes(
+            {"local_temperature_calibration": -15}
+        )
+        m1.assert_called_once()
+        assert (
+            m1.call_args.kwargs["data"]
+            == b"\x01\x01\x00\x00\x01\x1b\x02\x00\x04\xff\xff\xff\xf1"
+        )
+        assert status == [
+            foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)
+        ]
 
 
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_haozee.HY08WE,))
@@ -868,6 +973,40 @@ async def test_valve_state_report(zigpy_device_from_quirk, quirk):
     assert thermostat_listener.attribute_updates[11][1] == 0x04
     assert thermostat_listener.attribute_updates[12][0] == 0x0029
     assert thermostat_listener.attribute_updates[12][1] == 0x01
+
+
+@pytest.mark.parametrize(
+    "quirk",
+    (
+        zhaquirks.tuya.ts0601_trv.SiterwellGS361_Type1,
+        zhaquirks.tuya.ts0601_trv.SiterwellGS361_Type2,
+    ),
+)
+async def test_siterwell_setpoint_limits(zigpy_device_from_quirk, quirk):
+    """Test the Siterwell TRV serves 5-30 °C setpoint limits, also after a restart."""
+
+    valve_dev = zigpy_device_from_quirk(quirk)
+
+    # zigpy's appdb clears the attribute cache of every cluster after applying quirks
+    for ep in valve_dev.non_zdo_endpoints:
+        for cluster in (*ep.in_clusters.values(), *ep.out_clusters.values()):
+            cluster._attr_cache.clear()
+
+    thermostat = valve_dev.endpoints[1].thermostat
+    for attr, value in (
+        (Thermostat.AttributeDefs.abs_min_heat_setpoint_limit, 500),
+        (Thermostat.AttributeDefs.abs_max_heat_setpoint_limit, 3000),
+        (
+            Thermostat.AttributeDefs.ctrl_sequence_of_oper,
+            Thermostat.ControlSequenceOfOperation.Heating_Only,
+        ),
+    ):
+        assert thermostat.get(attr.name) == value
+        assert not thermostat.is_attribute_unsupported(attr)
+
+    # the writable limits stay unset, so ZHA falls back to the absolute ones
+    assert thermostat.get(Thermostat.AttributeDefs.min_heat_setpoint_limit.name) is None
+    assert thermostat.get(Thermostat.AttributeDefs.max_heat_setpoint_limit.name) is None
 
 
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_trv.SiterwellGS361_Type1,))
@@ -1709,6 +1848,22 @@ async def test_eheating_state_report(zigpy_device_from_quirk, quirk):
     assert thermostat_listener.attribute_updates[0][1] == 1790
     assert thermostat_listener.attribute_updates[1][0] == 0x0012  # TARGET
     assert thermostat_listener.attribute_updates[1][1] == 2100
+
+
+async def test_eheating_negative_temperature(zigpy_device_from_quirk):
+    """Test that a temperature below 0 °C is not shown as about 6550 °C."""
+
+    ep = zigpy_device_from_quirk(
+        zhaquirks.tuya.ts0601_electric_heating.MoesBHT
+    ).endpoints[1]
+
+    # The device sends -1.5 °C as 65521
+    hdr, args = ep.tuya_manufacturer.deserialize(
+        b"\tp\x02\x00\x02\x18\x02\x00\x04\x00\x00\xff\xf1"
+    )
+    ep.tuya_manufacturer.handle_message(hdr, args)
+
+    assert ep.thermostat.get("local_temperature") == -150
 
 
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_electric_heating.MoesBHT,))
