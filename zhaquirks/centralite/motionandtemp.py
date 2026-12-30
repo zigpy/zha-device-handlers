@@ -26,7 +26,6 @@ from zhaquirks.const import (
     COMMAND,
     COMMAND_OFF,
     COMMAND_ON,
-    COMMAND_PRESS,
     DEVICE_TYPE,
     ENDPOINT_ID,
     ENDPOINTS,
@@ -147,10 +146,10 @@ class CentraLite3450L(CustomDevice):
     }
 
     device_automation_triggers = {
-        (SHORT_PRESS, BUTTON_1): {COMMAND: COMMAND_PRESS, ENDPOINT_ID: 1},
-        (SHORT_PRESS, BUTTON_2): {COMMAND: COMMAND_PRESS, ENDPOINT_ID: 2},
-        (SHORT_PRESS, BUTTON_3): {COMMAND: COMMAND_PRESS, ENDPOINT_ID: 3},
-        (SHORT_PRESS, BUTTON_4): {COMMAND: COMMAND_PRESS, ENDPOINT_ID: 4},
+        (SHORT_PRESS, BUTTON_1): {COMMAND: COMMAND_ON, ENDPOINT_ID: 1},
+        (SHORT_PRESS, BUTTON_2): {COMMAND: COMMAND_ON, ENDPOINT_ID: 2},
+        (SHORT_PRESS, BUTTON_3): {COMMAND: COMMAND_ON, ENDPOINT_ID: 3},
+        (SHORT_PRESS, BUTTON_4): {COMMAND: COMMAND_ON, ENDPOINT_ID: 4},
     }
 
     # Each button sends on from its endpoint when pressed and off when released
