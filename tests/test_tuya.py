@@ -1820,6 +1820,22 @@ async def test_eheating_state_report(zigpy_device_from_quirk, quirk):
     assert thermostat_listener.attribute_updates[1][1] == 2100
 
 
+async def test_eheating_negative_temperature(zigpy_device_from_quirk):
+    """Test that a temperature below 0 °C is not shown as about 6550 °C."""
+
+    ep = zigpy_device_from_quirk(
+        zhaquirks.tuya.ts0601_electric_heating.MoesBHT
+    ).endpoints[1]
+
+    # The device sends -1.5 °C as 65521
+    hdr, args = ep.tuya_manufacturer.deserialize(
+        b"\tp\x02\x00\x02\x18\x02\x00\x04\x00\x00\xff\xf1"
+    )
+    ep.tuya_manufacturer.handle_message(hdr, args)
+
+    assert ep.thermostat.get("local_temperature") == -150
+
+
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_electric_heating.MoesBHT,))
 async def test_eheat_send_attribute(zigpy_device_from_quirk, quirk):
     """Test electric thermostat outgoing commands."""
