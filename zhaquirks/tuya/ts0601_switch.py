@@ -22,7 +22,8 @@ from zhaquirks.const import (
     OUTPUT_CLUSTERS,
     PROFILE_ID,
 )
-from zhaquirks.tuya import TuyaSwitch
+from zhaquirks.device import CustomZigpyDevice
+from zhaquirks.tuya import TuyaFastDefaultResponseMixin, TuyaSwitch
 from zhaquirks.tuya.mcu import (
     MoesSwitchManufCluster,
     TuyaOnOff,
@@ -133,7 +134,7 @@ class TuyaSingleSwitchTO(TuyaSwitch):
     }
 
 
-class TuyaSingleSwitchGP(TuyaSwitch):
+class TuyaSingleSwitchGP(TuyaFastDefaultResponseMixin, TuyaSwitch):
     """Tuya single channel switch with GreenPowerProxy cluster device."""
 
     signature = {
@@ -196,6 +197,13 @@ class TuyaSingleSwitchGP(TuyaSwitch):
     }
 
 
+class TuyaFastResponseSwitch(TuyaFastDefaultResponseMixin, CustomZigpyDevice):
+    """Multi-gang Tuya switch whose Default Responses skip the request queue.
+
+    These switches repeat a report until the response arrives.
+    """
+
+
 GREEN_POWER_ENDPOINT_ID = 242
 
 
@@ -229,8 +237,10 @@ def _add_gangs(
     the id and name ZHA's automatic split gives the channels of the multi-gang models
     on its allowlist, which can't match `TS0601` by model.
     """
-    builder = builder.filter(_reports_one_endpoint).replaces_endpoint(
-        1, device_type=device_type
+    builder = (
+        builder.filter(_reports_one_endpoint)
+        .zigpy_device_class(TuyaFastResponseSwitch)
+        .replaces_endpoint(1, device_type=device_type)
     )
     for endpoint_id in range(2, gangs + 1):
         builder = builder.adds_endpoint(endpoint_id, device_type=device_type)
