@@ -9,13 +9,16 @@ from zhaquirks.shelly.wifi import (
     ShellyCustomProfileDevice,
     ShellyRpcCluster,
     ShellyWiFiSetupCluster,
+    add_wifi_setup_entities,
 )
 
 (
-    QuirkBuilder("Shelly", "Presence")
-    .zigpy_device_class(ShellyCustomProfileDevice)
-    .replaces(ShellyRpcCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
-    .replaces(ShellyWiFiSetupCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
+    add_wifi_setup_entities(
+        QuirkBuilder("Shelly", "Presence")
+        .zigpy_device_class(ShellyCustomProfileDevice)
+        .replaces(ShellyRpcCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
+        .replaces(ShellyWiFiSetupCluster, endpoint_id=SHELLY_WIFI_SETUP_ENDPOINT_ID)
+    )
     .replaces(ShellyLightLevelCluster, endpoint_id=1)
     .enum(
         attribute_name=ShellyLightLevelCluster.AttributeDefs.light_level.name,
