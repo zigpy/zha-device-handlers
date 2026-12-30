@@ -168,7 +168,7 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
         cluster_id=AqaraFP300ManuCluster.cluster_id,
         entity_type=EntityType.CONFIG,
         translation_key="spatial_learning",
-        fallback_name="Spatial learning",
+        fallback_name="Start spatial learning",
     )
     .add_to_registry()
 )
