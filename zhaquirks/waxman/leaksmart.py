@@ -13,7 +13,10 @@ from zigpy.zcl.clusters.general import (
     PollControl,
     PowerConfiguration,
 )
-from zigpy.zcl.clusters.homeautomation import ApplianceEventAlerts
+from zigpy.zcl.clusters.homeautomation import (
+    AlertsNotificationSchema,
+    ApplianceEventAlerts,
+)
 from zigpy.zcl.clusters.measurement import TemperatureMeasurement
 from zigpy.zcl.clusters.security import IasZone
 from zigpy.zcl.foundation import BaseCommandDefs
@@ -35,6 +38,12 @@ from zhaquirks.waxman import WAXMAN
 MANUFACTURER_SPECIFIC_CLUSTER_ID = 0xFC02  # decimal = 64514
 MOISTURE_TYPE = 0x002A
 WAXMAN_CMDID = 0x0001
+# Alert structure (ZCL R8 15.4.2.4.1.1.1): bits 0-7 alert id, bits 12-13 presence
+ALERT_ID_MASK = 0x0000FF
+ALERT_PRESENCE_SHIFT = 12
+ALERT_PRESENCE_MASK = 0x03
+# Alert the sensor raises for a low battery, not for water
+LOW_BATTERY_ALERT_ID = 0x82
 ZONE_STATE = 0
 ZONE_TYPE = 0x0001
 
@@ -76,7 +85,7 @@ class WAXMANApplianceEventAlerts(CustomCluster, ApplianceEventAlerts):
 
         alerts_notification = foundation.ZCLCommandDef(
             id=WAXMAN_CMDID,
-            schema={"param1": t.uint8_t, "state": t.bitmap24},
+            schema=AlertsNotificationSchema,
             is_manufacturer_specific=True,
         )
 
@@ -93,9 +102,22 @@ class WAXMANApplianceEventAlerts(CustomCluster, ApplianceEventAlerts):
         dst_addressing: t.AddrMode | None = None,
     ):
         """Handle a cluster command received on this cluster."""
-        if hdr.command_id == WAXMAN_CMDID:
-            state = bool(args[1] & 0x1000)
+        if (
+            hdr.command_id == WAXMAN_CMDID
+            and hdr.direction == foundation.Direction.Server_to_Client
+        ):
+            water_alerts = [
+                alert
+                for alert in args.alerts
+                if alert & ALERT_ID_MASK != LOW_BATTERY_ALERT_ID
+            ]
+            if not water_alerts:
+                return
 
+            state = any(
+                (alert >> ALERT_PRESENCE_SHIFT) & ALERT_PRESENCE_MASK
+                for alert in water_alerts
+            )
             self.endpoint.device.ias_bus.listener_event("update_state", state)
 
 
