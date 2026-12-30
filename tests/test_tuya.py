@@ -1679,10 +1679,12 @@ async def test_thermostat_time_request(
     device = quirk(raw_device.application, raw_device.ieee, raw_device.nwk, raw_device)
     tuya_cluster = device.endpoints[1].tuya_manufacturer
 
+    # The configured time zone is used, not the one of the process
+    device.application.local_timezone = ZoneInfo("Europe/Berlin")
+
     with (
         time_machine.travel(
-            datetime.datetime(2026, 1, 15, 12, tzinfo=ZoneInfo("Europe/Berlin")),
-            tick=False,
+            datetime.datetime(2026, 1, 15, 11, tzinfo=ZoneInfo("UTC")), tick=False
         ),
         mock.patch.object(tuya_cluster.endpoint, "request") as request,
     ):

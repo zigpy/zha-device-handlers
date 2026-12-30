@@ -475,9 +475,11 @@ class TuyaManufCluster(CustomCluster):
         utc_timestamp = int(
             (datetime.datetime.now(datetime.UTC) - self.set_time_offset).total_seconds()
         )
-        local_timestamp = int(
-            (datetime.datetime.now() - self.set_time_local_offset).total_seconds()
-        )
+        # Without a configured time zone, this is the local time of the process
+        local_time = datetime.datetime.now(
+            self.endpoint.device.application.local_timezone
+        ).replace(tzinfo=None)
+        local_timestamp = int((local_time - self.set_time_local_offset).total_seconds())
         payload.extend(utc_timestamp.to_bytes(4, "big", signed=False))
         payload.extend(local_timestamp.to_bytes(4, "big", signed=False))
 
