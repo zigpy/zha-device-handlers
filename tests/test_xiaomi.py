@@ -22,6 +22,7 @@ from zigpy.zcl.clusters.closures import WindowCovering
 from zigpy.zcl.clusters.general import (
     AnalogInput,
     AnalogOutput,
+    Basic,
     DeviceTemperature,
     MultistateInput,
     MultistateOutput,
@@ -124,6 +125,7 @@ import zhaquirks.xiaomi.aqara.smoke
 import zhaquirks.xiaomi.aqara.switch_t1
 from zhaquirks.xiaomi.aqara.thermostat_agl001 import ScheduleEvent, ScheduleSettings
 import zhaquirks.xiaomi.aqara.weather
+from zhaquirks.xiaomi.mija.lock_v1 import LockAction, VimaLockBasicCluster
 import zhaquirks.xiaomi.mija.motion
 import zhaquirks.xiaomi.mija.sensor_switch
 import zhaquirks.xiaomi.mija.smoke
@@ -3593,3 +3595,111 @@ async def test_aqara_t1_mini_switch_press_events(
     assert listener.zha_send_event.mock_calls == [
         mock.call(command, {VALUE: present_value})
     ]
+
+
+@pytest.mark.parametrize(
+    "report, action, command, key, left",
+    [
+        (0x120102FFFFFFFFFF, "Key_inserted", "key_inserted", 2, False),
+        (0x121103FFFFFFFFFF, "Key_left_in_lock", "key_left_in_lock", 3, True),
+        (0x1107FFFFFFFFFFFF, "Foreign_object", "foreign_object", 0, None),
+        (0x1101FFFFFFFFFFFF, "Unknown_key", "unknown_key", 0, None),
+        (0x110301FFFFFFFFFF, "Disabled_key", "disabled_key", 1, None),
+        (0x131104FFFFFFFFFF, "Key_added", "key_added", 4, None),
+    ],
+)
+def test_vima_lock_report(
+    zigpy_device_from_v2_quirk, report, action, command, key, left
+):
+    """Test the Vima lock (lumi.lock.v1) report decoding and events."""
+    device = zigpy_device_from_v2_quirk(
+        "LUMI", "lumi.lock.v1", cluster_ids={1: {Basic.cluster_id: ClusterType.Server}}
+    )
+    basic = device.endpoints[1].basic
+    assert isinstance(basic, VimaLockBasicCluster)
+    listener = mock.MagicMock()
+    basic.add_listener(listener)
+
+    basic.update_attribute(0xFF30, report)
+
+    attrs = VimaLockBasicCluster.AttributeDefs
+    assert basic.get(attrs.last_action.id) == LockAction[action]
+    assert basic.get(attrs.last_key.id) == key
+    assert basic.get(attrs.key_left_in_lock.id) == left
+    listener.zha_send_event.assert_called_once_with(
+        command, {"key": key, "status": report >> 56, "action": (report >> 48) & 0xFF}
+    )
+
+
+def test_vima_lock_unknown_report(zigpy_device_from_v2_quirk):
+    """An unknown report changes nothing and sends no event."""
+    device = zigpy_device_from_v2_quirk(
+        "LUMI", "lumi.lock.v1", cluster_ids={1: {Basic.cluster_id: ClusterType.Server}}
+    )
+    basic = device.endpoints[1].basic
+    listener = mock.MagicMock()
+    basic.add_listener(listener)
+
+    basic.update_attribute(0xFF30, 0x1A1BFFFFFFFFFFFF)
+
+    assert basic.get(0xFFA0) is None
+    listener.zha_send_event.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        bytes.fromhex("120102ffffffffff"),
+        bytearray.fromhex("120102ffffffffff"),
+        str(0x120102FFFFFFFFFF),
+        "120102ffffffffff",
+    ],
+)
+def test_vima_lock_report_forms(zigpy_device_from_v2_quirk, report):
+    """The report is decoded whether it arrives as bytes, a number or text."""
+    device = zigpy_device_from_v2_quirk(
+        "LUMI", "lumi.lock.v1", cluster_ids={1: {Basic.cluster_id: ClusterType.Server}}
+    )
+    basic = device.endpoints[1].basic
+    listener = mock.MagicMock()
+    basic.add_listener(listener)
+
+    basic._update_attribute(0xFF30, report)
+
+    assert basic.get(0xFFA0) == LockAction.Key_inserted
+    assert basic.get(0xFFA1) == 2
+    listener.zha_send_event.assert_called_once_with(
+        "key_inserted", {"key": 2, "status": 0x12, "action": 0x01}
+    )
+
+
+@pytest.mark.parametrize("report", ["not a report", b"\x12"])
+def test_vima_lock_unreadable_report(zigpy_device_from_v2_quirk, report):
+    """An unreadable report is ignored."""
+    device = zigpy_device_from_v2_quirk(
+        "LUMI", "lumi.lock.v1", cluster_ids={1: {Basic.cluster_id: ClusterType.Server}}
+    )
+    basic = device.endpoints[1].basic
+    listener = mock.MagicMock()
+    basic.add_listener(listener)
+
+    basic._update_attribute(0xFF30, report)
+
+    assert basic.get(0xFFA0) is None
+    listener.zha_send_event.assert_not_called()
+
+
+def test_vima_lock_other_attribute(zigpy_device_from_v2_quirk):
+    """Other Basic attributes are stored as usual and decode nothing."""
+    device = zigpy_device_from_v2_quirk(
+        "LUMI", "lumi.lock.v1", cluster_ids={1: {Basic.cluster_id: ClusterType.Server}}
+    )
+    basic = device.endpoints[1].basic
+    listener = mock.MagicMock()
+    basic.add_listener(listener)
+
+    basic.update_attribute(Basic.AttributeDefs.app_version.id, 5)
+
+    assert basic.get(Basic.AttributeDefs.app_version.id) == 5
+    assert basic.get(0xFFA0) is None
+    listener.zha_send_event.assert_not_called()
