@@ -354,6 +354,35 @@ async def test_double_power_config_reports_during_read(zigpy_device_from_quirk):
         assert mock_task.call_count == 2
 
 
+async def test_double_power_config_unknown_pct_during_read(zigpy_device_from_quirk):
+    """Test an unknown percentage arriving before the read returns is not halved."""
+
+    device = zigpy_device_from_quirk(zhaquirks.ikea.blinds.IkeaTradfriRollerBlinds)
+
+    basic_cluster = device.endpoints[1].basic
+    basic_cluster.update_attribute(Basic.AttributeDefs.sw_build_id.id, "2.3.079")
+
+    power_cluster = device.endpoints[1].power
+    battery_pct_id = PowerConfiguration.AttributeDefs.battery_percentage_remaining.id
+
+    p1 = mock.patch.object(power_cluster, "create_catching_task")
+    p2 = mock.patch.object(
+        basic_cluster,
+        "_read_attributes",
+        mock.AsyncMock(side_effect=_mock_sw_build_id_read("24.4.13")),
+    )
+
+    with p1 as mock_task, p2:
+        # the first report is doubled and starts a read, then the percentage is unknown
+        power_cluster.update_attribute(battery_pct_id, 180)
+        power_cluster.update_attribute(battery_pct_id, 0xFF)
+        assert power_cluster.get(battery_pct_id) == 0xFF
+        assert mock_task.call_count == 1
+
+        await mock_task.call_args[0][0]
+        assert power_cluster.get(battery_pct_id) == 0xFF
+
+
 @mock.patch("zigpy.zcl.Cluster.bind", mock.AsyncMock())
 async def test_double_power_config_bind_corrects_pct(zigpy_device_from_quirk):
     """Test the sw_build_id read in bind() corrects a percentage doubled in this run."""
@@ -423,6 +452,56 @@ async def test_double_power_config_firmware_read_fails(zigpy_device_from_quirk):
         assert power_cluster.get(battery_pct_id) == 100
         assert mock_task.call_count == 1
         mock_task.call_args[0][0].close()
+
+
+@pytest.mark.parametrize(
+    "firmware, reported, cached, reads_firmware",
+    (
+        ("2.3.075", 0x00, 0, True),  # old firmware, empty
+        ("2.3.075", 0x32, 100, True),  # old firmware, 50 % doubled
+        ("2.3.075", 0xFF, 0xFF, False),  # old firmware, unknown kept as is
+        ("24.4.5", 0xFF, 0xFF, False),  # new firmware, unknown kept as is
+        (None, 0x32, 0x32, True),  # firmware not cached, not doubled for now
+        (None, 0xFF, 0xFF, False),  # firmware not needed for an unknown percentage
+    ),
+)
+async def test_double_power_config_unknown_pct(
+    zigpy_device_from_quirk, firmware, reported, cached, reads_firmware
+):
+    """Test an unknown battery percentage and clearing it are never doubled."""
+
+    device = zigpy_device_from_quirk(zhaquirks.ikea.fivebtnremote.IkeaTradfriRemote1)
+    power_cluster = device.endpoints[1].power
+    battery_pct_id = PowerConfiguration.AttributeDefs.battery_percentage_remaining.id
+
+    if firmware is not None:
+        device.endpoints[1].basic.update_attribute(
+            Basic.AttributeDefs.sw_build_id.id, firmware
+        )
+
+    with mock.patch.object(
+        power_cluster, "create_catching_task", side_effect=lambda coro: coro.close()
+    ) as mock_task:
+        # Report_Attributes: battery_percentage_remaining (0x0021), uint8 (0x20)
+        device.packet_received(
+            t.ZigbeePacket(
+                profile_id=260,
+                cluster_id=PowerConfiguration.cluster_id,
+                src_ep=1,
+                dst_ep=1,
+                data=t.SerializableBytes(
+                    bytes([0x18, 0x01, 0x0A, 0x21, 0x00, 0x20, reported])
+                ),
+            )
+        )
+        assert power_cluster.get(battery_pct_id) == cached
+        assert mock_task.call_count == int(reads_firmware)
+
+        # clearing the attribute through zigpy's `None` path does not raise
+        mock_task.reset_mock()
+        power_cluster.update_attribute(battery_pct_id, None)
+        assert power_cluster.get(battery_pct_id) is None
+        assert mock_task.call_count == 0
 
 
 @pytest.mark.parametrize(

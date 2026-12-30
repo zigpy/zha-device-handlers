@@ -5,7 +5,12 @@ from typing import Final
 import zigpy.types as t
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
-from zhaquirks.builder import QuirkBuilder, SensorDeviceClass, SensorStateClass
+from zhaquirks.builder import (
+    PERCENTAGE,
+    QuirkBuilder,
+    SensorDeviceClass,
+    SensorStateClass,
+)
 from zhaquirks.clusters import CustomCluster
 
 
@@ -94,6 +99,7 @@ class THIRD_REALITY_Blind_Gen2_CLUSTER(CustomCluster):
         cluster_id=THIRD_REALITY_Blind_Gen2_CLUSTER.cluster_id,
         endpoint_id=1,
         device_class=SensorDeviceClass.BATTERY,
+        unit=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         translation_key="last_remaining_battery_percentage",
         fallback_name="Last remaining battery percentage",

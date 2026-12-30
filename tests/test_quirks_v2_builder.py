@@ -4,7 +4,7 @@ from collections import UserDict
 import logging
 from types import MappingProxyType
 from typing import Any
-from unittest.mock import AsyncMock, sentinel
+from unittest.mock import AsyncMock, MagicMock, sentinel
 
 from frozendict import frozendict
 import pytest
@@ -17,6 +17,7 @@ from zigpy.const import (
     SIG_MODELS_INFO,
 )
 from zigpy.device import Device
+import zigpy.endpoint
 from zigpy.zcl import ClusterType
 from zigpy.zcl.clusters.general import (
     Basic,
@@ -575,6 +576,28 @@ async def test_quirks_v2_device_automation_triggers_on_zigpy_device(device_mock)
     assert quirked.device_automation_triggers == triggers
 
 
+async def test_quirks_v2_device_automation_trigger_args(device_mock):
+    """Test that the args of triggers stay a list, as in the `zha_event`."""
+    registry = DeviceRegistry()
+    triggers = {
+        ("short_press", "button"): {"command": "toggle", "args": []},
+        ("double_press", "button"): {"command": "press", "args": {"values": [1, 2]}},
+    }
+
+    entry = (
+        QuirkBuilder(device_mock.manufacturer, device_mock.model, registry=registry)
+        .device_automation_triggers(triggers)
+        .add_to_registry()
+    )
+    quirked = registry.resolve(device_mock)
+    zha_device = entry.zha_device_factory(quirked, MagicMock())
+
+    # A tuple would not equal a list, so the triggers would never fire
+    for device in (quirked, zha_device):
+        # ZHA adds a trigger of its own
+        assert device.device_automation_triggers.items() >= triggers.items()
+
+
 async def test_quirks_v2_no_device_automation_triggers(device_mock):
     """Test no trigger attribute is stamped when a quirk defines none."""
     registry = DeviceRegistry()
@@ -666,6 +689,33 @@ async def test_quirks_v2_endpoints(device_mock):
     assert 5 in quirked.endpoints
     assert quirked.endpoints[5].profile_id == 260
     assert quirked.endpoints[5].device_type == 255
+
+    # endpoints the device doesn't report are created initialized, so the
+    # quirked device counts as initialized and zigpy doesn't drop its frames
+    assert quirked.endpoints[4].status == zigpy.endpoint.Status.ZDO_INIT
+    assert quirked.endpoints[5].status == zigpy.endpoint.Status.ZDO_INIT
+
+
+async def test_quirks_v2_added_endpoints_initialized(device_mock):
+    """Test that a device stays initialized when a quirk adds endpoints."""
+    registry = DeviceRegistry()
+
+    device_mock.node_desc = NodeDescriptor()
+    for endpoint in device_mock.non_zdo_endpoints:
+        endpoint.status = zigpy.endpoint.Status.ZDO_INIT
+    assert device_mock.is_initialized
+
+    (
+        QuirkBuilder(device_mock.manufacturer, device_mock.model)
+        .adds_endpoint(2)
+        .replaces_endpoint(3)
+        .add_to_registry(registry)
+    )
+
+    quirked: CustomZigpyDevice = registry.resolve(device_mock)
+    assert isinstance(quirked, CustomZigpyDevice)
+    assert {2, 3} <= set(quirked.endpoints)
+    assert quirked.is_initialized
 
 
 async def test_quirks_v2_processing_order(device_mock):

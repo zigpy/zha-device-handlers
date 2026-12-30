@@ -1,6 +1,7 @@
 """BlitzWolf IS-3/Tuya motion rechargeable occupancy sensor."""
 
 import asyncio
+import math
 from typing import Any
 
 import zigpy.types as t
@@ -89,8 +90,8 @@ class TuyaPresenceStateV02(t.enum8):
     Large = 0x01
     Medium = 0x02
     Small = 0x03
-    Huge = 0x04
-    Gigantic = 0x05
+    Far = 0x04
+    Near = 0x05
 
 
 class TuyaBreakerMode(t.enum8):
@@ -192,7 +193,7 @@ class TuyaMotionDetectionMode(t.enum8):
 
     Only_PIR = 0x00
     PIR_and_radar = 0x01
-    Only_radar = 0x03
+    Only_radar = 0x02
 
 
 base_tuya_motion = (
@@ -524,6 +525,18 @@ base_tuya_motion = (
     )
     .tuya_number(
         dp_id=107,
+        attribute_name="detection_distance_max",
+        type=t.uint16_t,
+        device_class=NumberDeviceClass.DISTANCE,
+        unit=UnitOfLength.CENTIMETERS,
+        min_value=0,
+        max_value=840,
+        step=1,
+        translation_key="detection_distance_max",
+        fallback_name="Maximum range",
+    )
+    .tuya_number(
+        dp_id=108,
         attribute_name="detection_distance_min",
         type=t.uint16_t,
         device_class=NumberDeviceClass.DISTANCE,
@@ -533,18 +546,6 @@ base_tuya_motion = (
         step=1,
         translation_key="detection_distance_min",
         fallback_name="Minimum range",
-    )
-    .tuya_number(
-        dp_id=108,
-        attribute_name="detection_distance_max",
-        type=t.uint16_t,
-        device_class=NumberDeviceClass.DISTANCE,
-        unit=UnitOfLength.CENTIMETERS,
-        min_value=0.75,
-        max_value=840,
-        step=1,
-        translation_key="detection_distance_max",
-        fallback_name="Maximum range",
     )
     .tuya_number(
         dp_id=111,
@@ -570,15 +571,15 @@ base_tuya_motion = (
         converter=lambda x: x != TuyaPresenceState.Unoccupied,
     )
     .adds(TuyaOccupancySensing)
-    .tuya_number(
+    .tuya_sensor(
         dp_id=101,
         attribute_name="target_distance",
         type=t.uint16_t,
-        min_value=0,
-        max_value=10,
-        step=0.01,
+        divisor=100,
+        state_class=SensorStateClass.MEASUREMENT,
+        device_class=SensorDeviceClass.DISTANCE,
         unit=UnitOfLength.METERS,
-        multiplier=0.01,
+        entity_type=EntityType.STANDARD,
         translation_key="target_distance",
         fallback_name="Target distance",
     )
@@ -753,7 +754,11 @@ base_tuya_motion = (
         fallback_name="Fading time",
     )
     # 103 cline, z2m doesn't expose
-    .tuya_illuminance(dp_id=104)
+    # 104 is in 0.1 lx, values below 1 lx are too low for the ZCL attribute
+    .tuya_illuminance(
+        dp_id=104,
+        converter=lambda x: 10000 * math.log10(x / 10) + 1 if x >= 10 else 0,
+    )
     .tuya_number(
         dp_id=105,
         attribute_name="entry_sensitivity",
@@ -1339,7 +1344,7 @@ base_tuya_motion = (
         dp_id=1,
         ep_attribute=TuyaOccupancySensing.ep_attribute,
         attribute_name=OccupancySensing.AttributeDefs.occupancy.name,
-        converter=lambda x: x == 1,
+        converter=lambda x: x == 0,
     )
     .adds(TuyaOccupancySensing)
     .tuya_battery(dp_id=4)
@@ -1450,8 +1455,10 @@ base_tuya_motion = (
         dp_id=101,
         attribute_name="motion_state",
         enum_class=TuyaPresenceStateV02,
-        translation_key="motion_state",
-        fallback_name="Motion state",
+        entity_platform=EntityPlatform.SENSOR,
+        entity_type=EntityType.STANDARD,
+        translation_key="human_motion_state",
+        fallback_name="Human motion state",
     )
     .tuya_number(
         dp_id=102,
@@ -1681,17 +1688,6 @@ base_tuya_motion = (
     )
     .tuya_number(
         dp_id=111,
-        attribute_name="breath_detection_min",
-        type=t.uint16_t,
-        min_value=0,
-        max_value=600,
-        step=10,
-        unit=UnitOfLength.CENTIMETERS,
-        translation_key="breath_detection_min",
-        fallback_name="Breath detection min",
-    )
-    .tuya_number(
-        dp_id=112,
         attribute_name="breath_detection_max",
         type=t.uint16_t,
         min_value=0,
@@ -1700,6 +1696,17 @@ base_tuya_motion = (
         unit=UnitOfLength.CENTIMETERS,
         translation_key="breath_detection_max",
         fallback_name="Breath detection max",
+    )
+    .tuya_number(
+        dp_id=112,
+        attribute_name="breath_detection_min",
+        type=t.uint16_t,
+        min_value=0,
+        max_value=600,
+        step=10,
+        unit=UnitOfLength.CENTIMETERS,
+        translation_key="breath_detection_min",
+        fallback_name="Breath detection min",
     )
     .skip_configuration()
     .add_to_registry()

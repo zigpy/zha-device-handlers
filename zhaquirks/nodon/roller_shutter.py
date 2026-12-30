@@ -1,11 +1,16 @@
 """NodOn Roller Shutter Relay Switch."""
 
+from zha.application.helpers import write_attributes_safe
+from zha.application.platforms.button import WriteAttributeButton
+from zha.exceptions import ZHAException
 import zigpy.types as t
 from zigpy.zcl.clusters.closures import WindowCovering
+from zigpy.zcl.clusters.general import Basic
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
-from zhaquirks.builder import NumberDeviceClass, QuirkBuilder, UnitOfTime
+from zhaquirks.builder import EntityType, NumberDeviceClass, QuirkBuilder, UnitOfTime
 from zhaquirks.clusters import CustomCluster
+from zhaquirks.nodon import NodOnSwitchType
 
 NODON = "NodOn"
 
@@ -96,6 +101,41 @@ class NodOnWindowCovering(WindowCovering, CustomCluster):
             is_manufacturer_specific=True,
         )
 
+        # Type of the switch wired to the device.
+        switch_type = ZCLAttributeDef(
+            id=0x1001,
+            type=NodOnSwitchType,
+            access="rw",
+            is_manufacturer_specific=True,
+        )
+
+        # Recompute the run times on each full run, overwriting the manual values.
+        calibration_auto_adjust = ZCLAttributeDef(
+            id=0x1002,
+            type=t.Bool,
+            access="rw",
+            is_manufacturer_specific=True,
+        )
+
+
+class NodOnStartCalibrationButton(WriteAttributeButton):
+    """Start a full calibration run (up, down, up).
+
+    Sets the calibration bit of window_covering_mode and keeps the other bits
+    (motor direction reversed, LED feedback). The device clears the bit when done.
+    """
+
+    _attribute_name = WindowCovering.AttributeDefs.window_covering_mode.name
+
+    async def async_press(self) -> None:
+        """Read the current mode, set the calibration bit and write it back."""
+        success, _ = await self._cluster.read_attributes([self._attribute_name])
+        if self._attribute_name not in success:
+            raise ZHAException("Failed to read window_covering_mode")
+        mode = WindowCovering.WindowCoveringMode(success[self._attribute_name])
+        mode |= WindowCovering.WindowCoveringMode.Run_in_calibration_mode
+        await write_attributes_safe(self._cluster, {self._attribute_name: mode})
+
 
 (
     QuirkBuilder(NODON, "SIN-4-RS-20")
@@ -105,11 +145,11 @@ class NodOnWindowCovering(WindowCovering, CustomCluster):
         attribute_name=NodOnWindowCovering.AttributeDefs.calibration_vertical_run_time_up.name,
         cluster_id=NodOnWindowCovering.cluster_id,
         min_value=0,
-        max_value=65535,
+        max_value=655350,
         step=10,
+        multiplier=10,
         unit=UnitOfTime.MILLISECONDS,
         device_class=NumberDeviceClass.DURATION,
-        initially_disabled=True,
         translation_key="calibration_vertical_run_time_up",
         fallback_name="Calibration vertical run time up",
     )
@@ -117,11 +157,11 @@ class NodOnWindowCovering(WindowCovering, CustomCluster):
         attribute_name=NodOnWindowCovering.AttributeDefs.calibration_vertical_run_time_down.name,
         cluster_id=NodOnWindowCovering.cluster_id,
         min_value=0,
-        max_value=65535,
+        max_value=655350,
         step=10,
+        multiplier=10,
         unit=UnitOfTime.MILLISECONDS,
         device_class=NumberDeviceClass.DURATION,
-        initially_disabled=True,
         translation_key="calibration_vertical_run_time_down",
         fallback_name="Calibration vertical run time down",
     )
@@ -133,7 +173,6 @@ class NodOnWindowCovering(WindowCovering, CustomCluster):
         step=10,
         unit=UnitOfTime.MILLISECONDS,
         device_class=NumberDeviceClass.DURATION,
-        initially_disabled=True,
         translation_key="calibration_rotation_run_time_up",
         fallback_name="Calibration rotation run time up",
     )
@@ -145,9 +184,37 @@ class NodOnWindowCovering(WindowCovering, CustomCluster):
         step=10,
         unit=UnitOfTime.MILLISECONDS,
         device_class=NumberDeviceClass.DURATION,
-        initially_disabled=True,
         translation_key="calibration_rotation_run_time_down",
         fallback_name="Calibration rotation run time down",
+    )
+    .enum(
+        attribute_name=NodOnWindowCovering.AttributeDefs.switch_type.name,
+        enum_class=NodOnSwitchType,
+        cluster_id=NodOnWindowCovering.cluster_id,
+        translation_key="switch_type",
+        fallback_name="Switch type",
+    )
+    .switch(
+        attribute_name=NodOnWindowCovering.AttributeDefs.calibration_auto_adjust.name,
+        cluster_id=NodOnWindowCovering.cluster_id,
+        translation_key="calibration_auto_adjust",
+        fallback_name="Calibration auto adjust",
+    )
+    .adds_entity(
+        NodOnStartCalibrationButton,
+        endpoint_id=1,
+        cluster_id=NodOnWindowCovering.cluster_id,
+        unique_id_suffix="start_calibration",
+        entity_type=EntityType.CONFIG,
+        translation_key="run_auto_calibration",
+        fallback_name="Run auto-calibration",
+    )
+    .command_button(
+        command_name=Basic.ServerCommandDefs.reset_fact_default.name,
+        cluster_id=Basic.cluster_id,
+        entity_type=EntityType.CONFIG,
+        translation_key="factory_reset",
+        fallback_name="Factory reset",
     )
     .add_to_registry()
 )

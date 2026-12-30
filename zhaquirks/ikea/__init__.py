@@ -349,17 +349,23 @@ class DoublingPowerConfigClusterIKEA(CustomCluster, PowerConfiguration):
         later if the firmware read changed that.
         """
         if attrid == PowerConfiguration.AttributeDefs.battery_percentage_remaining.id:
-            # double percentage if the firmware is confirmed old
-            double = not self._is_firmware_new()
+            if value in (None, 0xFF):
+                # 0xFF is an invalid or unknown reading (ZCL R8 3.3.2.2.3.2) and None
+                # clears the attribute, so neither is doubled, needs the firmware version
+                # or is corrected by a firmware read that is still pending
+                self._battery_pct_doubled = None
+            else:
+                # double percentage if the firmware is confirmed old
+                double = not self._is_firmware_new()
 
-            # if sw_build_id is not known to be current, create task to read it from
-            # the device, since it should be awake now
-            if self._sw_build_id_outdated():
-                self.create_catching_task(self._read_sw_build_id())
+                # if sw_build_id is not known to be current, create task to read it from
+                # the device, since it should be awake now
+                if self._sw_build_id_outdated():
+                    self.create_catching_task(self._read_sw_build_id())
 
-            if double:
-                value = value * 2
-            self._battery_pct_doubled = double
+                if double:
+                    value = value * 2
+                self._battery_pct_doubled = double
         super()._update_attribute(attrid, value)
 
 
