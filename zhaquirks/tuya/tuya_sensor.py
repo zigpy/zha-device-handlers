@@ -4,6 +4,7 @@ import datetime
 
 import zigpy.types as t
 from zigpy.zcl import foundation
+from zigpy.zcl.clusters.measurement import RelativeHumidity
 
 from zhaquirks.builder import (
     LIGHT_LUX,
@@ -14,6 +15,7 @@ from zhaquirks.builder import (
     UnitOfTemperature,
     UnitOfTime,
 )
+from zhaquirks.const import BatterySize
 from zhaquirks.tuya import (
     TUYA_SET_TIME,
     TuyaPowerConfigurationCluster2AAA,
@@ -280,17 +282,28 @@ class NoManufTimeTuyaMCUCluster(TuyaMCUCluster):
 (
     TuyaQuirkBuilder("_TZE284_aao3yzhs", "TS0601")
     .applies_to("_TZE284_sgabhwa6", "TS0601")
-    .applies_to("_TZE284_nhgdf6qr", "TS0601")  # Giex GX04
-    .applies_to(
-        "_TZE2841000000_nhgdf6qr", "TS0601"
-    )  # Giex GX04, corrupted manufacturer ID
     .applies_to("_TZE284_ap9owrsa", "TS0601")  # Novadigital SG-ZB
     .applies_to("_TZE284_awepdiwi", "TS0601")  # Solar powered
     .applies_to("_TZE284_33bwcga2", "TS0601")  # iHseno
     .applies_to("_TZE284_tgrzpqf4", "TS0601")
+    .applies_to("_TZE284_2nhqasjh", "TS0601")  # Smart Soil Sensor
     .applies_to("_TZE2841000000_tgrzpqf4", "TS0601")
     .tuya_temperature(dp_id=5, scale=10)
     .tuya_battery(dp_id=15)
+    .tuya_soil_moisture(dp_id=3)
+    .skip_configuration()
+    .add_to_registry()
+)
+
+
+(
+    # Same datapoints as the aao3yzhs group above, but powered by 2x AAA.
+    TuyaQuirkBuilder("_TZE284_nhgdf6qr", "TS0601")  # Giex GX04
+    .applies_to(
+        "_TZE2841000000_nhgdf6qr", "TS0601"
+    )  # Giex GX04, corrupted manufacturer ID
+    .tuya_temperature(dp_id=5, scale=10)
+    .tuya_battery(dp_id=15, battery_type=BatterySize.AAA)
     .tuya_soil_moisture(dp_id=3)
     .skip_configuration()
     .add_to_registry()
@@ -492,6 +505,18 @@ class NoManufTimeTuyaMCUCluster(TuyaMCUCluster):
     )
     .adds(TuyaPowerConfigurationCluster2AAA)
     .tuya_enchantment(data_query_spell=True)
+    .skip_configuration()
+    .add_to_registry()
+)
+
+
+# THS317-ET-TY - Temperature sensor with probe
+(
+    TuyaQuirkBuilder("_TZE200_iq4ygaai", "TS0201")
+    .applies_to("_TZE200_01fvxamo", "TS0201")  # OWON THS317-ET-EY
+    .tuya_temperature(dp_id=1, scale=10)
+    .tuya_battery(dp_id=4, battery_type=BatterySize.AAA, battery_qty=2)
+    .removes(RelativeHumidity.cluster_id)  # listed by the device, but no sensor
     .skip_configuration()
     .add_to_registry()
 )
