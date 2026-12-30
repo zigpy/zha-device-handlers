@@ -14,10 +14,13 @@ from zigpy.zcl.foundation import (
 )
 
 from zhaquirks.builder import (
+    PERCENTAGE,
     BinarySensorDeviceClass,
     EntityType,
+    NumberDeviceClass,
     QuirkBuilder,
     ReportingConfig,
+    UnitOfTime,
 )
 from zhaquirks.const import BatterySize
 from zhaquirks.xiaomi import (
@@ -37,6 +40,14 @@ class MotionSensitivity(t.enum8):
     Low = 0x01
     Medium = 0x02
     High = 0x03
+
+
+class ReportMode(t.enum8):
+    """Reporting mode for temperature, humidity, and illuminance."""
+
+    Threshold = 1
+    Interval = 2
+    Threshold_and_interval = 3
 
 
 class FP300PowerConfigurationVoltage(XiaomiPowerConfigurationPercent):
@@ -117,6 +128,28 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
             manufacturer_code=0x115F,
         )
 
+        humidity_reporting_interval: Final = ZCLAttributeDef(
+            id=0x016A,
+            type=t.uint32_t,
+            access="rwp",
+            manufacturer_code=0x115F,
+        )
+
+        humidity_reporting_threshold: Final = ZCLAttributeDef(
+            id=0x016B,
+            type=t.uint16_t,
+            access="rwp",
+            manufacturer_code=0x115F,
+        )
+
+        humidity_reporting_mode: Final = ZCLAttributeDef(
+            id=0x016C,
+            type=ReportMode,
+            zcl_type=DataTypeId.uint8,
+            access="rwp",
+            manufacturer_code=0x115F,
+        )
+
 
 (
     QuirkBuilder("Aqara", "lumi.sensor_occupy.agl8")
@@ -154,6 +187,43 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
         cluster_id=AqaraFP300ManuCluster.cluster_id,
         translation_key="presence_sensitivity",
         fallback_name="Presence sensitivity",
+    )
+    .number(
+        attribute_name=AqaraFP300ManuCluster.AttributeDefs.humidity_reporting_interval.name,
+        cluster_id=AqaraFP300ManuCluster.cluster_id,
+        device_class=NumberDeviceClass.DURATION,
+        entity_type=EntityType.CONFIG,
+        min_value=600,
+        max_value=3600,
+        step=600,
+        multiplier=0.001,
+        unit=UnitOfTime.SECONDS,
+        initially_disabled=True,
+        translation_key="humidity_reporting_interval",
+        fallback_name="Humidity reporting interval",
+    )
+    .number(
+        attribute_name=AqaraFP300ManuCluster.AttributeDefs.humidity_reporting_threshold.name,
+        cluster_id=AqaraFP300ManuCluster.cluster_id,
+        device_class=NumberDeviceClass.HUMIDITY,
+        entity_type=EntityType.CONFIG,
+        min_value=2.0,
+        max_value=15.0,
+        step=0.5,
+        multiplier=0.01,
+        unit=PERCENTAGE,
+        initially_disabled=True,
+        translation_key="humidity_reporting_threshold",
+        fallback_name="Humidity reporting threshold",
+    )
+    .enum(
+        attribute_name=AqaraFP300ManuCluster.AttributeDefs.humidity_reporting_mode.name,
+        enum_class=ReportMode,
+        cluster_id=AqaraFP300ManuCluster.cluster_id,
+        entity_type=EntityType.CONFIG,
+        initially_disabled=True,
+        translation_key="humidity_reporting_mode",
+        fallback_name="Humidity reporting mode",
     )
     .add_to_registry()
 )
