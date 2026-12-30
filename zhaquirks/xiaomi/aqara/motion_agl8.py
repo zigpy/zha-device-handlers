@@ -117,6 +117,13 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
             manufacturer_code=0x115F,
         )
 
+        spatial_learning: Final = ZCLAttributeDef(
+            id=0x0157,
+            type=t.uint8_t,
+            access="w",
+            manufacturer_code=0x115F,
+        )
+
 
 (
     QuirkBuilder("Aqara", "lumi.sensor_occupy.agl8")
@@ -154,6 +161,14 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
         cluster_id=AqaraFP300ManuCluster.cluster_id,
         translation_key="presence_sensitivity",
         fallback_name="Presence sensitivity",
+    )
+    .write_attr_button(
+        attribute_name=AqaraFP300ManuCluster.AttributeDefs.spatial_learning.name,
+        attribute_value=1,
+        cluster_id=AqaraFP300ManuCluster.cluster_id,
+        entity_type=EntityType.CONFIG,
+        translation_key="spatial_learning",
+        fallback_name="Start spatial learning",
     )
     .add_to_registry()
 )
