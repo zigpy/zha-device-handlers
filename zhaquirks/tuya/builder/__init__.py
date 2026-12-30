@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from enum import Enum
+import functools
 import inspect
 import math
 import pathlib
@@ -71,6 +72,26 @@ BATTERY_VOLTAGES = {
     BatterySize.CR1632: 30,
     BatterySize.Unknown: None,
 }
+
+
+@functools.cache
+def _battery_cluster(
+    battery_type: BatterySize | None,
+    battery_voltage: int | None,
+    battery_qty: int | None,
+) -> type[TuyaPowerConfigurationCluster]:
+    """Return the power cluster for a battery, shared by all quirks that use it."""
+
+    class TuyaPowerConfigurationClusterBattery(TuyaPowerConfigurationCluster):
+        """PowerConfiguration cluster for Tuya devices."""
+
+        _CONSTANT_ATTRIBUTES = {
+            PowerConfiguration.AttributeDefs.battery_size.id: battery_type,
+            PowerConfiguration.AttributeDefs.battery_rated_voltage.id: battery_voltage,
+            PowerConfiguration.AttributeDefs.battery_quantity.id: battery_qty,
+        }
+
+    return TuyaPowerConfigurationClusterBattery
 
 
 class TuyaCO2Concentration(CarbonDioxideConcentration, TuyaLocalCluster):
@@ -266,18 +287,9 @@ class TuyaQuirkBuilder(QuirkBuilder):
         if not battery_voltage and (battery_type and battery_qty):
             battery_voltage = BATTERY_VOLTAGES.get(battery_type)
 
-        class TuyaPowerConfigurationClusterBattery(TuyaPowerConfigurationCluster):
-            """PowerConfiguration cluster for Tuya devices."""
-
-            _CONSTANT_ATTRIBUTES = {
-                PowerConfiguration.AttributeDefs.battery_size.id: battery_type,
-                PowerConfiguration.AttributeDefs.battery_rated_voltage.id: battery_voltage,
-                PowerConfiguration.AttributeDefs.battery_quantity.id: battery_qty,
-            }
-
         return self._tuya_battery(
             dp_id=dp_id,
-            power_cfg=TuyaPowerConfigurationClusterBattery,
+            power_cfg=_battery_cluster(battery_type, battery_voltage, battery_qty),
             scale=scale,
             endpoint_id=endpoint_id,
         )
