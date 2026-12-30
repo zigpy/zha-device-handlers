@@ -44,5 +44,13 @@ class FrientElectricalMeasurement(CustomCluster, ElectricalMeasurement):
     QuirkBuilder("frient A/S", "EMIZB-132")
     .replaces(FrientMetering, endpoint_id=2)
     .replaces(FrientElectricalMeasurement, endpoint_id=2)
+    # The device reports the same value as total active power and as instantaneous
+    # demand, so "Total power" is disabled by default as a duplicate
+    .change_entity_metadata(
+        endpoint_id=2,
+        cluster_id=ElectricalMeasurement.cluster_id,
+        unique_id_suffix="total_active_power",
+        new_entity_registry_enabled_default=False,
+    )
     .add_to_registry()
 )
