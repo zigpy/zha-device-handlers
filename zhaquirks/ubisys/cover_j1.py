@@ -6,11 +6,6 @@ from typing import Final
 
 from zha.quirks import SE_POLL_SUMMATION
 import zigpy.types as t
-from zigpy.zcl import (
-    AttributeReportedEvent,
-    AttributeUpdatedEvent,
-    AttributeWrittenEvent,
-)
 from zigpy.zcl.clusters.closures import WindowCovering
 from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
 from zigpy.zcl.foundation import (
@@ -32,7 +27,7 @@ from zhaquirks.builder import (
     UnitOfPower,
     UnitOfTime,
 )
-from zhaquirks.clusters import CustomCluster
+from zhaquirks.clusters import AttributeEvent, CustomCluster
 from zhaquirks.ubisys import UbisysCluster, UbisysInputConfigCluster
 
 _LOGGER = logging.getLogger(__name__)
@@ -128,17 +123,10 @@ class UbisysWindowCovering(CustomCluster, WindowCovering):
     def __init__(self, *args, **kwargs):
         """Init and register event handler for config-to-standard sync."""
         super().__init__(*args, **kwargs)
-        self.on_event(AttributeWrittenEvent.event_type, self._handle_config_attr_sync)
-        self.on_event(AttributeReportedEvent.event_type, self._handle_config_attr_sync)
-        self.on_event(AttributeUpdatedEvent.event_type, self._handle_config_attr_sync)
+        self._listen_to_attribute_events(self._handle_config_attr_sync, writes=True)
 
-    def _handle_config_attr_sync(
-        self,
-        event: AttributeWrittenEvent | AttributeReportedEvent | AttributeUpdatedEvent,
-    ) -> None:
+    def _handle_config_attr_sync(self, event: AttributeEvent) -> None:
         """Sync standard attribute cache when a config attribute changes."""
-        if isinstance(event, AttributeWrittenEvent) and event.status != Status.SUCCESS:
-            return
         if (std_attr := self._CONFIG_TO_STANDARD.get(event.attribute_name)) is not None:
             self._update_attribute(std_attr, event.value)
 
