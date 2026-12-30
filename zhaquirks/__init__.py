@@ -28,6 +28,7 @@ import zigpy.types as t
 from zigpy.typing import UNDEFINED, UndefinedType
 from zigpy.util import ListenableMixin
 from zigpy.zcl import (
+    AttributeReadEvent,
     AttributeReportedEvent,
     AttributeUnsupportedEvent,
     AttributeUpdatedEvent,
@@ -491,13 +492,17 @@ class OccupancyWithReset(_Occupancy):
         super().__init__(*args, **kwargs)
         self.on_event(AttributeReportedEvent.event_type, self._handle_attribute_event)
         self.on_event(AttributeUpdatedEvent.event_type, self._handle_attribute_event)
+        self.on_event(AttributeReadEvent.event_type, self._handle_attribute_event)
 
     def _handle_attribute_event(
-        self, event: AttributeReportedEvent | AttributeUpdatedEvent
+        self, event: AttributeReportedEvent | AttributeUpdatedEvent | AttributeReadEvent
     ) -> None:
-        """Handle attribute report/update event."""
+        """Handle attribute report/update/read event."""
         if event.attribute_id == OCCUPANCY_STATE and event.value == ON:
             if self._timer_handle:
+                # Reads don't extend it, as local clusters only repeat their cached state
+                if isinstance(event, AttributeReadEvent):
+                    return
                 self._timer_handle.cancel()
             self.endpoint.device.motion_bus.listener_event(MOTION_EVENT)
             self._timer_handle = self._loop.call_later(self.reset_s, self._turn_off)
