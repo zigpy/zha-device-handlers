@@ -12,6 +12,7 @@ from zigpy.zcl import foundation
 from tests.common import ClusterListener, wait_for_zigpy_tasks
 from tests.zha_helpers import join_device_from_diagnostics, zha_gateway
 import zhaquirks
+from zhaquirks.builder import BinarySensorDeviceClass
 from zhaquirks.builder.metadata import EntityMetadata
 import zhaquirks.tuya
 from zhaquirks.tuya.mcu import TuyaMCUCluster
@@ -67,6 +68,35 @@ async def test_parkside_handle_get_data(
     assert cluster_listener.attribute_updates[0][1] == value
 
     assert ep.tuya_manufacturer.get(attr_id) == value
+
+
+@pytest.mark.parametrize(
+    "frame,active",
+    [
+        (b"\x09\x56\x02\x00\x21\x6c\x01\x00\x01\x01", True),
+        (b"\x09\x56\x02\x00\x21\x6c\x01\x00\x01\x00", False),
+    ],
+)
+async def test_parkside_frost_lock_inverted(zigpy_device_from_v2_quirk, frame, active):
+    """DP 108 is True while the frost guard is active; LOCK entity shows inverse."""
+    quirked = zigpy_device_from_v2_quirk("_TZE200_htnnfasr", "TS0601")
+    tuya_cluster = quirked.endpoints[1].tuya_manufacturer
+
+    hdr, data = tuya_cluster.deserialize(frame)
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+
+    # The attribute keeps the device's own value.
+    assert tuya_cluster.get("frost_lock") == active
+
+    entry = DEVICE_REGISTRY.match_entry(quirked)
+    (entity,) = (
+        metadata
+        for metadata in entry.zha_device_factory.quirk_definition.entity_metadata
+        if getattr(metadata, "attribute_name", None) == "frost_lock"
+    )
+    # On means unlocked for the LOCK device class.
+    assert entity.device_class is BinarySensorDeviceClass.LOCK
+    assert entity.attribute_converter(tuya_cluster.get("frost_lock")) is not active
 
 
 async def test_command_psbzs(zigpy_device_from_v2_quirk):

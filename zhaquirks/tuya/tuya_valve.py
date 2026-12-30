@@ -166,12 +166,24 @@ class ParksideTuyaValveManufCluster(TuyaMCUCluster):
         fallback_name="Time left",
     )
     .tuya_battery(dp_id=11, battery_type=BatterySize.AA, battery_qty=4)
-    .tuya_switch(
+    # DP 108 is True while the frost guard is active and blocks irrigation. It can only
+    # be cleared (DP 109), not set. The LOCK device class is on when unlocked, so the
+    # entity inverts it. The attribute keeps the device's own value.
+    .tuya_dp_attribute(
         dp_id=108,
         attribute_name="frost_lock",
+        type=t.Bool,
+        access=foundation.ZCLAttributeAccess.Read
+        | foundation.ZCLAttributeAccess.Report,
+    )
+    .binary_sensor(
+        attribute_name="frost_lock",
+        cluster_id=TUYA_CLUSTER_ID,
         entity_type=EntityType.STANDARD,
-        on_value=0,  # Invert
-        off_value=1,
+        device_class=BinarySensorDeviceClass.LOCK,
+        attribute_converter=lambda x: not x,
+        # Reuse the unique ID of ZHA's own frost lock entity ("{ieee}-1-61184-frost_lock")
+        unique_id_suffix=f"{TUYA_CLUSTER_ID}-frost_lock",
         translation_key="frost_lock",
         fallback_name="Frost lock",
     )
