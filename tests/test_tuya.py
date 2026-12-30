@@ -25,8 +25,10 @@ from zigpy.zcl.clusters.hvac import Thermostat
 from zigpy.zcl.clusters.measurement import TemperatureMeasurement
 from zigpy.zcl.clusters.security import IasZone, ZoneStatus
 from zigpy.zcl.foundation import ZCLAttributeDef
+from zigpy.zdo.types import LogicalType, NodeDescriptor
 
-from tests.common import ButtonEventRecorder, ClusterListener, wait_for_zigpy_tasks
+from tests.common import ClusterListener, wait_for_zigpy_tasks
+from tests.zha_helpers import zha_gateway
 import zhaquirks
 from zhaquirks import LevelControlWithMoveDirection
 from zhaquirks.builder.metadata import EntityFilter
@@ -1677,27 +1679,27 @@ async def test_thermostat_turn_on_with_temperature(
     """Test that a thermostat that is off can be turned on with a temperature."""
 
     device = zigpy_device_from_quirk(quirk)
+    device.node_desc = NodeDescriptor(logical_type=LogicalType.EndDevice)
     thermostat = device.endpoints[1].thermostat
     thermostat.update_attribute("system_mode", Thermostat.SystemMode.Off)
 
-    zha_device = (await ButtonEventRecorder.create(device)).zha_device
-    (climate,) = (
-        entity
-        for entity in zha_device.platform_entities.values()
-        if entity.PLATFORM == Platform.CLIMATE
-    )
-    assert climate.hvac_mode == HVACMode.OFF
+    async with zha_gateway() as gateway:
+        await gateway.async_device_initialized(device)
+        climate = gateway.get_device(device.ieee).get_platform_entity(
+            Platform.CLIMATE, unique_id=f"{device.ieee}-1"
+        )
+        assert climate.hvac_mode == HVACMode.OFF
 
-    with mock.patch.object(device.endpoints[1], "request") as request:
-        await climate.async_set_temperature(temperature=21, hvac_mode=HVACMode.HEAT)
+        with mock.patch.object(device.endpoints[1], "request") as request:
+            await climate.async_set_temperature(temperature=21, hvac_mode=HVACMode.HEAT)
 
-    written = [
-        int.from_bytes(call.kwargs["data"][5:7], "little")
-        for call in request.mock_calls
-    ]
-    assert len(written) == 2
-    assert written[1] == setpoint_dp
-    assert climate.hvac_mode == HVACMode.HEAT
+        written = [
+            int.from_bytes(call.kwargs["data"][5:7], "little")
+            for call in request.mock_calls
+        ]
+        assert len(written) == 2
+        assert written[1] == setpoint_dp
+        assert climate.hvac_mode == HVACMode.HEAT
 
 
 async def test_thermostat_constant_mode_not_cached(zigpy_device_from_quirk):
