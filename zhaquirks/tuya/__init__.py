@@ -775,6 +775,7 @@ class TuyaThermostatCluster(LocalDataCluster, Thermostat):
             return [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
 
         manufacturer_attrs = {}
+        system_mode = None
         for record in records:
             attr_name = self.attributes[record.attrid].name
             new_attrs = self.map_attribute(attr_name, record.value.value)
@@ -792,6 +793,12 @@ class TuyaThermostatCluster(LocalDataCluster, Thermostat):
             )
 
             manufacturer_attrs.update(new_attrs)
+            if (
+                new_attrs
+                and attr_name == "system_mode"
+                and record.attrid not in self._CONSTANT_ATTRIBUTES
+            ):
+                system_mode = record.value.value
 
         if not manufacturer_attrs:
             return [
@@ -806,6 +813,13 @@ class TuyaThermostatCluster(LocalDataCluster, Thermostat):
         await self.endpoint.tuya_manufacturer.write_attributes(
             manufacturer_attrs, **kwargs
         )
+
+        # Don't wait for the device to report the new mode. ZHA checks it right after
+        # setting it, to decide whether a temperature can be set as well.
+        if system_mode is not None:
+            self._update_attribute(
+                self.attributes_by_name["system_mode"].id, system_mode
+            )
 
         return [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
 

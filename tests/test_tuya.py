@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 import time_machine
+from zha.application import Platform
+from zha.application.platforms.climate.const import HVACMode
 from zha.quirks import DEVICE_REGISTRY, QUIRK_REGISTRY_ENTRY_ATTR
 from zigpy.device import Device
 from zigpy.profiles import zha
@@ -23,8 +25,10 @@ from zigpy.zcl.clusters.hvac import Thermostat
 from zigpy.zcl.clusters.measurement import TemperatureMeasurement
 from zigpy.zcl.clusters.security import IasZone, ZoneStatus
 from zigpy.zcl.foundation import ZCLAttributeDef
+from zigpy.zdo.types import LogicalType, NodeDescriptor
 
 from tests.common import ClusterListener, wait_for_zigpy_tasks
+from tests.zha_helpers import zha_gateway
 import zhaquirks
 from zhaquirks import LevelControlWithMoveDirection
 from zhaquirks.builder.metadata import EntityFilter
@@ -1661,6 +1665,58 @@ async def test_moes(zigpy_device_from_quirk, quirk):
             retry_delay=None,
             aps_encryption=False,
         )
+
+
+@pytest.mark.parametrize(
+    ("quirk", "setpoint_dp"),
+    [
+        (zhaquirks.tuya.ts0601_electric_heating.MoesBHT, 0x0210),
+        (zhaquirks.tuya.ts0601_haozee.HY08WE, 0x027E),
+        (zhaquirks.tuya.ts0601_trv.SiterwellGS361_Type1, 0x0202),
+        (zhaquirks.tuya.ts0601_trv.ZonnsmartTV01_ZG, 0x0210),
+    ],
+)
+async def test_thermostat_turn_on_with_temperature(
+    zigpy_device_from_quirk, quirk, setpoint_dp
+):
+    """Test that a thermostat that is off can be turned on with a temperature."""
+
+    device = zigpy_device_from_quirk(quirk)
+    device.node_desc = NodeDescriptor(logical_type=LogicalType.EndDevice)
+    thermostat = device.endpoints[1].thermostat
+    thermostat.update_attribute("system_mode", Thermostat.SystemMode.Off)
+
+    async with zha_gateway() as gateway:
+        await gateway.async_device_initialized(device)
+        climate = gateway.get_device(device.ieee).get_platform_entity(
+            Platform.CLIMATE, unique_id=f"{device.ieee}-1"
+        )
+        assert climate.hvac_mode == HVACMode.OFF
+
+        with mock.patch.object(device.endpoints[1], "request") as request:
+            await climate.async_set_temperature(temperature=21, hvac_mode=HVACMode.HEAT)
+
+        written = [
+            int.from_bytes(call.kwargs["data"][5:7], "little")
+            for call in request.mock_calls
+        ]
+        assert len(written) == 2
+        assert written[1] == setpoint_dp
+        assert climate.hvac_mode == HVACMode.HEAT
+
+
+async def test_thermostat_constant_mode_not_cached(zigpy_device_from_quirk):
+    """Test that writing the constant mode of the Moes HY368 doesn't update it."""
+
+    device = zigpy_device_from_quirk(zhaquirks.tuya.ts0601_trv.MoesHY368_Type1)
+    thermostat = device.endpoints[1].thermostat
+    listener = ClusterListener(thermostat)
+
+    with mock.patch.object(device.endpoints[1], "request"):
+        await thermostat.write_attributes({"system_mode": Thermostat.SystemMode.Off})
+
+    assert listener.attribute_updates == []
+    assert thermostat.get("system_mode") == Thermostat.SystemMode.Heat
 
 
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_electric_heating.MoesBHT,))
