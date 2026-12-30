@@ -187,6 +187,7 @@ class TuyaSingleSwitchDimmerGPWithED00(TuyaDimmerSwitch):
     signature = {
         MODELS_INFO: [
             ("_TZE284_m1cvyneb", "TS0601"),  # BSEED
+            ("_TZE284_nqqylykc", "TS0601"),  # Avatto ZDMS16-1
         ],
         ENDPOINTS: {
             # <SimpleDescriptor endpoint=1 profile=260 device_type=0x0100
@@ -296,6 +297,7 @@ _add_channels(
 _add_channels(
     QuirkBuilder("_TZE200_vm1gyrso", "TS0601")
     .applies_to("_TZE204_1v1dxkck", "TS0601")
+    .applies_to("_TZE28C1000000_8jwv5lbl", "TS0601")  # Zemismart ZMD-208-3
     .replaces_endpoint(1, device_type=zha.DeviceType.ON_OFF_LIGHT)
     .adds_endpoint(2, device_type=zha.DeviceType.ON_OFF_LIGHT)
     .adds_endpoint(3, device_type=zha.DeviceType.ON_OFF_LIGHT)

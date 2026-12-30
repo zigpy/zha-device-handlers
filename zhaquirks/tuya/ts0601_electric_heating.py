@@ -71,6 +71,9 @@ class MoesBHTManufCluster(TuyaManufClusterAttributes):
                 value * 100,  # degree to centidegree
             )
         elif attrid == MOESBHT_TEMPERATURE_ATTR:
+            # Negative temperatures are 16 bit two's complement in the 32 bit value
+            if value & 0x8000:
+                value -= 0x10000
             self.endpoint.device.thermostat_bus.listener_event(
                 "temperature_change",
                 "local_temperature",
