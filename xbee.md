@@ -99,7 +99,7 @@ automation:
 Like with UART, you can send remote AT commands with `zha.issue_zigbee_cluster_command` service.
 If the command is unsuccessful, you will get an exception in the logs. If it is successful, the response will be available as `zha_event` event.
 
-You can check the AT-to-Command_ID mapping in Device info screen. Click on `Manage clusters`, then select XBeeRemoteATRequest cluster, and you would find the mapping in the `Cluster Commands` dropdown list.
+The command ID of an AT command is its `compat_zcl_command_id` in `zhaquirks/xbee/at_commands.py`.
 
 Here is an example for the temperature sensor of an XBee Pro, you can get its value with TP command:
 ```

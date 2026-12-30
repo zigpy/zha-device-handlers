@@ -1,0 +1,1047 @@
+{
+  "version": 3,
+  "ieee": "ab:cd:ef:12:e9:3f:91:6d",
+  "nwk": "0x6ADB",
+  "manufacturer": "Digi",
+  "model": "XBee3",
+  "friendly_manufacturer": "Digi",
+  "friendly_model": "XBee3",
+  "name": "Digi XBee3",
+  "quirk_applied": true,
+  "quirk_class": "zhaquirks.xbee.xbee3_io:XBee3Sensor",
+  "exposes_features": [],
+  "manufacturer_code": 4126,
+  "power_source": "Mains",
+  "lqi": 255,
+  "rssi": -63,
+  "last_seen": "2025-08-15T21:07:49.512697+00:00",
+  "available": true,
+  "device_type": "Router",
+  "active_coordinator": false,
+  "node_descriptor": {
+    "logical_type": "Router",
+    "complex_descriptor_available": false,
+    "user_descriptor_available": false,
+    "reserved": 0,
+    "aps_flags": 0,
+    "frequency_band": 8,
+    "mac_capability_flags": 142,
+    "manufacturer_code": 4126,
+    "maximum_buffer_size": 82,
+    "maximum_incoming_transfer_size": 255,
+    "server_mask": 11264,
+    "maximum_outgoing_transfer_size": 255,
+    "descriptor_capability_field": 0
+  },
+  "endpoints": {
+    "208": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "LEVEL_CONTROL_SWITCH",
+        "id": 1
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x000c",
+          "endpoint_attribute": "analog_input",
+          "attributes": []
+        }
+      ],
+      "out_clusters": []
+    },
+    "209": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "LEVEL_CONTROL_SWITCH",
+        "id": 1
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": [
+            {
+              "id": "0x0000",
+              "name": "on_off",
+              "zcl_type": "bool",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "cluster_id": "0x000c",
+          "endpoint_attribute": "analog_input",
+          "attributes": []
+        }
+      ],
+      "out_clusters": []
+    },
+    "210": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "LEVEL_CONTROL_SWITCH",
+        "id": 1
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": [
+            {
+              "id": "0x0000",
+              "name": "on_off",
+              "zcl_type": "bool",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "cluster_id": "0x000c",
+          "endpoint_attribute": "analog_input",
+          "attributes": []
+        }
+      ],
+      "out_clusters": []
+    },
+    "211": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "LEVEL_CONTROL_SWITCH",
+        "id": 1
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": [
+            {
+              "id": "0x0000",
+              "name": "on_off",
+              "zcl_type": "bool",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "cluster_id": "0x000c",
+          "endpoint_attribute": "analog_input",
+          "attributes": []
+        }
+      ],
+      "out_clusters": []
+    },
+    "212": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "LEVEL_CONTROL_SWITCH",
+        "id": 1
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": []
+        }
+      ],
+      "out_clusters": []
+    },
+    "213": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "LEVEL_CONTROL_SWITCH",
+        "id": 1
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": []
+        }
+      ],
+      "out_clusters": []
+    },
+    "214": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "LEVEL_CONTROL_SWITCH",
+        "id": 1
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": []
+        }
+      ],
+      "out_clusters": []
+    },
+    "215": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "LEVEL_CONTROL_SWITCH",
+        "id": 1
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x000c",
+          "endpoint_attribute": "analog_input",
+          "attributes": []
+        }
+      ],
+      "out_clusters": []
+    },
+    "216": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "LEVEL_CONTROL_SWITCH",
+        "id": 1
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": []
+        }
+      ],
+      "out_clusters": []
+    },
+    "217": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "LEVEL_CONTROL_SWITCH",
+        "id": 1
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": []
+        }
+      ],
+      "out_clusters": []
+    },
+    "218": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "LEVEL_CONTROL_SWITCH",
+        "id": 1
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x000d",
+          "endpoint_attribute": "analog_output",
+          "attributes": [
+            {
+              "id": "0x0041",
+              "name": "max_present_value",
+              "zcl_type": "single",
+              "value": 1023.0
+            },
+            {
+              "id": "0x0045",
+              "name": "min_present_value",
+              "zcl_type": "single",
+              "value": 0.0
+            },
+            {
+              "id": "0x0051",
+              "name": "out_of_service",
+              "zcl_type": "bool",
+              "value": 0
+            },
+            {
+              "id": "0x006a",
+              "name": "resolution",
+              "zcl_type": "single",
+              "value": 1.0
+            },
+            {
+              "id": "0x006f",
+              "name": "status_flags",
+              "zcl_type": "map8",
+              "value": 0
+            }
+          ]
+        }
+      ],
+      "out_clusters": []
+    },
+    "219": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "LEVEL_CONTROL_SWITCH",
+        "id": 1
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x000d",
+          "endpoint_attribute": "analog_output",
+          "attributes": [
+            {
+              "id": "0x0041",
+              "name": "max_present_value",
+              "zcl_type": "single",
+              "value": 1023.0
+            },
+            {
+              "id": "0x0045",
+              "name": "min_present_value",
+              "zcl_type": "single",
+              "value": 0.0
+            },
+            {
+              "id": "0x0051",
+              "name": "out_of_service",
+              "zcl_type": "bool",
+              "value": 0
+            },
+            {
+              "id": "0x006a",
+              "name": "resolution",
+              "zcl_type": "single",
+              "value": 1.0
+            },
+            {
+              "id": "0x006f",
+              "name": "status_flags",
+              "zcl_type": "map8",
+              "value": 0
+            }
+          ]
+        }
+      ],
+      "out_clusters": []
+    },
+    "220": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "LEVEL_CONTROL_SWITCH",
+        "id": 1
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": []
+        }
+      ],
+      "out_clusters": []
+    },
+    "221": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "LEVEL_CONTROL_SWITCH",
+        "id": 1
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": []
+        }
+      ],
+      "out_clusters": []
+    },
+    "222": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "LEVEL_CONTROL_SWITCH",
+        "id": 1
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0006",
+          "endpoint_attribute": "on_off",
+          "attributes": []
+        }
+      ],
+      "out_clusters": []
+    },
+    "230": {
+      "profile_id": 49413,
+      "device_type": {
+        "name": "unknown",
+        "id": 1
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x00a1",
+          "endpoint_attribute": null,
+          "attributes": []
+        }
+      ],
+      "out_clusters": [
+        {
+          "cluster_id": "0x0021",
+          "endpoint_attribute": null,
+          "attributes": []
+        }
+      ]
+    },
+    "232": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "LEVEL_CONTROL_SWITCH",
+        "id": 1
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0000",
+          "endpoint_attribute": "basic",
+          "attributes": [
+            {
+              "id": "0x0007",
+              "name": "power_source",
+              "zcl_type": "enum8",
+              "value": 0
+            },
+            {
+              "id": "0x0000",
+              "name": "zcl_version",
+              "zcl_type": "uint8",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "cluster_id": "0x0011",
+          "endpoint_attribute": "xbee_serial_data",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0092",
+          "endpoint_attribute": "binary_input",
+          "attributes": []
+        }
+      ],
+      "out_clusters": [
+        {
+          "cluster_id": "0x0008",
+          "endpoint_attribute": "level",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0011",
+          "endpoint_attribute": "xbee_serial_data",
+          "attributes": []
+        }
+      ]
+    }
+  },
+  "original_signature": {
+    "manufacturer": "Digi",
+    "model": "XBee3",
+    "node_desc": {
+      "logical_type": 1,
+      "complex_descriptor_available": 0,
+      "user_descriptor_available": 0,
+      "reserved": 0,
+      "aps_flags": 0,
+      "frequency_band": 8,
+      "mac_capability_flags": 142,
+      "manufacturer_code": 4126,
+      "maximum_buffer_size": 82,
+      "maximum_incoming_transfer_size": 255,
+      "server_mask": 11264,
+      "maximum_outgoing_transfer_size": 255,
+      "descriptor_capability_field": 0
+    },
+    "endpoints": {
+      "232": {
+        "profile_id": "0xc105",
+        "device_type": "0x0001",
+        "input_clusters": [],
+        "output_clusters": []
+      },
+      "230": {
+        "profile_id": "0xc105",
+        "device_type": "0x0001",
+        "input_clusters": [],
+        "output_clusters": []
+      }
+    }
+  },
+  "zha_lib_entities": {
+    "number": [
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-218-13",
+        "migrate_unique_ids": [],
+        "platform": "number",
+        "class_name": "AnalogOutputNumber",
+        "translation_key": null,
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 218,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": null,
+        "mode": "auto",
+        "native_max_value": 1023.0,
+        "native_min_value": 0.0,
+        "native_step": 1.0,
+        "native_unit_of_measurement": null
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-219-13",
+        "migrate_unique_ids": [],
+        "platform": "number",
+        "class_name": "AnalogOutputNumber",
+        "translation_key": null,
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 219,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": null,
+        "mode": "auto",
+        "native_max_value": 1023.0,
+        "native_min_value": 0.0,
+        "native_step": 1.0,
+        "native_unit_of_measurement": null
+      }
+    ],
+    "sensor": [
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-208-12",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "DigiAnalogInput",
+        "translation_key": "analog_input",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 208,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": null,
+        "suggested_display_precision": null,
+        "unit": null
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-209-12",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "DigiAnalogInput",
+        "translation_key": "analog_input",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 209,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": null,
+        "suggested_display_precision": null,
+        "unit": null
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-210-12",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "DigiAnalogInput",
+        "translation_key": "analog_input",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 210,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": null,
+        "suggested_display_precision": null,
+        "unit": null
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-211-12",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "DigiAnalogInput",
+        "translation_key": "analog_input",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 211,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": null,
+        "suggested_display_precision": null,
+        "unit": null
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-215-12",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "DigiAnalogInput",
+        "translation_key": "analog_input",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 215,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": null,
+        "suggested_display_precision": null,
+        "unit": null
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-232-0-lqi",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "LQISensor",
+        "translation_key": "lqi",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": "measurement",
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": false,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": null,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": 255,
+        "suggested_display_precision": null,
+        "unit": null
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-232-0-rssi",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "RSSISensor",
+        "translation_key": "rssi",
+        "translation_placeholders": null,
+        "device_class": "signal_strength",
+        "state_class": "measurement",
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": false,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": null,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": -63,
+        "suggested_display_precision": null,
+        "unit": "dBm"
+      }
+    ],
+    "switch": [
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-208-6",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "Switch",
+        "translation_key": "switch",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 208,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": false
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-209-6",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "Switch",
+        "translation_key": "switch",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 209,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": 1
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-210-6",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "Switch",
+        "translation_key": "switch",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 210,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": 0
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-211-6",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "Switch",
+        "translation_key": "switch",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 211,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": 1
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-212-6",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "Switch",
+        "translation_key": "switch",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 212,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": false
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-213-6",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "Switch",
+        "translation_key": "switch",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 213,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": false
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-214-6",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "Switch",
+        "translation_key": "switch",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 214,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": false
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-215-6",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "Switch",
+        "translation_key": "switch",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 215,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": false
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-216-6",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "Switch",
+        "translation_key": "switch",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 216,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": false
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-217-6",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "Switch",
+        "translation_key": "switch",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 217,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": false
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-218-6",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "Switch",
+        "translation_key": "switch",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 218,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": false
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-219-6",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "Switch",
+        "translation_key": "switch",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 219,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": false
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-220-6",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "Switch",
+        "translation_key": "switch",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 220,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": false
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-221-6",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "Switch",
+        "translation_key": "switch",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 221,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": false
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "ab:cd:ef:12:e9:3f:91:6d-222-6",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "Switch",
+        "translation_key": "switch",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "ab:cd:ef:12:e9:3f:91:6d",
+        "endpoint_id": 222,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": false
+      }
+    ]
+  },
+  "child_devices": [],
+  "neighbors": [],
+  "routes": []
+}
