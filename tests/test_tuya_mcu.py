@@ -2,13 +2,14 @@
 
 import asyncio
 import datetime
+import logging
 from unittest import mock
 from zoneinfo import ZoneInfo
 
 import pytest
 import time_machine
 from zha.quirks import DeviceRegistry
-from zigpy.zcl import foundation
+from zigpy.zcl import ClusterType, foundation
 from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
 from zigpy.zdo.types import NodeDescriptor
 
@@ -29,6 +30,7 @@ from zhaquirks.tuya.mcu import (
     TuyaAttributesCluster,
     TuyaClusterData,
     TuyaMCUCluster,
+    TuyaOnOffManufCluster,
 )
 
 zhaquirks.setup()
@@ -469,3 +471,167 @@ async def test_from_cluster_data_multi_dp_cross_endpoint(device_mock):
     assert result[0].datapoints[0].dp == 1
     # combine_power_and_current(7, 42) = 7 * 1000 + 42 = 7042
     assert result[0].datapoints[0].data.payload == 7042
+
+
+def _on_off_switch(zigpy_device_from_v2_quirk):
+    """Return a two-gang TS0601 switch and its MCU cluster, recording sent commands.
+
+    While `mcu.stuck` is set, a sent command waits, as one the coordinator retries.
+    """
+    switch = zigpy_device_from_v2_quirk(
+        "_TZE200_nkjintbl",
+        "TS0601",
+        cluster_ids={1: {TuyaOnOffManufCluster.cluster_id: ClusterType.Server}},
+    )
+    mcu = switch.endpoints[1].tuya_manufacturer
+    mcu.sent, mcu.cancelled, mcu.stuck = [], [], False
+
+    async def command(command_id, tuya_command, **kwargs):
+        datapoint = tuya_command.datapoints[0]
+        sent = (datapoint.dp, int(datapoint.data.payload))
+        mcu.sent.append(sent)
+        if mcu.stuck:
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                mcu.cancelled.append(sent)
+                raise
+
+    mcu.command = command
+    return switch, mcu
+
+
+def _on_off_report(mcu, dp: int, value: int) -> None:
+    """Handle the switch's report of the on/off state of a gang."""
+    hdr, args = mcu.deserialize(bytes([0x09, 0x55, 0x02, 0, 1, dp, 1, 0, 1, value]))
+    mcu.handle_message(hdr, args)
+
+
+async def _switch(switch, value: int, gang: int = 1) -> None:
+    await switch.endpoints[gang].on_off.command(value)
+    await asyncio.sleep(0)
+
+
+def _state(switch, gang: int = 1):
+    return switch.endpoints[gang].on_off.get("on_off")
+
+
+@pytest.fixture
+def short_settle_time():
+    """Hold back reports for 0.1 s instead of 11 s."""
+    with mock.patch.object(TuyaOnOffManufCluster, "ON_OFF_SETTLE_TIME", 0.1):
+        yield
+
+
+async def test_on_off_command_cancels_older_one(zigpy_device_from_v2_quirk, caplog):
+    """Test a new on/off command cancels the older one of the same gang only."""
+    switch, mcu = _on_off_switch(zigpy_device_from_v2_quirk)
+    mcu.stuck = True
+
+    await _switch(switch, 1, gang=2)
+    await _switch(switch, 1)
+    await _switch(switch, 0)
+    await asyncio.sleep(0.01)
+
+    assert mcu.sent == [(2, 1), (1, 1), (1, 0)]
+    assert mcu.cancelled == [(1, 1)]
+    assert _state(switch) == 0
+    assert _state(switch, gang=2) == 1
+    # Cancelling is expected, so it isn't logged as an error
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+async def test_on_off_late_answers_ignored(zigpy_device_from_v2_quirk):
+    """Test late answers to replaced commands don't flip the gang back."""
+    switch, mcu = _on_off_switch(zigpy_device_from_v2_quirk)
+    for value in (1, 0, 1):
+        await _switch(switch, value)
+
+    states = []
+    for value in (1, 0, 1):
+        _on_off_report(mcu, 1, value)
+        states.append(_state(switch))
+    assert states == [1, 1, 1]
+
+    # With every command answered, a press on the wall switch is applied at once
+    _on_off_report(mcu, 1, 0)
+    assert _state(switch) == 0
+
+
+async def test_on_off_commands_never_sent_not_awaited(zigpy_device_from_v2_quirk):
+    """Test commands replaced before they were sent don't hold back the answer."""
+    switch, mcu = _on_off_switch(zigpy_device_from_v2_quirk)
+    on_off = switch.endpoints[1].on_off
+    await asyncio.gather(*(on_off.command(value) for value in (1, 0, 1)))
+    await asyncio.sleep(0.01)
+    assert mcu.sent == [(1, 1)]
+
+    _on_off_report(mcu, 1, 1)
+    assert _state(switch) == 1
+    # A press on the wall switch right after is applied at once
+    _on_off_report(mcu, 1, 0)
+    assert _state(switch) == 0
+
+
+async def test_on_off_same_command_again_not_awaited(zigpy_device_from_v2_quirk):
+    """Test a command replaced by the same command doesn't hold back the answer."""
+    switch, mcu = _on_off_switch(zigpy_device_from_v2_quirk)
+    mcu.stuck = True
+    await _switch(switch, 1)
+    await _switch(switch, 1)
+    await asyncio.sleep(0.01)
+    assert mcu.cancelled == [(1, 1)]
+
+    _on_off_report(mcu, 1, 1)
+    _on_off_report(mcu, 1, 0)
+    assert _state(switch) == 0
+
+
+async def test_on_off_held_back_report_applied(
+    zigpy_device_from_v2_quirk, short_settle_time
+):
+    """Test a held back report is applied when no newer answer arrives."""
+    switch, mcu = _on_off_switch(zigpy_device_from_v2_quirk)
+    await _switch(switch, 1)
+    await _switch(switch, 0)
+
+    # The "off" command never reached the switch
+    _on_off_report(mcu, 1, 1)
+    assert _state(switch) == 0
+    await asyncio.sleep(0.15)
+    assert _state(switch) == 1
+
+
+async def test_on_off_new_command_stops_held_back_report(
+    zigpy_device_from_v2_quirk, short_settle_time
+):
+    """Test a new command drops a report that is held back."""
+    switch, mcu = _on_off_switch(zigpy_device_from_v2_quirk)
+    await _switch(switch, 1)
+    await _switch(switch, 0)
+    _on_off_report(mcu, 1, 1)
+    await _switch(switch, 0)
+    await asyncio.sleep(0.15)
+    assert _state(switch) == 0
+
+
+async def test_on_off_unanswered_commands_expire(zigpy_device_from_v2_quirk):
+    """Test a report long after a command is applied at once."""
+    switch, mcu = _on_off_switch(zigpy_device_from_v2_quirk)
+    await _switch(switch, 0)
+    with mock.patch.object(TuyaOnOffManufCluster, "ON_OFF_ANSWER_WINDOW", 0):
+        _on_off_report(mcu, 1, 1)
+    assert _state(switch) == 1
+
+
+async def test_on_off_undelivered_command_quiet(zigpy_device_from_v2_quirk, caplog):
+    """Test an on/off command that isn't confirmed logs no error."""
+    switch, mcu = _on_off_switch(zigpy_device_from_v2_quirk)
+
+    async def command(*args, **kwargs):
+        raise TimeoutError
+
+    mcu.command = command
+    await _switch(switch, 1)
+    await asyncio.sleep(0.01)
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
