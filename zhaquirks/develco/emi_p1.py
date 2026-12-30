@@ -11,15 +11,19 @@ from zhaquirks.builder import QuirkBuilder
 
 (
     QuirkBuilder("frient A/S", "EMIZB-151")
+    # The suffixes include the cluster ID (1794) to match the unique IDs ZHA gives these
+    # sensors when it creates them itself.
     .adds_entity(
         Tier1SmartEnergySummation,
         endpoint_id=2,
         cluster_id=Metering.cluster_id,
+        unique_id_suffix="1794-tier1_summation_delivered",
     )
     .adds_entity(
         Tier2SmartEnergySummation,
         endpoint_id=2,
         cluster_id=Metering.cluster_id,
+        unique_id_suffix="1794-tier2_summation_delivered",
     )
     # These endpoints are duplicates and completely broken: each one is a "mirror" of
     # endpoint 2 and will set up duplicate attribute reporting for every attribute, the
