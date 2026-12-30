@@ -15,6 +15,7 @@ from zigpy.zcl.clusters.lighting import Color
 from zigpy.zcl.clusters.lightlink import LightLink
 
 from zhaquirks.const import (
+    ARGS,
     CLUSTER_ID,
     COMMAND,
     COMMAND_STEP,
@@ -100,6 +101,7 @@ class SourcingAndCreationSmartButton(CustomDevice):
         (SHORT_PRESS, TURN_ON): {
             CLUSTER_ID: 6,  # OnOff.cluster_id
             ENDPOINT_ID: 1,
+            ARGS: [],  # the button's commands, but not the attribute updates they cause
         },
         (LONG_PRESS, TURN_ON): {
             COMMAND: COMMAND_STEP,

@@ -2,8 +2,9 @@
 
 from typing import Final
 
+from zha.application.platforms import ZclPlatformEntity
 import zigpy.types as t
-from zigpy.zcl.clusters.measurement import RelativeHumidity
+from zigpy.zcl.clusters.measurement import RelativeHumidity, SoilMoisture
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
 from zhaquirks.builder import (
@@ -43,14 +44,30 @@ class ThirdRealitySoilMoistureCluster(CustomCluster):
         )
 
 
+def has_soil_moisture_cluster(entity: ZclPlatformEntity) -> bool:
+    """Return True if the entity's endpoint also has a SoilMoisture cluster."""
+    return SoilMoisture.cluster_id in entity.cluster.endpoint.in_clusters
+
+
 (
     QuirkBuilder("Third Reality, Inc", "3RSM0147Z")
     .applies_to("Third Reality, Inc", "3RSM0347Z")
     .replaces(ThirdRealitySoilMoistureCluster)
+    # The RelativeHumidity cluster reports soil moisture: relabel it. On devices
+    # without a SoilMoisture cluster (e.g. 3RSM0147Z firmware 0x1F), it is the
+    # only soil moisture reading.
     .change_entity_metadata(
         endpoint_id=1,
         cluster_id=RelativeHumidity.cluster_id,
         new_device_class=SensorDeviceClass.MOISTURE,
+    )
+    # Devices that also have a SoilMoisture cluster report the same value twice:
+    # disable the duplicate by default, keeping it for existing installations.
+    .change_entity_metadata(
+        endpoint_id=1,
+        cluster_id=RelativeHumidity.cluster_id,
+        function=has_soil_moisture_cluster,
+        new_entity_registry_enabled_default=False,
     )
     .number(
         attribute_name=ThirdRealitySoilMoistureCluster.AttributeDefs.temperature_offset_celsius.name,

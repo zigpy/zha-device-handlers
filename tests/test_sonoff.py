@@ -1,5 +1,6 @@
 """Tests for Sonoff quirks."""
 
+import asyncio
 import json
 from unittest import mock
 
@@ -195,6 +196,47 @@ async def test_sonoff_cluster_failed_write_does_not_propagate(
     assert len(local_listener.attribute_updates) == 0
 
 
+async def test_sonoff_cluster_overlapping_writes(zigpy_device_from_v2_quirk):
+    """Test that relays switched at the same time all end up in the device's mask."""
+    device = zigpy_device_from_v2_quirk(
+        manufacturer="SONOFF",
+        model="ZBM5-3C-80/86",
+        cluster_ids={1: {SonoffCluster.cluster_id: ClusterType.Server}, 2: {}, 3: {}},
+    )
+
+    sonoff_cluster = device.endpoints[1].sonoff_cluster
+    local_cluster = device.endpoints[1].sonoff_input_config
+    sonoff_cluster.update_attribute(
+        SonoffCluster.AttributeDefs.detach_relay_mask.id, SonoffDetachedRelayMask.Relay3
+    )
+
+    written_masks = []
+
+    async def write_attributes_raw(attributes, **kwargs):
+        written_masks.append(attributes[0].value.value)
+        await asyncio.sleep(0)  # the response arrives later
+        return [
+            [foundation.WriteAttributesStatusRecord(status=foundation.Status.SUCCESS)]
+        ]
+
+    # Home Assistant runs an action on several entities concurrently
+    with mock.patch.object(
+        sonoff_cluster, "write_attributes_raw", side_effect=write_attributes_raw
+    ):
+        await asyncio.gather(
+            local_cluster.write_attributes({"relay_1_detached": True}),
+            local_cluster.write_attributes({"relay_2_detached": True}),
+            local_cluster.write_attributes({"relay_3_detached": False}),
+        )
+
+    assert written_masks[-1] == (
+        SonoffDetachedRelayMask.Relay1 | SonoffDetachedRelayMask.Relay2
+    )
+    assert local_cluster.get("relay_1_detached")
+    assert local_cluster.get("relay_2_detached")
+    assert not local_cluster.get("relay_3_detached")
+
+
 async def test_sonoff_cluster_apply_custom_configuration(zigpy_device_from_v2_quirk):
     """Test apply_custom_configuration reads mask and populates local relay states."""
     device = zigpy_device_from_v2_quirk(
@@ -287,6 +329,25 @@ async def test_snzb01m_non_button_attribute_update(zigpy_device_from_v2_quirk):
 
     cluster.update_attribute(0x0001, 1)
     assert listener.zha_send_event.call_count == 0
+
+
+@pytest.mark.parametrize("model", ["ZBM5-1C-80/86", "ZBM5-1C-120"])
+async def test_zbm5_1c_registration(zigpy_device_from_v2_quirk, model):
+    """Test the 1-gang ZBM5 quirk applies to both models."""
+    device = zigpy_device_from_v2_quirk(
+        "SONOFF",
+        model,
+        cluster_ids={
+            1: {
+                SonoffCluster.cluster_id: ClusterType.Server,
+                OnOff.cluster_id: ClusterType.Server,
+            }
+        },
+    )
+
+    assert isinstance(device.endpoints[1].sonoff_cluster, SonoffCluster)
+    assert isinstance(device.endpoints[1].sonoff_input_config, SonoffInputConfigCluster)
+    assert OnOff.cluster_id in device.endpoints[1].out_clusters
 
 
 def _snzb06p_fc11_cluster(zigpy_device_from_v2_quirk):
