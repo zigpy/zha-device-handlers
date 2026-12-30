@@ -62,7 +62,7 @@ zhaquirks.setup()
         ("_TZE204_e5m9c5hl", "TS0601", ZCL_TUYA_MOTION_V4),
         ("_TZE204_dapwryy7", "TS0601", ZCL_TUYA_MOTION_V6),
         ("_TZE204_uxllnywp", "TS0601", ZCL_TUYA_MOTION_V5),
-        ("_TZE200_gjldowol", "TS0601", ZCL_TUYA_MOTION),
+        ("_TZE200_gjldowol", "TS0601", ZCL_TUYA_MOTION_V7),
         ("_TZE200_2aaelwxk", "TS0225", ZCL_TUYA_MOTION),
         ("_TZE200_crq3r3la", "CK-BL702-MWS-01(7016)", ZCL_TUYA_MOTION),
         ("HOBEIAN", "CK-BL702-MWS-01(7016)", ZCL_TUYA_MOTION),
@@ -174,6 +174,40 @@ async def test_tuya_motion_quirk_enum_illum(
     assert len(illum_listener.attribute_updates) == 1
     assert illum_listener.attribute_updates[0][0] == zcl_illum_id
     assert illum_listener.attribute_updates[0][1] == exp_value
+
+
+@pytest.mark.parametrize(
+    "raw,exp_value",
+    [
+        (0, 0),
+        (9, 0),  # 0.9 lx, below the 1 lx minimum of the ZCL attribute
+        (10, 1),  # 1 lx
+        (194, 12879),  # 19.4 lx
+        (4200, 26233),  # 420 lx
+    ],
+)
+async def test_tuya_motion_quirk_illum_tenths(
+    zigpy_device_from_v2_quirk, raw, exp_value
+):
+    """Test the MTG075-ZB-RL family, which reports illuminance in 0.1 lx."""
+    quirked_device = zigpy_device_from_v2_quirk("_TZE204_clrdrnya", "TS0601")
+    ep = quirked_device.endpoints[1]
+
+    illum_listener = ClusterListener(ep.illuminance)
+
+    # DP 104, value
+    hdr, data = ep.tuya_manufacturer.deserialize(
+        b"\tL\x01\x00\x05\x68\x02\x00\x04" + raw.to_bytes(4, "big")
+    )
+    status = ep.tuya_manufacturer.handle_get_data(data.data)
+
+    assert status == foundation.Status.SUCCESS
+
+    zcl_illum_id = IlluminanceMeasurement.AttributeDefs.measured_value.id
+
+    assert len(illum_listener.attribute_updates) == 1
+    assert illum_listener.attribute_updates[0][0] == zcl_illum_id
+    assert round(illum_listener.attribute_updates[0][1]) == exp_value
 
 
 @pytest.mark.asyncio
