@@ -266,331 +266,341 @@ class InovelliCluster(CustomCluster):
             return
 
 
+class InovelliSwitchAttributeDefs(InovelliCluster.AttributeDefs):
+    """Attribute definitions all Inovelli switches share."""
+
+    dimming_speed_up_local = ZCLAttributeDef(
+        id=0x0002,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    ramp_rate_off_to_on_local = ZCLAttributeDef(
+        id=0x0004,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    dimming_speed_down_local = ZCLAttributeDef(
+        id=0x0006,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    ramp_rate_on_to_off_local = ZCLAttributeDef(
+        id=0x0008,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    invert_switch = ZCLAttributeDef(
+        id=0x000B,
+        type=t.Bool,
+        is_manufacturer_specific=True,
+    )
+    default_level_local = ZCLAttributeDef(
+        id=0x000D,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    load_level_indicator_timeout = ZCLAttributeDef(
+        id=0x0011,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    switch_type = ZCLAttributeDef(
+        id=0x0016,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    button_delay = ZCLAttributeDef(
+        id=0x0032,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    device_bind_number = ZCLAttributeDef(
+        id=0x0033,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    double_tap_up_enabled = ZCLAttributeDef(
+        id=0x0035,
+        type=t.Bool,
+        is_manufacturer_specific=True,
+    )
+    double_tap_down_enabled = ZCLAttributeDef(
+        id=0x0036,
+        type=t.Bool,
+        is_manufacturer_specific=True,
+    )
+    double_tap_up_level = ZCLAttributeDef(
+        id=0x0037,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    double_tap_down_level = ZCLAttributeDef(
+        id=0x0038,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led1_strip_color_when_on = ZCLAttributeDef(
+        id=0x003C,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led1_strip_color_when_off = ZCLAttributeDef(
+        id=0x003D,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led1_strip_intensity_when_on = ZCLAttributeDef(
+        id=0x003E,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led1_strip_intensity_when_off = ZCLAttributeDef(
+        id=0x003F,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led2_strip_color_when_on = ZCLAttributeDef(
+        id=0x0041,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led2_strip_color_when_off = ZCLAttributeDef(
+        id=0x0042,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led2_strip_intensity_when_on = ZCLAttributeDef(
+        id=0x0043,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led2_strip_intensity_when_off = ZCLAttributeDef(
+        id=0x0044,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led3_strip_color_when_on = ZCLAttributeDef(
+        id=0x0046,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led3_strip_color_when_off = ZCLAttributeDef(
+        id=0x0047,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led3_strip_intensity_when_on = ZCLAttributeDef(
+        id=0x0048,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led3_strip_intensity_when_off = ZCLAttributeDef(
+        id=0x0049,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led4_strip_color_when_on = ZCLAttributeDef(
+        id=0x004B,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led4_strip_color_when_off = ZCLAttributeDef(
+        id=0x004C,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led4_strip_intensity_when_on = ZCLAttributeDef(
+        id=0x004D,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led4_strip_intensity_when_off = ZCLAttributeDef(
+        id=0x004E,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led5_strip_color_when_on = ZCLAttributeDef(
+        id=0x0050,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led5_strip_color_when_off = ZCLAttributeDef(
+        id=0x0051,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led5_strip_intensity_when_on = ZCLAttributeDef(
+        id=0x0052,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led5_strip_intensity_when_off = ZCLAttributeDef(
+        id=0x0053,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led6_strip_color_when_on = ZCLAttributeDef(
+        id=0x0055,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led6_strip_color_when_off = ZCLAttributeDef(
+        id=0x0056,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led6_strip_intensity_when_on = ZCLAttributeDef(
+        id=0x0057,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led6_strip_intensity_when_off = ZCLAttributeDef(
+        id=0x0058,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led7_strip_color_when_on = ZCLAttributeDef(
+        id=0x005A,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led7_strip_color_when_off = ZCLAttributeDef(
+        id=0x005B,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led7_strip_intensity_when_on = ZCLAttributeDef(
+        id=0x005C,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    default_led7_strip_intensity_when_off = ZCLAttributeDef(
+        id=0x005D,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    led_color_when_off = ZCLAttributeDef(
+        id=0x0060,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    led_intensity_when_off = ZCLAttributeDef(
+        id=0x0062,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    fan_single_tap_behavior = ZCLAttributeDef(
+        id=0x0078,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    fan_timer_display = ZCLAttributeDef(
+        id=0x0079,
+        type=t.Bool,
+        is_manufacturer_specific=True,
+    )
+    aux_switch_scenes = ZCLAttributeDef(
+        id=0x007B,
+        type=t.Bool,
+        is_manufacturer_specific=True,
+    )
+    fan_module_binding_control = ZCLAttributeDef(
+        id=0x0082,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    low_for_bound_control = ZCLAttributeDef(
+        id=0x0083,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    medium_for_bound_control = ZCLAttributeDef(
+        id=0x0084,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    high_for_bound_control = ZCLAttributeDef(
+        id=0x0085,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    led_color_for_bound_control = ZCLAttributeDef(
+        id=0x0086,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    local_protection = ZCLAttributeDef(
+        id=0x0100,
+        type=t.Bool,
+        is_manufacturer_specific=True,
+    )
+    on_off_led_mode = ZCLAttributeDef(
+        id=0x0103,
+        type=t.Bool,
+        is_manufacturer_specific=True,
+    )
+    firmware_progress_led = ZCLAttributeDef(
+        id=0x0104,
+        type=t.Bool,
+        is_manufacturer_specific=True,
+    )
+    disable_clear_notifications_double_tap = ZCLAttributeDef(
+        id=0x0106,
+        type=t.Bool,
+        is_manufacturer_specific=True,
+    )
+
+
+class InovelliDimmerAttributeDefs(InovelliSwitchAttributeDefs):
+    """Attribute definitions the switches with a dimmer or relay share."""
+
+    active_power_reports = ZCLAttributeDef(
+        id=0x0012,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    periodic_power_and_energy_reports = ZCLAttributeDef(
+        id=0x0013,
+        type=t.uint16_t,
+        is_manufacturer_specific=True,
+    )
+    active_energy_reports = ZCLAttributeDef(
+        id=0x0014,
+        type=t.uint16_t,
+        is_manufacturer_specific=True,
+    )
+    increased_non_neutral_output = ZCLAttributeDef(
+        id=0x0019,
+        type=t.Bool,
+        is_manufacturer_specific=True,
+    )
+    leading_or_trailing_edge = ZCLAttributeDef(
+        id=0x001A,
+        type=t.uint8_t,
+        is_manufacturer_specific=True,
+    )
+    led_scaling_mode = ZCLAttributeDef(
+        id=0x0064,
+        type=t.Bool,
+        is_manufacturer_specific=True,
+    )
+    binding_off_to_on_sync_level = ZCLAttributeDef(
+        id=0x007D,
+        type=t.Bool,
+        is_manufacturer_specific=True,
+    )
+
+
 class InovelliVZM30SNCluster(InovelliCluster):
     """Inovelli VZM30-SN custom cluster."""
 
     name = "InovelliVZM30SNCluster"
 
-    class AttributeDefs(InovelliCluster.AttributeDefs):
+    class AttributeDefs(InovelliDimmerAttributeDefs):
         """Attribute definitions."""
 
-        dimming_speed_up_local = ZCLAttributeDef(
-            id=0x0002,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        ramp_rate_off_to_on_local = ZCLAttributeDef(
-            id=0x0004,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        dimming_speed_down_local = ZCLAttributeDef(
-            id=0x0006,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        ramp_rate_on_to_off_local = ZCLAttributeDef(
-            id=0x0008,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        invert_switch = ZCLAttributeDef(
-            id=0x000B,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        default_level_local = ZCLAttributeDef(
-            id=0x000D,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        load_level_indicator_timeout = ZCLAttributeDef(
-            id=0x0011,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        active_power_reports = ZCLAttributeDef(
-            id=0x0012,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        periodic_power_and_energy_reports = ZCLAttributeDef(
-            id=0x0013,
-            type=t.uint16_t,
-            is_manufacturer_specific=True,
-        )
-        active_energy_reports = ZCLAttributeDef(
-            id=0x0014,
-            type=t.uint16_t,
-            is_manufacturer_specific=True,
-        )
-        switch_type = ZCLAttributeDef(
-            id=0x0016,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        increased_non_neutral_output = ZCLAttributeDef(
-            id=0x0019,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        leading_or_trailing_edge = ZCLAttributeDef(
-            id=0x001A,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        button_delay = ZCLAttributeDef(
-            id=0x0032,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        device_bind_number = ZCLAttributeDef(
-            id=0x0033,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        double_tap_up_enabled = ZCLAttributeDef(
-            id=0x0035,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        double_tap_down_enabled = ZCLAttributeDef(
-            id=0x0036,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        double_tap_up_level = ZCLAttributeDef(
-            id=0x0037,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        double_tap_down_level = ZCLAttributeDef(
-            id=0x0038,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led1_strip_color_when_on = ZCLAttributeDef(
-            id=0x003C,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led1_strip_color_when_off = ZCLAttributeDef(
-            id=0x003D,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led1_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x003E,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led1_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x003F,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led2_strip_color_when_on = ZCLAttributeDef(
-            id=0x0041,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led2_strip_color_when_off = ZCLAttributeDef(
-            id=0x0042,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led2_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x0043,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led2_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x0044,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led3_strip_color_when_on = ZCLAttributeDef(
-            id=0x0046,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led3_strip_color_when_off = ZCLAttributeDef(
-            id=0x0047,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led3_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x0048,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led3_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x0049,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led4_strip_color_when_on = ZCLAttributeDef(
-            id=0x004B,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led4_strip_color_when_off = ZCLAttributeDef(
-            id=0x004C,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led4_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x004D,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led4_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x004E,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led5_strip_color_when_on = ZCLAttributeDef(
-            id=0x0050,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led5_strip_color_when_off = ZCLAttributeDef(
-            id=0x0051,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led5_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x0052,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led5_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x0053,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led6_strip_color_when_on = ZCLAttributeDef(
-            id=0x0055,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led6_strip_color_when_off = ZCLAttributeDef(
-            id=0x0056,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led6_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x0057,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led6_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x0058,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led7_strip_color_when_on = ZCLAttributeDef(
-            id=0x005A,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led7_strip_color_when_off = ZCLAttributeDef(
-            id=0x005B,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led7_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x005C,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led7_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x005D,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        led_color_when_off = ZCLAttributeDef(
-            id=0x0060,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        led_intensity_when_off = ZCLAttributeDef(
-            id=0x0062,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        led_scaling_mode = ZCLAttributeDef(
-            id=0x0064,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        fan_single_tap_behavior = ZCLAttributeDef(
-            id=0x0078,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        fan_timer_display = ZCLAttributeDef(
-            id=0x0079,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        aux_switch_scenes = ZCLAttributeDef(
-            id=0x007B,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        binding_off_to_on_sync_level = ZCLAttributeDef(
-            id=0x007D,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        fan_module_binding_control = ZCLAttributeDef(
-            id=0x0082,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        low_for_bound_control = ZCLAttributeDef(
-            id=0x0083,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        medium_for_bound_control = ZCLAttributeDef(
-            id=0x0084,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        high_for_bound_control = ZCLAttributeDef(
-            id=0x0085,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        led_color_for_bound_control = ZCLAttributeDef(
-            id=0x0086,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        local_protection = ZCLAttributeDef(
-            id=0x0100,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        on_off_led_mode = ZCLAttributeDef(
-            id=0x0103,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        firmware_progress_led = ZCLAttributeDef(
-            id=0x0104,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
         relay_click_in_on_off_mode = ZCLAttributeDef(
             id=0x0105,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        disable_clear_notifications_double_tap = ZCLAttributeDef(
-            id=0x0106,
             type=t.Bool,
             is_manufacturer_specific=True,
         )
@@ -601,64 +611,9 @@ class InovelliVZM31SNCluster(InovelliCluster):
 
     name = "InovelliVZM31SNCluster"
 
-    class AttributeDefs(InovelliCluster.AttributeDefs):
+    class AttributeDefs(InovelliDimmerAttributeDefs):
         """Attribute definitions."""
 
-        dimming_speed_up_local = ZCLAttributeDef(
-            id=0x0002,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        ramp_rate_off_to_on_local = ZCLAttributeDef(
-            id=0x0004,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        dimming_speed_down_local = ZCLAttributeDef(
-            id=0x0006,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        ramp_rate_on_to_off_local = ZCLAttributeDef(
-            id=0x0008,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        invert_switch = ZCLAttributeDef(
-            id=0x000B,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        default_level_local = ZCLAttributeDef(
-            id=0x000D,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        load_level_indicator_timeout = ZCLAttributeDef(
-            id=0x0011,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        active_power_reports = ZCLAttributeDef(
-            id=0x0012,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        periodic_power_and_energy_reports = ZCLAttributeDef(
-            id=0x0013,
-            type=t.uint16_t,
-            is_manufacturer_specific=True,
-        )
-        active_energy_reports = ZCLAttributeDef(
-            id=0x0014,
-            type=t.uint16_t,
-            is_manufacturer_specific=True,
-        )
-        switch_type = ZCLAttributeDef(
-            id=0x0016,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
         quick_start_time = ZCLAttributeDef(
             id=0x0017,
             type=t.uint8_t,
@@ -669,253 +624,13 @@ class InovelliVZM31SNCluster(InovelliCluster):
             type=t.uint8_t,
             is_manufacturer_specific=True,
         )
-        increased_non_neutral_output = ZCLAttributeDef(
-            id=0x0019,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        leading_or_trailing_edge = ZCLAttributeDef(
-            id=0x001A,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
         dimming_algorithm = ZCLAttributeDef(
             id=0x001B,
             type=t.uint8_t,
             is_manufacturer_specific=True,
         )
-        button_delay = ZCLAttributeDef(
-            id=0x0032,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        device_bind_number = ZCLAttributeDef(
-            id=0x0033,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        double_tap_up_enabled = ZCLAttributeDef(
-            id=0x0035,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        double_tap_down_enabled = ZCLAttributeDef(
-            id=0x0036,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        double_tap_up_level = ZCLAttributeDef(
-            id=0x0037,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        double_tap_down_level = ZCLAttributeDef(
-            id=0x0038,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led1_strip_color_when_on = ZCLAttributeDef(
-            id=0x003C,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led1_strip_color_when_off = ZCLAttributeDef(
-            id=0x003D,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led1_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x003E,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led1_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x003F,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led2_strip_color_when_on = ZCLAttributeDef(
-            id=0x0041,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led2_strip_color_when_off = ZCLAttributeDef(
-            id=0x0042,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led2_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x0043,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led2_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x0044,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led3_strip_color_when_on = ZCLAttributeDef(
-            id=0x0046,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led3_strip_color_when_off = ZCLAttributeDef(
-            id=0x0047,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led3_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x0048,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led3_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x0049,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led4_strip_color_when_on = ZCLAttributeDef(
-            id=0x004B,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led4_strip_color_when_off = ZCLAttributeDef(
-            id=0x004C,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led4_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x004D,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led4_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x004E,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led5_strip_color_when_on = ZCLAttributeDef(
-            id=0x0050,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led5_strip_color_when_off = ZCLAttributeDef(
-            id=0x0051,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led5_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x0052,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led5_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x0053,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led6_strip_color_when_on = ZCLAttributeDef(
-            id=0x0055,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led6_strip_color_when_off = ZCLAttributeDef(
-            id=0x0056,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led6_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x0057,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led6_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x0058,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led7_strip_color_when_on = ZCLAttributeDef(
-            id=0x005A,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led7_strip_color_when_off = ZCLAttributeDef(
-            id=0x005B,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led7_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x005C,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led7_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x005D,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        led_color_when_off = ZCLAttributeDef(
-            id=0x0060,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        led_intensity_when_off = ZCLAttributeDef(
-            id=0x0062,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        led_scaling_mode = ZCLAttributeDef(
-            id=0x0064,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        fan_single_tap_behavior = ZCLAttributeDef(
-            id=0x0078,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        fan_timer_display = ZCLAttributeDef(
-            id=0x0079,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        aux_switch_scenes = ZCLAttributeDef(
-            id=0x007B,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
         aux_detection_level = ZCLAttributeDef(
             id=0x007C,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        binding_off_to_on_sync_level = ZCLAttributeDef(
-            id=0x007D,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        fan_module_binding_control = ZCLAttributeDef(
-            id=0x0082,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        low_for_bound_control = ZCLAttributeDef(
-            id=0x0083,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        medium_for_bound_control = ZCLAttributeDef(
-            id=0x0084,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        high_for_bound_control = ZCLAttributeDef(
-            id=0x0085,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        led_color_for_bound_control = ZCLAttributeDef(
-            id=0x0086,
             type=t.uint8_t,
             is_manufacturer_specific=True,
         )
@@ -924,28 +639,8 @@ class InovelliVZM31SNCluster(InovelliCluster):
             type=t.uint8_t,
             is_manufacturer_specific=True,
         )
-        local_protection = ZCLAttributeDef(
-            id=0x0100,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        on_off_led_mode = ZCLAttributeDef(
-            id=0x0103,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        firmware_progress_led = ZCLAttributeDef(
-            id=0x0104,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
         relay_click_in_on_off_mode = ZCLAttributeDef(
             id=0x0105,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        disable_clear_notifications_double_tap = ZCLAttributeDef(
-            id=0x0106,
             type=t.Bool,
             is_manufacturer_specific=True,
         )
@@ -956,64 +651,9 @@ class InovelliVZM32SNCluster(InovelliCluster):
 
     name = "InovelliVZM32SNCluster"
 
-    class AttributeDefs(InovelliCluster.AttributeDefs):
+    class AttributeDefs(InovelliDimmerAttributeDefs):
         """Attribute definitions."""
 
-        dimming_speed_up_local = ZCLAttributeDef(
-            id=0x0002,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        ramp_rate_off_to_on_local = ZCLAttributeDef(
-            id=0x0004,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        dimming_speed_down_local = ZCLAttributeDef(
-            id=0x0006,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        ramp_rate_on_to_off_local = ZCLAttributeDef(
-            id=0x0008,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        invert_switch = ZCLAttributeDef(
-            id=0x000B,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        default_level_local = ZCLAttributeDef(
-            id=0x000D,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        load_level_indicator_timeout = ZCLAttributeDef(
-            id=0x0011,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        active_power_reports = ZCLAttributeDef(
-            id=0x0012,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        periodic_power_and_energy_reports = ZCLAttributeDef(
-            id=0x0013,
-            type=t.uint16_t,
-            is_manufacturer_specific=True,
-        )
-        active_energy_reports = ZCLAttributeDef(
-            id=0x0014,
-            type=t.uint16_t,
-            is_manufacturer_specific=True,
-        )
-        switch_type = ZCLAttributeDef(
-            id=0x0016,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
         quick_start_time = ZCLAttributeDef(
             id=0x0017,
             type=t.uint8_t,
@@ -1024,201 +664,6 @@ class InovelliVZM32SNCluster(InovelliCluster):
             type=t.uint8_t,
             is_manufacturer_specific=True,
         )
-        increased_non_neutral_output = ZCLAttributeDef(
-            id=0x0019,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        leading_or_trailing_edge = ZCLAttributeDef(
-            id=0x001A,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        button_delay = ZCLAttributeDef(
-            id=0x0032,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        device_bind_number = ZCLAttributeDef(
-            id=0x0033,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        double_tap_up_enabled = ZCLAttributeDef(
-            id=0x0035,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        double_tap_down_enabled = ZCLAttributeDef(
-            id=0x0036,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        double_tap_up_level = ZCLAttributeDef(
-            id=0x0037,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        double_tap_down_level = ZCLAttributeDef(
-            id=0x0038,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led1_strip_color_when_on = ZCLAttributeDef(
-            id=0x003C,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led1_strip_color_when_off = ZCLAttributeDef(
-            id=0x003D,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led1_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x003E,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led1_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x003F,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led2_strip_color_when_on = ZCLAttributeDef(
-            id=0x0041,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led2_strip_color_when_off = ZCLAttributeDef(
-            id=0x0042,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led2_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x0043,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led2_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x0044,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led3_strip_color_when_on = ZCLAttributeDef(
-            id=0x0046,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led3_strip_color_when_off = ZCLAttributeDef(
-            id=0x0047,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led3_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x0048,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led3_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x0049,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led4_strip_color_when_on = ZCLAttributeDef(
-            id=0x004B,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led4_strip_color_when_off = ZCLAttributeDef(
-            id=0x004C,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led4_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x004D,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led4_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x004E,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led5_strip_color_when_on = ZCLAttributeDef(
-            id=0x0050,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led5_strip_color_when_off = ZCLAttributeDef(
-            id=0x0051,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led5_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x0052,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led5_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x0053,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led6_strip_color_when_on = ZCLAttributeDef(
-            id=0x0055,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led6_strip_color_when_off = ZCLAttributeDef(
-            id=0x0056,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led6_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x0057,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led6_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x0058,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led7_strip_color_when_on = ZCLAttributeDef(
-            id=0x005A,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led7_strip_color_when_off = ZCLAttributeDef(
-            id=0x005B,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led7_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x005C,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led7_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x005D,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        led_color_when_off = ZCLAttributeDef(
-            id=0x0060,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        led_intensity_when_off = ZCLAttributeDef(
-            id=0x0062,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        led_scaling_mode = ZCLAttributeDef(
-            id=0x0064,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
         light_on_presence_behavior = ZCLAttributeDef(
             id=0x006E,
             type=t.uint8_t,
@@ -1227,71 +672,6 @@ class InovelliVZM32SNCluster(InovelliCluster):
         mmwave_room_size_preset = ZCLAttributeDef(
             id=0x0075,
             type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        fan_single_tap_behavior = ZCLAttributeDef(
-            id=0x0078,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        fan_timer_display = ZCLAttributeDef(
-            id=0x0079,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        aux_switch_scenes = ZCLAttributeDef(
-            id=0x007B,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        binding_off_to_on_sync_level = ZCLAttributeDef(
-            id=0x007D,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        fan_module_binding_control = ZCLAttributeDef(
-            id=0x0082,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        low_for_bound_control = ZCLAttributeDef(
-            id=0x0083,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        medium_for_bound_control = ZCLAttributeDef(
-            id=0x0084,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        high_for_bound_control = ZCLAttributeDef(
-            id=0x0085,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        led_color_for_bound_control = ZCLAttributeDef(
-            id=0x0086,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        local_protection = ZCLAttributeDef(
-            id=0x0100,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        on_off_led_mode = ZCLAttributeDef(
-            id=0x0103,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        firmware_progress_led = ZCLAttributeDef(
-            id=0x0104,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        disable_clear_notifications_double_tap = ZCLAttributeDef(
-            id=0x0106,
-            type=t.Bool,
             is_manufacturer_specific=True,
         )
 
@@ -1528,49 +908,9 @@ class InovelliVZM35SNCluster(InovelliCluster):
 
     name = "InovelliVZM35SNCluster"
 
-    class AttributeDefs(InovelliCluster.AttributeDefs):
+    class AttributeDefs(InovelliSwitchAttributeDefs):
         """Attribute definitions."""
 
-        dimming_speed_up_local = ZCLAttributeDef(
-            id=0x0002,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        ramp_rate_off_to_on_local = ZCLAttributeDef(
-            id=0x0004,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        dimming_speed_down_local = ZCLAttributeDef(
-            id=0x0006,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        ramp_rate_on_to_off_local = ZCLAttributeDef(
-            id=0x0008,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        invert_switch = ZCLAttributeDef(
-            id=0x000B,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        default_level_local = ZCLAttributeDef(
-            id=0x000D,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        load_level_indicator_timeout = ZCLAttributeDef(
-            id=0x0011,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        switch_type = ZCLAttributeDef(
-            id=0x0016,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
         quick_start_time = ZCLAttributeDef(
             id=0x0017,
             type=t.uint8_t,
@@ -1586,254 +926,14 @@ class InovelliVZM35SNCluster(InovelliCluster):
             type=t.uint8_t,
             is_manufacturer_specific=True,
         )
-        button_delay = ZCLAttributeDef(
-            id=0x0032,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        device_bind_number = ZCLAttributeDef(
-            id=0x0033,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
         smart_fan_mode = ZCLAttributeDef(
             id=0x0034,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        double_tap_up_enabled = ZCLAttributeDef(
-            id=0x0035,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        double_tap_down_enabled = ZCLAttributeDef(
-            id=0x0036,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        double_tap_up_level = ZCLAttributeDef(
-            id=0x0037,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        double_tap_down_level = ZCLAttributeDef(
-            id=0x0038,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led1_strip_color_when_on = ZCLAttributeDef(
-            id=0x003C,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led1_strip_color_when_off = ZCLAttributeDef(
-            id=0x003D,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led1_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x003E,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led1_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x003F,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led2_strip_color_when_on = ZCLAttributeDef(
-            id=0x0041,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led2_strip_color_when_off = ZCLAttributeDef(
-            id=0x0042,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led2_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x0043,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led2_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x0044,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led3_strip_color_when_on = ZCLAttributeDef(
-            id=0x0046,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led3_strip_color_when_off = ZCLAttributeDef(
-            id=0x0047,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led3_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x0048,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led3_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x0049,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led4_strip_color_when_on = ZCLAttributeDef(
-            id=0x004B,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led4_strip_color_when_off = ZCLAttributeDef(
-            id=0x004C,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led4_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x004D,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led4_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x004E,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led5_strip_color_when_on = ZCLAttributeDef(
-            id=0x0050,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led5_strip_color_when_off = ZCLAttributeDef(
-            id=0x0051,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led5_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x0052,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led5_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x0053,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led6_strip_color_when_on = ZCLAttributeDef(
-            id=0x0055,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led6_strip_color_when_off = ZCLAttributeDef(
-            id=0x0056,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led6_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x0057,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led6_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x0058,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led7_strip_color_when_on = ZCLAttributeDef(
-            id=0x005A,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led7_strip_color_when_off = ZCLAttributeDef(
-            id=0x005B,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led7_strip_intensity_when_on = ZCLAttributeDef(
-            id=0x005C,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        default_led7_strip_intensity_when_off = ZCLAttributeDef(
-            id=0x005D,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        led_color_when_off = ZCLAttributeDef(
-            id=0x0060,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        led_intensity_when_off = ZCLAttributeDef(
-            id=0x0062,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        fan_single_tap_behavior = ZCLAttributeDef(
-            id=0x0078,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        fan_timer_display = ZCLAttributeDef(
-            id=0x0079,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        aux_switch_scenes = ZCLAttributeDef(
-            id=0x007B,
             type=t.Bool,
             is_manufacturer_specific=True,
         )
         fan_breeze_mode = ZCLAttributeDef(
             id=0x0081,
             type=t.uint32_t,
-            is_manufacturer_specific=True,
-        )
-        fan_module_binding_control = ZCLAttributeDef(
-            id=0x0082,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        low_for_bound_control = ZCLAttributeDef(
-            id=0x0083,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        medium_for_bound_control = ZCLAttributeDef(
-            id=0x0084,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        high_for_bound_control = ZCLAttributeDef(
-            id=0x0085,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        led_color_for_bound_control = ZCLAttributeDef(
-            id=0x0086,
-            type=t.uint8_t,
-            is_manufacturer_specific=True,
-        )
-        local_protection = ZCLAttributeDef(
-            id=0x0100,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        on_off_led_mode = ZCLAttributeDef(
-            id=0x0103,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        firmware_progress_led = ZCLAttributeDef(
-            id=0x0104,
-            type=t.Bool,
-            is_manufacturer_specific=True,
-        )
-        disable_clear_notifications_double_tap = ZCLAttributeDef(
-            id=0x0106,
-            type=t.Bool,
             is_manufacturer_specific=True,
         )
         smart_fan_led_display_levels = ZCLAttributeDef(
