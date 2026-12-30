@@ -90,22 +90,12 @@ class BaseCustomDevice(zigpy.device.Device):
 
     async def apply_custom_configuration(self, *args, **kwargs):
         """Apply custom configuration to the device's custom clusters."""
-        for endpoint in self.endpoints.values():
-            if isinstance(endpoint, ZDO):
-                continue
-            for cluster in endpoint.in_clusters.values():
-                if (
-                    isinstance(cluster, CustomCluster)
-                    and cluster.apply_custom_configuration
-                    != CustomCluster.apply_custom_configuration
-                ):
-                    await cluster.apply_custom_configuration(*args, **kwargs)
-            for cluster in endpoint.out_clusters.values():
-                if (
-                    isinstance(cluster, CustomCluster)
-                    and cluster.apply_custom_configuration
-                    != CustomCluster.apply_custom_configuration
-                ):
+        for endpoint in self.non_zdo_endpoints:
+            for cluster in (
+                *endpoint.in_clusters.values(),
+                *endpoint.out_clusters.values(),
+            ):
+                if isinstance(cluster, CustomCluster):
                     await cluster.apply_custom_configuration(*args, **kwargs)
 
 
@@ -164,40 +154,27 @@ class CustomEndpoint(zigpy.endpoint.Endpoint):
         set_device_attr(SIG_EP_TYPE)
         self.status = zigpy.endpoint.Status.ZDO_INIT
 
-        for c in replacement_data.get(SIG_EP_INPUT, []):
-            if isinstance(c, int):
-                cluster = None
-                cluster_id = c
-            else:
-                cluster = c(self, is_server=True)
-                cluster_id = cluster.cluster_id
-            cluster = self.add_input_cluster(cluster_id, cluster)
-            if self.device._copy_cluster_attr_cache:
-                if (
-                    endpoint_id in replace_device.endpoints
-                    and cluster_id in replace_device.endpoints[endpoint_id].in_clusters
-                ):
-                    cluster._attr_cache_internal = (
-                        replace_device[endpoint_id]
-                        .in_clusters[cluster_id]
-                        ._attr_cache.clone(cluster)
-                    )
+        replaced = replace_device.endpoints.get(endpoint_id)
 
-        for c in replacement_data.get(SIG_EP_OUTPUT, []):
-            if isinstance(c, int):
-                cluster = None
-                cluster_id = c
-            else:
-                cluster = c(self, is_server=False)
-                cluster_id = cluster.cluster_id
-            cluster = self.add_output_cluster(cluster_id, cluster)
-            if self.device._copy_cluster_attr_cache:
-                if (
-                    endpoint_id in replace_device.endpoints
-                    and cluster_id in replace_device.endpoints[endpoint_id].out_clusters
-                ):
-                    cluster._attr_cache_internal = (
-                        replace_device[endpoint_id]
-                        .out_clusters[cluster_id]
-                        ._attr_cache.clone(cluster)
-                    )
+        for signature_key, is_server in ((SIG_EP_INPUT, True), (SIG_EP_OUTPUT, False)):
+            add_cluster = (
+                self.add_input_cluster if is_server else self.add_output_cluster
+            )
+
+            for c in replacement_data.get(signature_key, []):
+                if isinstance(c, int):
+                    cluster = add_cluster(c)
+                else:
+                    cluster = c(self, is_server=is_server)
+                    add_cluster(cluster.cluster_id, cluster)
+
+                if replaced is None or not self.device._copy_cluster_attr_cache:
+                    continue
+
+                replaced_clusters = (
+                    replaced.in_clusters if is_server else replaced.out_clusters
+                )
+                if cluster.cluster_id in replaced_clusters:
+                    cluster._attr_cache_internal = replaced_clusters[
+                        cluster.cluster_id
+                    ]._attr_cache.clone(cluster)
