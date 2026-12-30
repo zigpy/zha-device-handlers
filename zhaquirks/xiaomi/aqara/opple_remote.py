@@ -1,5 +1,7 @@
 """Xiaomi aqara opple remote devices."""
 
+from typing import Final
+
 from zigpy import types
 from zigpy.profiles import zha
 from zigpy.zcl import ClusterType
@@ -12,6 +14,7 @@ from zigpy.zcl.clusters.general import (
     PowerConfiguration,
 )
 from zigpy.zcl.clusters.lighting import Color
+from zigpy.zcl.foundation import ZCLAttributeDef
 from zigpy.zdo.types import NodeDescriptor
 
 from zhaquirks import CustomCluster
@@ -188,9 +191,13 @@ def _button_event_entities(buttons: int) -> tuple[ButtonEventMetadata, ...]:
 class OppleCluster(XiaomiAqaraE1Cluster):
     """Opple cluster."""
 
-    attributes = {
-        0x0009: ("mode", types.uint8_t, True),
-    }
+    class AttributeDefs(XiaomiAqaraE1Cluster.AttributeDefs):
+        """Attribute definitions."""
+
+        mode: Final = ZCLAttributeDef(
+            id=0x0009, type=types.uint8_t, is_manufacturer_specific=True
+        )
+
     attr_config = {0x0009: 0x01}
 
     def __init__(self, *args, **kwargs):

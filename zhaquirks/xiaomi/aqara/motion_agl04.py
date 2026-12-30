@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Final
+
 from zigpy import types
 from zigpy.profiles import zha
 from zigpy.zcl.clusters.general import Basic, Identify, Ota, PowerConfiguration
 from zigpy.zcl.clusters.measurement import OccupancySensing
+from zigpy.zcl.foundation import ZCLAttributeDef
 
 from zhaquirks import Bus
 from zhaquirks.const import (
@@ -33,10 +36,15 @@ MOTION_SENSITIVITY = 0x010C
 class OppleCluster(XiaomiAqaraE1Cluster):
     """Opple cluster."""
 
-    attributes = {
-        DETECTION_INTERVAL: ("detection_interval", types.uint8_t, True),
-        MOTION_SENSITIVITY: ("motion_sensitivity", types.uint8_t, True),
-    }
+    class AttributeDefs(XiaomiAqaraE1Cluster.AttributeDefs):
+        """Attribute definitions."""
+
+        detection_interval: Final = ZCLAttributeDef(
+            id=DETECTION_INTERVAL, type=types.uint8_t, is_manufacturer_specific=True
+        )
+        motion_sensitivity: Final = ZCLAttributeDef(
+            id=MOTION_SENSITIVITY, type=types.uint8_t, is_manufacturer_specific=True
+        )
 
 
 class LocalMotionCluster(MotionCluster):
@@ -47,7 +55,9 @@ class LocalMotionCluster(MotionCluster):
     @property
     def reset_after(self) -> int:
         """Use the device's `detection_interval` if known, else `reset_s`."""
-        interval = self.endpoint.opple_cluster.get(DETECTION_INTERVAL)
+        interval = self.endpoint.opple_cluster.get(
+            OppleCluster.AttributeDefs.detection_interval
+        )
         if interval is None:
             return self.reset_s
         return int(interval)
