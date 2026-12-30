@@ -100,24 +100,23 @@ class SengledE1EG7FManufacturerSpecificCluster(CustomCluster):
             self.endpoint.device.on_off_bus.listener_event(
                 "listener_event", ZHA_SEND_EVENT, COMMAND_ON, []
             )
-        elif args[0] == 2:
-            if args[2] == 2:
-                self.endpoint.device.level_control_bus.listener_event(
-                    "listener_event", ZHA_SEND_EVENT, COMMAND_STEP, [0, 2, 0]
-                )
-            else:
-                self.endpoint.device.level_control_bus.listener_event(
-                    "listener_event", ZHA_SEND_EVENT, COMMAND_STEP, [0, 1, 0]
-                )
-        elif args[0] == 3:
-            if args[2] == 2:
-                self.endpoint.device.level_control_bus.listener_event(
-                    "listener_event", ZHA_SEND_EVENT, COMMAND_STEP, [1, 2, 0]
-                )
-            else:
-                self.endpoint.device.level_control_bus.listener_event(
-                    "listener_event", ZHA_SEND_EVENT, COMMAND_STEP, [1, 1, 0]
-                )
+        elif args[0] in (2, 3):
+            # Sent as a step command, so the event carries the `params` that the
+            # dim triggers match on
+            self.endpoint.device.level_control_bus.listener_event(
+                "listener_event",
+                ZHA_SEND_EVENT,
+                COMMAND_STEP,
+                LevelControl.ServerCommandDefs.step.schema(
+                    step_mode=(
+                        LevelControl.StepMode.Up
+                        if args[0] == 2
+                        else LevelControl.StepMode.Down
+                    ),
+                    step_size=2 if args[2] == 2 else 1,
+                    transition_time=0,
+                ),
+            )
         elif args[0] == 4:
             self.endpoint.device.on_off_bus.listener_event(
                 "listener_event", ZHA_SEND_EVENT, COMMAND_OFF, []
