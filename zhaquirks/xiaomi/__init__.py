@@ -428,6 +428,8 @@ class XiaomiCluster(CustomCluster):
             "lumi.switch.n0agl1",
             "lumi.switch.n0acn2",
             "lumi.switch.acn047",
+            "lumi.switch.n1aeu1",
+            "lumi.switch.n2aeu1",
         ]:
             attribute_names.update({149: CONSUMPTION, 150: VOLTAGE, 152: POWER})
         elif self.endpoint.device.model == "lumi.switch.agl011":
@@ -520,6 +522,13 @@ class BasicCluster(XiaomiCluster, Basic):
 
     class AttributeDefs(Basic.AttributeDefs):
         """Cluster attributes."""
+
+
+class AqaraSwitchOperationMode(t.enum8):
+    """Aqara switch operation mode attribute values (attribute 0x0009)."""
+
+    Command = 0x00  # sends OnOff commands
+    Event = 0x01  # reports the press type
 
 
 class XiaomiAqaraE1Cluster(XiaomiCluster):

@@ -12,6 +12,7 @@ from zhaquirks.builder import (
     ReportingConfig,
 )
 from zhaquirks.clusters import CustomCluster
+from zhaquirks.heiman import HeimanCOIasZone
 
 
 class SmokeCoSirenEnum(t.enum8):
@@ -88,6 +89,7 @@ class CustomHeimanCluster(CustomCluster):
     .applies_to("HEIMAN", "HS1CA-E-PLUS")
     .friendly_name(manufacturer="HEIMAN", model="HS1CA-E-PLUS")
     .replaces(CustomHeimanCluster)
+    .replaces(HeimanCOIasZone)
     .exposes_feature(SIREN_BASIC)
     .change_entity_metadata(
         endpoint_id=1,
