@@ -1596,6 +1596,10 @@ class InovelliVZM35SNCluster(InovelliCluster):
             type=t.uint8_t,
             is_manufacturer_specific=True,
         )
+        # 0x0034 is the smart fan mode on this cluster: remove the inherited
+        # smart_bulb_mode definition of the same id, so that every read, write
+        # and report of 0x0034 resolves to one name.
+        smart_bulb_mode = None
         smart_fan_mode = ZCLAttributeDef(
             id=0x0034,
             type=t.Bool,
@@ -1886,6 +1890,10 @@ class InovelliVZM36FanCluster(InovelliCluster):
             type=t.uint8_t,
             is_manufacturer_specific=True,
         )
+        # 0x0034 is the smart fan mode on this cluster: remove the inherited
+        # smart_bulb_mode definition of the same id, so that every read, write
+        # and report of 0x0034 resolves to one name.
+        smart_bulb_mode = None
         smart_fan_mode = ZCLAttributeDef(
             id=0x0034,
             type=t.Bool,

@@ -47,7 +47,10 @@ from zhaquirks.inovelli.builder import InovelliQuirkBuilder
     .inovelli_startup_default_level(endpoint_id=2)
     .inovelli_default_all_led_on_color(endpoint_id=2)
     .inovelli_default_all_led_on_intensity(endpoint_id=2)
-    .inovelli_smart_bulb_mode(endpoint_id=2)
+    .inovelli_smart_bulb_mode(
+        endpoint_id=2,
+        attribute_name=InovelliVZM36FanCluster.AttributeDefs.smart_fan_mode.name,
+    )
     .inovelli_output_mode(endpoint_id=2)
     .inovelli_internal_temperature(endpoint_id=2)
     .inovelli_overheated(endpoint_id=2)
