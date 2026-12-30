@@ -2,8 +2,10 @@
 
 from zigpy.profiles import zha
 import zigpy.types as t
+from zigpy.zcl import foundation
 from zigpy.zcl.clusters.general import Basic, Groups, Identify, OnOff, Ota, Scenes, Time
 
+from zhaquirks.builder import BinarySensorDeviceClass, EntityType
 from zhaquirks.const import (
     DEVICE_TYPE,
     ENDPOINTS,
@@ -374,7 +376,6 @@ class TuyaMoesCover0601(TuyaWindowCover):
             ("_TZE200_gubdgai2", "TS0601"),
             ("_TZE200_5sbebbzs", "TS0601"),
             ("_TZE200_hsgrhjpf", "TS0601"),
-            ("_TZE200_68nvbio9", "TS0601"),
             ("_TZE200_ergbiejo", "TS0601"),
             ("_TZE200_nhyj64w2", "TS0601"),
             ("_TZE200_cf1sl3tj", "TS0601"),
@@ -636,6 +637,23 @@ class MotorDirection(t.enum8):
     Back = 0x01
 
 
+class CoverLimit(t.enum8):
+    """Cover limit calibration commands."""
+
+    Set_Up = 0x00
+    Set_Down = 0x01
+    Delete_Up = 0x02
+    Delete_Down = 0x03
+    Delete_Both = 0x04
+
+
+class ClickControl(t.enum8):
+    """Single-step motor controls."""
+
+    Up = 0x00
+    Down = 0x01
+
+
 class BorderSetting(t.enum8):
     """Border/limit setting values."""
 
@@ -703,6 +721,105 @@ class BorderSetting(t.enum8):
         translation_key="delete_all_limits",
         fallback_name="Delete all limits",
     )
+    .skip_configuration()
+    .add_to_registry()
+)
+
+
+(
+    TuyaQuirkBuilder("_TZE200_68nvbio9", "TS0601")
+    .tuya_cover(
+        control_dp=1,
+        position_state_dp=3,
+        position_control_dp=2,
+        invert=True,
+    )
+    .tuya_enum(
+        dp_id=5,
+        attribute_name="reverse_direction",
+        enum_class=MotorDirection,
+        translation_key="reverse_direction",
+        fallback_name="Motor direction",
+    )
+    .tuya_dp_attribute(
+        dp_id=16,
+        attribute_name="cover_limit",
+        type=CoverLimit,
+        access=foundation.ZCLAttributeAccess.Read | foundation.ZCLAttributeAccess.Write,
+    )
+    .tuya_dp_attribute(
+        dp_id=20,
+        attribute_name="click_control",
+        type=ClickControl,
+        access=foundation.ZCLAttributeAccess.Read | foundation.ZCLAttributeAccess.Write,
+    )
+    .write_attr_button(
+        attribute_name="cover_limit",
+        attribute_value=CoverLimit.Set_Up,
+        cluster_id=TUYA_CLUSTER_ID,
+        unique_id_suffix="set_upper_limit",
+        translation_key="set_upper_limit",
+        fallback_name="Set upper limit",
+    )
+    .write_attr_button(
+        attribute_name="cover_limit",
+        attribute_value=CoverLimit.Set_Down,
+        cluster_id=TUYA_CLUSTER_ID,
+        unique_id_suffix="set_lower_limit",
+        translation_key="set_lower_limit",
+        fallback_name="Set lower limit",
+    )
+    .write_attr_button(
+        attribute_name="cover_limit",
+        attribute_value=CoverLimit.Delete_Up,
+        cluster_id=TUYA_CLUSTER_ID,
+        unique_id_suffix="delete_upper_limit",
+        translation_key="delete_upper_limit",
+        fallback_name="Delete upper limit",
+        initially_disabled=True,
+    )
+    .write_attr_button(
+        attribute_name="cover_limit",
+        attribute_value=CoverLimit.Delete_Down,
+        cluster_id=TUYA_CLUSTER_ID,
+        unique_id_suffix="delete_lower_limit",
+        translation_key="delete_lower_limit",
+        fallback_name="Delete lower limit",
+        initially_disabled=True,
+    )
+    .write_attr_button(
+        attribute_name="cover_limit",
+        attribute_value=CoverLimit.Delete_Both,
+        cluster_id=TUYA_CLUSTER_ID,
+        unique_id_suffix="delete_both_limits",
+        translation_key="delete_both_limits",
+        fallback_name="Delete both limits",
+        initially_disabled=True,
+    )
+    .write_attr_button(
+        attribute_name="click_control",
+        attribute_value=ClickControl.Up,
+        cluster_id=TUYA_CLUSTER_ID,
+        unique_id_suffix="step_up",
+        translation_key="step_up",
+        fallback_name="Step up",
+    )
+    .write_attr_button(
+        attribute_name="click_control",
+        attribute_value=ClickControl.Down,
+        cluster_id=TUYA_CLUSTER_ID,
+        unique_id_suffix="step_down",
+        translation_key="step_down",
+        fallback_name="Step down",
+    )
+    .tuya_binary_sensor(
+        dp_id=12,
+        attribute_name="motor_fault",
+        entity_type=EntityType.DIAGNOSTIC,
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        fallback_name="Motor fault",
+    )
+    .tuya_battery(dp_id=13)
     .skip_configuration()
     .add_to_registry()
 )

@@ -2,10 +2,13 @@
 
 from unittest import mock
 
+from zha.application import Platform
+from zha.quirks import DEVICE_REGISTRY
 from zigpy.zcl import foundation
 from zigpy.zcl.clusters.closures import WindowCovering
 
 from tests.common import ClusterListener, wait_for_zigpy_tasks
+from tests.zha_helpers import join_device_from_diagnostics, zha_gateway
 import zhaquirks
 from zhaquirks.device import CustomZigpyDevice
 from zhaquirks.tuya import TuyaCommand, TuyaData, TuyaDatapointData
@@ -14,6 +17,39 @@ from zhaquirks.tuya.ts0601_cover import TuyaMoesCover0601
 from zhaquirks.tuya.ts130f import TuyaTS130FTI
 
 zhaquirks.setup()
+
+
+async def test_tze200_68nvbio9_status_entities() -> None:
+    """Test battery, fault, and cover status from Tuya datapoints."""
+
+    async with zha_gateway() as gateway:
+        device = await join_device_from_diagnostics(
+            gateway,
+            "tuya-tze200-68nvbio9-0x00000048.json",
+            DEVICE_REGISTRY,
+        )
+        ieee = "ab:cd:ef:12:34:56:78:9a"
+        cover = device.get_platform_entity(Platform.COVER, unique_id=f"{ieee}-1-258")
+        battery = device.get_platform_entity(Platform.SENSOR, unique_id=f"{ieee}-1-1")
+        motor_fault = device.get_platform_entity(
+            Platform.BINARY_SENSOR, unique_id=f"{ieee}-1-motor_fault"
+        )
+
+        device.device.endpoints[1].tuya_manufacturer.handle_get_data(
+            TuyaCommand(
+                status=0,
+                tsn=1,
+                datapoints=[
+                    TuyaDatapointData(3, TuyaData(75)),
+                    TuyaDatapointData(12, TuyaData(0)),
+                    TuyaDatapointData(13, TuyaData(75)),
+                ],
+            )
+        )
+
+        assert cover.current_cover_position == 75
+        assert battery.native_value == 75
+        assert motor_fault.is_on is False
 
 
 def test_ts601_moes_signature(assert_signature_matches_quirk):
