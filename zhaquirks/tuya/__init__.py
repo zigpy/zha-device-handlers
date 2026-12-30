@@ -316,7 +316,7 @@ class Data(t.List, item_type=t.uint8_t):
             7: t.int56s,
             8: t.int64s,
         }
-        return ints[self[0]].deserialize(bytes(reversed(self[1:])))[0]
+        return int(ints[self[0]].deserialize(bytes(reversed(self[1:])))[0])
 
     def __iter__(self):
         """Convert from a tuya data payload to a list typed value."""
@@ -831,7 +831,9 @@ class TuyaThermostatCluster(LocalDataCluster, Thermostat):
                 command_id=command_id, status=foundation.Status.UNSUP_CLUSTER_COMMAND
             )
 
-        mode, offset = args
+        # setpoint_raise_lower, the arguments given positionally or as keywords
+        params = dict(zip(("mode", "amount"), args)) | kwargs
+        mode, offset = params["mode"], params["amount"]
         if mode not in (self.SetpointMode.Heat, self.SetpointMode.Both):
             return foundation.GENERAL_COMMANDS[
                 foundation.GeneralCommand.Default_Response
@@ -1012,6 +1014,16 @@ class TuyaPowerConfigurationCluster4AA(PowerConfiguration, TuyaLocalCluster):
         PowerConfiguration.AttributeDefs.battery_size.id: BatterySize.AA,
         PowerConfiguration.AttributeDefs.battery_rated_voltage.id: 15,
         PowerConfiguration.AttributeDefs.battery_quantity.id: 4,
+    }
+
+
+class TuyaPowerConfigurationCluster1CR123A(PowerConfiguration, TuyaLocalCluster):
+    """PowerConfiguration cluster for devices with 1 CR123A."""
+
+    _CONSTANT_ATTRIBUTES = {
+        PowerConfiguration.AttributeDefs.battery_size.id: BatterySize.CR123A,
+        PowerConfiguration.AttributeDefs.battery_rated_voltage.id: 30,
+        PowerConfiguration.AttributeDefs.battery_quantity.id: 1,
     }
 
 
@@ -1384,7 +1396,7 @@ class TuyaWindowCoverControl(LocalDataCluster, WindowCovering):
             self._attr_cache,
         )
 
-    def command(
+    async def command(
         self,
         command_id: foundation.GeneralCommand | int | t.uint8_t,
         *args,
@@ -1432,7 +1444,8 @@ class TuyaWindowCoverControl(LocalDataCluster, WindowCovering):
                 if self.endpoint.device.tuya_cover_inverted_by_default
                 else invert_attr
             )
-            position = args[0] if invert else 100 - args[0]
+            percent = args[0] if args else kwargs["percentage_lift_value"]
+            position = percent if invert else 100 - percent
             tuya_payload.data = [
                 4,
                 0,
@@ -1447,8 +1460,6 @@ class TuyaWindowCoverControl(LocalDataCluster, WindowCovering):
             tuya_payload.command_id = args[2]
             tuya_payload.function = args[3]
             tuya_payload.data = args[4]
-        else:
-            tuya_payload = None
         # Send the command
         if tuya_payload.command_id:
             _LOGGER.debug(
@@ -1463,12 +1474,17 @@ class TuyaWindowCoverControl(LocalDataCluster, WindowCovering):
                 tuya_payload.data,
             )
 
-            return self.endpoint.tuya_manufacturer.command(
+            return await self.endpoint.tuya_manufacturer.command(
                 TUYA_SET_DATA, tuya_payload, expect_reply=True
             )
         else:
             _LOGGER.debug("Unrecognised command: %x", command_id)
-            return foundation.Status.UNSUP_CLUSTER_COMMAND
+            return foundation.GENERAL_COMMANDS[
+                foundation.GeneralCommand.Default_Response
+            ].schema(
+                command_id=command_id,
+                status=foundation.Status.UNSUP_CLUSTER_COMMAND,
+            )
 
 
 class TuyaWindowCover(CustomDevice):
