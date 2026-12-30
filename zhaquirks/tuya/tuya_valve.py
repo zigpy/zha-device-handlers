@@ -532,6 +532,16 @@ class GiexIrrigationStatus(t.enum8):
 )
 
 
+class NeoValveWaterConsumed(TuyaValveWaterConsumed):
+    """Metering cluster of the NEO NAS-WV03B, which reports thousandths of the unit."""
+
+    _CONSTANT_ATTRIBUTES = {
+        **TuyaValveWaterConsumed._CONSTANT_ATTRIBUTES,
+        Metering.AttributeDefs.divisor.id: 1000,
+        Metering.AttributeDefs.summation_formatting.id: 0b1_1111_011,  # 3 decimals
+    }
+
+
 # NEO NAS-WV03B
 (
     TuyaQuirkBuilder("_TZE204_rzrrjkz2", "TS0601")
@@ -572,10 +582,11 @@ class GiexIrrigationStatus(t.enum8):
     )
     .tuya_dp(
         dp_id=9,
-        ep_attribute=TuyaValveWaterConsumed.ep_attribute,
+        ep_attribute=NeoValveWaterConsumed.ep_attribute,
         attribute_name=Metering.AttributeDefs.instantaneous_demand.name,
+        converter=lambda x: x * 60,  # per minute to per hour
     )
-    .tuya_metering(dp_id=15, metering_cfg=TuyaValveWaterConsumed)
+    .tuya_metering(dp_id=15, metering_cfg=NeoValveWaterConsumed)
     .tuya_battery(dp_id=11, battery_type=BatterySize.AA, battery_qty=2)
     .tuya_binary_sensor(
         dp_id=19,
