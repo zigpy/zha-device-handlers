@@ -44,6 +44,13 @@ async def test_1gang_shutter_1_go_to_lift_percentage_cmd(zigpy_device_from_v2_qu
         )
         assert request_mock.call_args[0][3] == 42  # 100 - 58
 
+        # with keyword arguments, as ZHA sends a command with parameters
+        request_mock.reset_mock()
+        await window_covering_cluster.go_to_lift_percentage(percentage_lift_value=58)
+
+        assert request_mock.call_count == 1
+        assert request_mock.call_args[0][3] == 42
+
 
 async def test_1gang_shutter_1_unpatched_cmd(zigpy_device_from_v2_quirk):
     """Asserts that unpatched ZCL commands keep working."""

@@ -6,7 +6,7 @@ from typing import Any, Final, Union
 
 from zigpy.profiles import zha
 import zigpy.types as t
-from zigpy.zcl import foundation
+from zigpy.zcl import Cluster, foundation
 from zigpy.zcl.clusters.general import (
     AnalogOutput,
     Basic,
@@ -48,6 +48,8 @@ SITERWELL_TARGET_TEMP_ATTR = 0x0202  # [0,0,0,210] target room temp (decidegree)
 SITERWELL_TEMPERATURE_ATTR = 0x0203  # [0,0,0,200] current room temp (decidegree)
 SITERWELL_BATTERY_ATTR = 0x0215  # [0,0,0,98] battery charge
 SITERWELL_MODE_ATTR = 0x0404  # [0] off [1] scheduled [2] manual
+SITERWELL_MIN_TEMPERATURE_VAL = 500  # 5 °C (centidegree)
+SITERWELL_MAX_TEMPERATURE_VAL = 3000  # 30 °C (centidegree)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -125,6 +127,14 @@ class SiterwellManufCluster(TuyaManufClusterAttributes):
 
 class SiterwellThermostat(TuyaThermostatCluster):
     """Thermostat cluster for some thermostatic valves."""
+
+    # The absolute limits only bound the setpoint range: unlike the writable
+    # min/max_heat_setpoint_limit, they don't make ZHA add config number entities.
+    _CONSTANT_ATTRIBUTES = {
+        **TuyaThermostatCluster._CONSTANT_ATTRIBUTES,
+        Thermostat.AttributeDefs.abs_min_heat_setpoint_limit.id: SITERWELL_MIN_TEMPERATURE_VAL,
+        Thermostat.AttributeDefs.abs_max_heat_setpoint_limit.id: SITERWELL_MAX_TEMPERATURE_VAL,
+    }
 
     def map_attribute(self, attribute, value):
         """Map standardized attribute value to dict of manufacturer values."""
@@ -1098,17 +1108,10 @@ ZONNSMART_ONLINE_MODE_BOOL_ATTR = 0x0173  # but expects to receive bool datatype
 
 ZONNSMART_MAX_TEMPERATURE_VAL = 3000
 ZONNSMART_MIN_TEMPERATURE_VAL = 500
-ZonnsmartManuClusterSelf = None
 
 
 class ZONNSMARTManufCluster(TuyaManufClusterAttributes):
     """Manufacturer Specific Cluster of some thermostatic valves."""
-
-    def __init__(self, *args, **kwargs):
-        """Init."""
-        super().__init__(*args, **kwargs)
-        global ZonnsmartManuClusterSelf  # noqa: PLW0603
-        ZonnsmartManuClusterSelf = self
 
     class AttributeDefs(TuyaManufClusterAttributes.AttributeDefs):
         """Attribute definitions."""
@@ -1199,10 +1202,8 @@ class ZONNSMARTManufCluster(TuyaManufClusterAttributes):
 
     DIRECT_MAPPED_ATTRS = {
         ZONNSMART_TEMPERATURE_ATTR: ("local_temperature", lambda value: value * 10),
-        ZONNSMART_TEMPERATURE_CALIBRATION_ATTR: (
-            "local_temperature_calibration",
-            lambda value: value * 10,
-        ),
+        # 0.1 °C steps, like the ZCL attribute
+        ZONNSMART_TEMPERATURE_CALIBRATION_ATTR: ("local_temperature_calibration", None),
         ZONNSMART_TARGET_TEMP_ATTR: (
             "occupied_heating_setpoint",
             lambda value: value * 10,
@@ -1293,6 +1294,7 @@ class ZONNSMARTThermostat(TuyaThermostatCluster):
             ZONNSMART_TARGET_TEMP_ATTR,
             lambda value: round(value / 10),
         ),
+        "local_temperature_calibration": (ZONNSMART_TEMPERATURE_CALIBRATION_ATTR, None),
     }
 
     def map_attribute(self, attribute, value):
@@ -1393,6 +1395,10 @@ class ZONNSMARTThermostat(TuyaThermostatCluster):
         else:
             return
 
+        # Either value can be missing before both temperatures were reported
+        if temp_current is None or temp_set is None:
+            return
+
         state = 0 if (int(temp_current) >= int(temp_set)) else 1
         self.endpoint.device.thermostat_bus.listener_event("state_change", state)
 
@@ -1418,6 +1424,15 @@ class ZONNSMARTWindowDetection(LocalDataCluster, BinaryInput):
     def set_value(self, value):
         """Set opened window value."""
         self._update_attribute(self.attributes_by_name["present_value"].id, value)
+
+
+def _zonnsmart_manufacturer_cluster(cluster: Cluster) -> ZONNSMARTManufCluster:
+    """Return the Tuya manufacturer cluster of the same device.
+
+    Helper clusters can live on other endpoints than the manufacturer
+    cluster, so resolve it through the device instead of a module global.
+    """
+    return cluster.endpoint.device.endpoints[1].tuya_manufacturer
 
 
 class ZONNSMARTHelperOnOff(LocalDataCluster, OnOff):
@@ -1451,10 +1466,8 @@ class ZONNSMARTHelperOnOff(LocalDataCluster, OnOff):
         if has_change:
             attr_val = self.get_attr_val_to_write(value)
             if attr_val is not None:
-                # global self in case when different endpoint has to exist
-                return await ZonnsmartManuClusterSelf.endpoint.tuya_manufacturer.write_attributes(
-                    attr_val, **kwargs
-                )
+                manufacturer_cluster = _zonnsmart_manufacturer_cluster(self)
+                return await manufacturer_cluster.write_attributes(attr_val, **kwargs)
 
         return [
             [
@@ -1632,7 +1645,8 @@ class ZONNSMARTWindowOpenedTemp(LocalDataCluster, AnalogOutput):
             self._update_attribute(attrid, value)
 
             # different Endpoint for compatibility issue
-            await ZonnsmartManuClusterSelf.endpoint.tuya_manufacturer.write_attributes(
+            manufacturer_cluster = _zonnsmart_manufacturer_cluster(self)
+            await manufacturer_cluster.write_attributes(
                 {ZONNSMART_OPENED_WINDOW_TEMP: value * 10}, **kwargs
             )
         return [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]

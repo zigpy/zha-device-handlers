@@ -137,8 +137,13 @@ class F000LevelControlCluster(NoManufacturerCluster, LevelControl):
                 tsn=tsn,
             )
 
-        return super().command(
-            command_id, *args, manufacturer, expect_reply, tsn, **kwargs
+        return await super().command(
+            command_id,
+            *args,
+            manufacturer=manufacturer,
+            expect_reply=expect_reply,
+            tsn=tsn,
+            **kwargs,
         )
 
 

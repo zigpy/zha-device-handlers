@@ -215,6 +215,8 @@ class XBeeBasic(LocalDataCluster, Basic):
 class XBeeOnOff(LocalDataCluster, OnOff):
     """XBee on/off cluster."""
 
+    _VALID_ATTRIBUTES = {OnOff.AttributeDefs.on_off.id}
+
     def __init__(self, *args, **kwargs):
         """Initialize the pin command lock."""
         super().__init__(*args, **kwargs)
@@ -267,6 +269,8 @@ class XBeeOnOff(LocalDataCluster, OnOff):
 
 class XBeeAnalogInput(LocalDataCluster, AnalogInput):
     """XBee Analog Input Cluster."""
+
+    _VALID_ATTRIBUTES = {AnalogInput.AttributeDefs.present_value.id}
 
 
 class XBeePWM(LocalDataCluster, AnalogOutput):
