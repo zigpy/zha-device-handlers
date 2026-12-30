@@ -176,8 +176,8 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
         enum_class=PresenceDetectionMode,
         cluster_id=AqaraFP300ManuCluster.cluster_id,
         entity_type=EntityType.CONFIG,
-        translation_key="presence_detection_options",
-        fallback_name="Presence detection options",
+        translation_key="presence_detection_mode",
+        fallback_name="Presence detection mode",
     )
     .add_to_registry()
 )
