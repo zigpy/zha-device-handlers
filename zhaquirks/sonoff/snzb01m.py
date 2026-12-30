@@ -2,6 +2,7 @@
 
 import zigpy.types as t
 from zigpy.zcl import ClusterType
+from zigpy.zcl.clusters.general import LevelControl
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
 from zhaquirks import CustomCluster
@@ -11,10 +12,12 @@ from zhaquirks.const import (
     BUTTON_2,
     BUTTON_3,
     BUTTON_4,
+    CLUSTER_ID,
     COMMAND,
     COMMAND_DOUBLE,
     COMMAND_HOLD,
     COMMAND_SINGLE,
+    COMMAND_STOP,
     COMMAND_TRIPLE,
     DOUBLE_PRESS,
     ENDPOINT_ID,
@@ -88,9 +91,10 @@ snzb01m_quirk = (
 
 # Each button counts its presses, so its single press is a resolved gesture. The
 # long press is one event, sent once when the hold reaches its threshold, so it
-# starts the hold. The button sends no release on this cluster, so the hold isn't
-# marked to repeat: that would swallow a second hold that follows without a press
-# in between.
+# starts the hold. The button sends no release on this cluster, but while held it
+# also dims with Level control steps from its endpoint and stops them on release
+# (seen on button 1 with firmware 0x00001100), so that stop ends the hold. The hold
+# isn't marked to repeat, as a lost stop would then swallow the next hold.
 for ep, button in BUTTONS.items():
     snzb01m_quirk.button_event_numbered(
         number=ep,
@@ -112,6 +116,15 @@ for ep, button in BUTTONS.items():
             ButtonEvent(
                 event_type=ButtonEventType.LONG_PRESS_START,
                 trigger=(LONG_PRESS, button),
+            ),
+            ButtonEvent(
+                event_type=ButtonEventType.LONG_PRESS_END,
+                event_data={
+                    COMMAND: COMMAND_STOP,
+                    CLUSTER_ID: LevelControl.cluster_id,
+                    ENDPOINT_ID: ep,
+                },
+                while_held=True,
             ),
         ],
         cluster_id=SonoffButtonCluster.cluster_id,
