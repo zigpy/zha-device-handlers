@@ -1,6 +1,9 @@
 """Sonoff TRVZB - Zigbee Thermostatic Radiator Valve."""
 
+from zigpy.time import TimeSnapshot
 import zigpy.types as t
+from zigpy.zcl import ClusterType
+from zigpy.zcl.clusters.general import Time
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
 from zhaquirks.builder import (
@@ -118,6 +121,35 @@ class CustomSonoffCluster(CustomCluster):
         )
 
 
+# Seconds from 1970-01-01 to 2000-01-01, the start of the ZCL time
+SECONDS_FROM_1970_TO_2000 = 946_684_800
+
+
+class SonoffTimeCluster(CustomCluster, Time):
+    """Time cluster that answers the TRVZB in seconds since 1970.
+
+    The valve reads `time` and `local_time` from the coordinator after it joins and
+    regularly afterwards. It counts them from 1970 instead of 2000, as the SONOFF
+    bridge answers. With the ZCL time, the valve is 2 days behind in the week, and
+    a schedule set on the valve applies the wrong day.
+    """
+
+    @staticmethod
+    def _since_1970(value: t.uint32_t) -> int:
+        """Shift a ZCL time to 1970, keeping the invalid value."""
+        if value == t.UTCTime.INVALID:
+            return value
+        return value + SECONDS_FROM_1970_TO_2000
+
+    def handle_read_attribute_time(self, snapshot: TimeSnapshot) -> t.UTCTime:
+        """Return the UTC time in seconds since 1970."""
+        return t.UTCTime(self._since_1970(snapshot.time))
+
+    def handle_read_attribute_local_time(self, snapshot: TimeSnapshot) -> t.LocalTime:
+        """Return the local time in seconds since 1970."""
+        return t.LocalTime(self._since_1970(snapshot.local_time))
+
+
 BASE_TRVZB_QUIRK = (
     QuirkBuilder()
     .replaces(CustomSonoffCluster)
@@ -216,6 +248,9 @@ BASE_TRVZB_QUIRK = (
 (
     BASE_TRVZB_QUIRK.clone()
     .applies_to("SONOFF", "TRVZB")
+    # The TRVZB counts the time from 1970. The TRV-ZBT is not known to need it:
+    # Zigbee2MQTT only changes the time answer of the TRVZB
+    .replaces(SonoffTimeCluster, cluster_type=ClusterType.Client)
     .number(
         CustomSonoffCluster.AttributeDefs.timer_mode_target_temperature.name,
         CustomSonoffCluster.cluster_id,
