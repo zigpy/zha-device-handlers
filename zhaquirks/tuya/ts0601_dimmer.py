@@ -250,7 +250,7 @@ class TuyaSingleSwitchDimmerGPWithED00(TuyaDimmerSwitch):
         dp_id=2,
         ep_attribute=TuyaLevelControl.ep_attribute,
         attribute_name=LevelControl.AttributeDefs.current_level.name,
-        converter=lambda value: (value * 255) // 1000,
+        converter=lambda value: round(value * 255 / 1000),
         dp_converter=lambda value: (value * 1000) // 255,
     )
     .adds(TuyaLevelControl)
