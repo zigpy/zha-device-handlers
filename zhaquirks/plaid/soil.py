@@ -13,6 +13,9 @@ class PowerConfigurationClusterMains(PowerConfigurationCluster):
     """Common use power configuration cluster."""
 
     MAINS_VOLTAGE_ATTR = 0x0000
+    # A single CR123A cell, the range Zigbee2MQTT uses for this sensor
+    MIN_VOLTS = 2.5
+    MAX_VOLTS = 3.0
     ATTR_ID_BATT_SIZE = 0x0031
     ATTR_ID_BATT_QTY = 0x0033
     _CONSTANT_ATTRIBUTES = {ATTR_ID_BATT_SIZE: 0x08, ATTR_ID_BATT_QTY: 1}
