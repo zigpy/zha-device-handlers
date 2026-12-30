@@ -117,6 +117,20 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
             manufacturer_code=0x115F,
         )
 
+        ai_interference_source_selfidentification: Final = ZCLAttributeDef(
+            id=0x015E,
+            type=t.uint8_t,
+            access="rwp",
+            manufacturer_code=0x115F,
+        )
+
+        ai_sensitivity_adaptive: Final = ZCLAttributeDef(
+            id=0x015D,
+            type=t.uint8_t,
+            access="rwp",
+            manufacturer_code=0x115F,
+        )
+
 
 (
     QuirkBuilder("Aqara", "lumi.sensor_occupy.agl8")
@@ -154,6 +168,20 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
         cluster_id=AqaraFP300ManuCluster.cluster_id,
         translation_key="presence_sensitivity",
         fallback_name="Presence sensitivity",
+    )
+    .switch(
+        attribute_name=AqaraFP300ManuCluster.AttributeDefs.ai_interference_source_selfidentification.name,
+        cluster_id=AqaraFP300ManuCluster.cluster_id,
+        entity_type=EntityType.CONFIG,
+        translation_key="ai_interference_source_selfidentification",
+        fallback_name="AI interference identification",
+    )
+    .switch(
+        attribute_name=AqaraFP300ManuCluster.AttributeDefs.ai_sensitivity_adaptive.name,
+        cluster_id=AqaraFP300ManuCluster.cluster_id,
+        entity_type=EntityType.CONFIG,
+        translation_key="ai_sensitivity_adaptive",
+        fallback_name="AI adaptive sensitivity",
     )
     .add_to_registry()
 )
