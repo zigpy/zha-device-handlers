@@ -303,7 +303,12 @@ class DoublingPowerConfigClusterIKEA(CustomCluster, PowerConfiguration):
         If the firmware version is unknown, a background task to read the firmware version is also started,
         but the percentage is not doubled for now then, as that task happens asynchronously.
         """
-        if attrid == PowerConfiguration.AttributeDefs.battery_percentage_remaining.id:
+        # 0xFF is an invalid or unknown reading (ZCL R8 3.3.2.2.3.2) and None clears
+        # the attribute, so neither is doubled or needs the firmware version
+        if (
+            attrid == PowerConfiguration.AttributeDefs.battery_percentage_remaining.id
+            and value not in (None, 0xFF)
+        ):
             # if sw_build_id is not cached, create task to read from device, since it should be awake now
             if (
                 self.endpoint.basic.get(Basic.AttributeDefs.sw_build_id.id, None)
