@@ -1,0 +1,74 @@
+{
+  "ieee": "a4:c1:38:00:00:00:00:01",
+  "nwk": "0x1234",
+  "manufacturer": "_TZE204_81yrt3lo",
+  "model": "TS0601",
+  "last_seen": "2026-12-08T22:00:00+00:00",
+  "node_descriptor": {
+    "logical_type": "Router",
+    "complex_descriptor_available": false,
+    "user_descriptor_available": false,
+    "reserved": 0,
+    "aps_flags": 0,
+    "frequency_band": 8,
+    "mac_capability_flags": 142,
+    "manufacturer_code": 4417,
+    "maximum_buffer_size": 66,
+    "maximum_incoming_transfer_size": 66,
+    "server_mask": 10752,
+    "maximum_outgoing_transfer_size": 66,
+    "descriptor_capability_field": 0
+  },
+  "original_signature": {
+    "endpoints": {
+      "1": {
+        "profile_id": "0x0104",
+        "device_type": "0x0051",
+        "input_clusters": [
+          "0x0000",
+          "0x0004",
+          "0x0005",
+          "0xef00"
+        ],
+        "output_clusters": [
+          "0x000a",
+          "0x0019"
+        ]
+      }
+    }
+  },
+  "endpoints": {
+    "1": {
+      "in_clusters": [
+        {
+          "cluster_id": "0x0702",
+          "endpoint_attribute": "smartenergy_metering",
+          "attributes": [
+            {
+              "id": "0x0400",
+              "name": "instantaneous_demand",
+              "value": 0
+            }
+          ]
+        }
+      ],
+      "out_clusters": []
+    },
+    "2": {
+      "in_clusters": [
+        {
+          "cluster_id": "0x0702",
+          "endpoint_attribute": "smartenergy_metering",
+          "attributes": [
+            {
+              "id": "0x0400",
+              "name": "instantaneous_demand",
+              "value": 0
+            }
+          ]
+        }
+      ],
+      "out_clusters": []
+    }
+  }
+}
