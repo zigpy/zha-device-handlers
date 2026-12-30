@@ -1,5 +1,6 @@
 """Sonoff ZBM5 - Zigbee Switch Module."""
 
+import asyncio
 from typing import Any, Final
 
 import zigpy.types as t
@@ -59,6 +60,11 @@ class SonoffCluster(CustomCluster):
     class AttributeDefs(BaseAttributeDefs):
         """Attribute definitions."""
 
+        network_led = ZCLAttributeDef(
+            id=0x0001,
+            type=t.Bool,
+            manufacturer_code=None,
+        )
         work_mode = ZCLAttributeDef(
             id=0x0018,
             type=SonoffWorkMode,
@@ -122,6 +128,11 @@ class SonoffInputConfigCluster(LocalDataCluster):
         AttributeDefs.relay_3_detached.id: t.Bool.false,
     }
 
+    def __init__(self, *args, **kwargs):
+        """Init."""
+        super().__init__(*args, **kwargs)
+        self._mask_write_lock = asyncio.Lock()
+
     def update_relay_states(self, mask: int) -> None:
         """Update individual relay states from a bitmap mask."""
         for attr_id, bit in self._RELAY_BITS.items():
@@ -134,17 +145,23 @@ class SonoffInputConfigCluster(LocalDataCluster):
     ) -> list:
         """Translate per-relay writes into a mask write on real SonoffCluster."""
         mask_attr_id = SonoffCluster.AttributeDefs.detach_relay_mask.id
-        mask = self.endpoint.sonoff_cluster.get(mask_attr_id, 0)
 
-        for attr, value in attributes.items():
-            bit = self._RELAY_BITS.get(self.find_attribute(attr).id)
-            if bit is not None:
-                if value:
-                    mask |= bit
-                else:
-                    mask &= ~bit
+        # All relays share one mask, and its cached value only changes once a write is
+        # done: an overlapping write has to wait, or it would undo the previous one
+        async with self._mask_write_lock:
+            mask = self.endpoint.sonoff_cluster.get(mask_attr_id, 0)
 
-        return await self.endpoint.sonoff_cluster.write_attributes({mask_attr_id: mask})
+            for attr, value in attributes.items():
+                bit = self._RELAY_BITS.get(self.find_attribute(attr).id)
+                if bit is not None:
+                    if value:
+                        mask |= bit
+                    else:
+                        mask &= ~bit
+
+            return await self.endpoint.sonoff_cluster.write_attributes(
+                {mask_attr_id: mask}
+            )
 
 
 def _zbm5(builder: QuirkBuilder) -> QuirkBuilder:
@@ -165,6 +182,13 @@ def _zbm5(builder: QuirkBuilder) -> QuirkBuilder:
             child_device_id=None,
             translation_key="work_mode",
             fallback_name="Work mode",
+        )
+        .switch(
+            SonoffCluster.AttributeDefs.network_led.name,
+            SonoffCluster.cluster_id,
+            child_device_id=None,
+            translation_key="network_led",
+            fallback_name="Network LED",
         )
     )
 

@@ -33,6 +33,14 @@ from zhaquirks.xiaomi import (
 _LOGGER = logging.getLogger(__name__)
 
 
+class MotionSensitivity(t.enum8):
+    """Presence detection sensitivity."""
+
+    Low = 0x01
+    Medium = 0x02
+    High = 0x03
+
+
 class FP300PowerConfigurationVoltage(XiaomiPowerConfigurationPercent):
     """Battery from the Aqara TLV report: voltage from tag 23, percentage from tag 24.
 
@@ -103,6 +111,14 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
             manufacturer_code=0x115F,
         )
 
+        motion_sensitivity: Final = ZCLAttributeDef(
+            id=0x010C,
+            type=MotionSensitivity,
+            zcl_type=DataTypeId.uint8,
+            access="rwp",
+            manufacturer_code=0x115F,
+        )
+
         pir_detection_interval: Final = ZCLAttributeDef(
             id=0x014F,
             type=t.uint16_t,
@@ -140,6 +156,13 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
         entity_type=EntityType.DIAGNOSTIC,
         initially_disabled=True,
         fallback_name="Motion",
+    )
+    .enum(
+        attribute_name=AqaraFP300ManuCluster.AttributeDefs.motion_sensitivity.name,
+        enum_class=MotionSensitivity,
+        cluster_id=AqaraFP300ManuCluster.cluster_id,
+        translation_key="presence_sensitivity",
+        fallback_name="Presence sensitivity",
     )
     .number(
         attribute_name=AqaraFP300ManuCluster.AttributeDefs.pir_detection_interval.name,
