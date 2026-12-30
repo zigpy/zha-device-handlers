@@ -168,7 +168,7 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
         entity_type=EntityType.CONFIG,
         initially_disabled=True,
         translation_key="led_disabled_night",
-        fallback_name="LED disabled at night",
+        fallback_name="Disable LED at night",
     )
     .add_to_registry()
 )
