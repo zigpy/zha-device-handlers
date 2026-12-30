@@ -302,7 +302,6 @@ base_tuya_motion = (
     .applies_to("_TZE200_ar0slwnd", "TS0601")  # Not present in z2m
     .applies_to("_TZE200_mrf6vtua", "TS0601")  # Not present in z2m
     .applies_to("_TZE200_sfiy5tfs", "TS0601")  # Not present in z2m
-    .applies_to("_TZE204_sooucan5", "TS0601")  # Not present in z2m
     .applies_to("_TZE200_wukb7rhc", "TS0601")  # Listed in z2m
     .applies_to("_TZE200_ztc6ggyl", "TS0601")  # Listed in z2m
     .applies_to("_TZE204_ztc6ggyl", "TS0601")  # Listed in z2m
@@ -351,6 +350,97 @@ base_tuya_motion = (
     )
     .tuya_illuminance(dp_id=104)
     # 103 cli, z2m lists as not working
+    .add_to_registry()
+)
+
+
+# Tuya 5.8 GHz presence sensor YXZBRB58
+(
+    TuyaQuirkBuilder("_TZE204_sooucan5", "TS0601")
+    .tuya_dp(
+        dp_id=1,
+        ep_attribute=TuyaOccupancySensing.ep_attribute,
+        attribute_name=OccupancySensing.AttributeDefs.occupancy.name,
+        converter=lambda x: x == 1,
+    )
+    .adds(TuyaOccupancySensing)
+    .tuya_number(
+        dp_id=2,
+        attribute_name="move_sensitivity",
+        type=t.uint16_t,
+        min_value=0,
+        max_value=9,
+        step=1,
+        translation_key="move_sensitivity",
+        fallback_name="Motion sensitivity",
+    )
+    .tuya_number(
+        dp_id=3,
+        attribute_name="detection_distance_min",
+        type=t.uint16_t,
+        device_class=NumberDeviceClass.DISTANCE,
+        unit=UnitOfLength.METERS,
+        min_value=0,
+        max_value=10,
+        step=0.1,
+        multiplier=0.01,
+        translation_key="detection_distance_min",
+        fallback_name="Minimum range",
+    )
+    .tuya_number(
+        dp_id=4,
+        attribute_name="detection_distance_max",
+        type=t.uint16_t,
+        device_class=NumberDeviceClass.DISTANCE,
+        unit=UnitOfLength.METERS,
+        min_value=0,
+        max_value=10,
+        step=0.1,
+        multiplier=0.01,
+        translation_key="detection_distance_max",
+        fallback_name="Maximum range",
+    )
+    .tuya_illuminance(dp_id=101)
+    .tuya_number(
+        dp_id=102,
+        attribute_name="detection_delay",
+        type=t.uint16_t,
+        device_class=NumberDeviceClass.DURATION,
+        unit=UnitOfTime.SECONDS,
+        min_value=0,
+        max_value=10,
+        step=0.1,
+        multiplier=0.1,
+        translation_key="detection_delay",
+        fallback_name="Detection delay",
+    )
+    .tuya_number(
+        dp_id=103,
+        attribute_name="fading_time",
+        type=t.uint16_t,
+        device_class=NumberDeviceClass.DURATION,
+        unit=UnitOfTime.SECONDS,
+        min_value=0,
+        max_value=1500,
+        step=0.1,
+        multiplier=0.1,
+        translation_key="fading_time",
+        fallback_name="Fading time",
+    )
+    # 104 is the radar scene (a preset), not exposed
+    .tuya_sensor(
+        dp_id=105,
+        attribute_name="distance",
+        type=t.uint16_t,
+        divisor=100,
+        state_class=SensorStateClass.MEASUREMENT,
+        device_class=SensorDeviceClass.DISTANCE,
+        unit=UnitOfLength.METERS,
+        entity_type=EntityType.STANDARD,
+        translation_key="distance",
+        fallback_name="Target distance",
+    )
+    .skip_configuration()
     .add_to_registry()
 )
 

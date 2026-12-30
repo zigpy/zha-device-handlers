@@ -3,6 +3,7 @@
 import asyncio
 
 import pytest
+from zha.quirks import DEVICE_REGISTRY
 from zigpy.zcl import foundation
 from zigpy.zcl.clusters.measurement import IlluminanceMeasurement, OccupancySensing
 from zigpy.zcl.clusters.security import IasZone
@@ -201,3 +202,34 @@ async def test_hobeian_zg204zl_config_dps(zigpy_device_from_v2_quirk):
 
     assert ep.tuya_manufacturer.get("presence_sensitivity") == 2
     assert ep.tuya_manufacturer.get("fading_time") == 3
+
+
+async def test_sooucan5_datapoints(zigpy_device_from_v2_quirk):
+    """Test the datapoints above 100 of the YXZBRB58 presence sensor."""
+    quirked = zigpy_device_from_v2_quirk("_TZE204_sooucan5", "TS0601")
+    ep = quirked.endpoints[1]
+    cluster = ep.tuya_manufacturer
+
+    for msg in (
+        b"\x09\x4c\x02\x00\x05\x65\x02\x00\x04\x00\x00\x00\x64",  # 100 lx
+        b"\x09\x4c\x02\x00\x05\x66\x02\x00\x04\x00\x00\x00\x02",  # 0.2 s delay
+        b"\x09\x4c\x02\x00\x05\x67\x02\x00\x04\x00\x00\x03\xe8",  # 100 s fading time
+        b"\x09\x4c\x02\x00\x05\x68\x04\x00\x01\x02",  # radar scene, not mapped
+        b"\x09\x4c\x02\x00\x05\x69\x02\x00\x04\x00\x00\x00\xfa",  # 2.5 m distance
+    ):
+        hdr, data = cluster.deserialize(msg)
+        cluster.handle_get_data(data.data)
+
+    assert ep.illuminance.get("measured_value") == 20001  # 10000 * log10(100 lx) + 1
+    assert cluster.get("detection_delay") == 2
+    assert cluster.get("fading_time") == 1000
+    assert cluster.get("distance") == 250
+
+    entry = DEVICE_REGISTRY.match_entry(quirked)
+    metadata = {
+        entity.resolved_unique_id_suffix: entity
+        for entity in entry.zha_device_factory.quirk_definition.entity_metadata
+    }
+    assert metadata["detection_delay"].multiplier == 0.1
+    assert metadata["fading_time"].multiplier == 0.1
+    assert metadata["distance"].divisor == 100
