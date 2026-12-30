@@ -214,6 +214,58 @@ async def test_xiaomi_motion(zigpy_device_from_quirk, quirk):
     assert occupancy_listener.attribute_updates[1][1] == 0
 
 
+@pytest.mark.parametrize(
+    "quirk",
+    (
+        zhaquirks.xiaomi.aqara.motion_aq2.MotionAQ2,
+        zhaquirks.xiaomi.aqara.motion_aq2b.MotionAQ2,
+        zhaquirks.xiaomi.mija.motion.Motion,
+    ),
+)
+async def test_xiaomi_motion_occupancy_read(zigpy_device_from_quirk, quirk):
+    """Test that reading an occupied state sends motion and is reset like a report."""
+
+    motion_dev = zigpy_device_from_quirk(quirk)
+    motion_listener = ClusterListener(motion_dev.endpoints[1].ias_zone)
+    occupancy_cluster = motion_dev.endpoints[1].occupancy
+    occupancy = OccupancySensing.AttributeDefs.occupancy
+
+    async def read_occupancy(value: OccupancySensing.Occupancy) -> None:
+        rsp = [
+            [
+                foundation.ReadAttributeRecord(
+                    attrid=occupancy.id,
+                    status=foundation.Status.SUCCESS,
+                    value=TypeValue(type=DataTypeId.map8, value=t.bitmap8(value)),
+                )
+            ]
+        ]
+        with mock.patch.object(
+            occupancy_cluster, "_read_attributes", mock.AsyncMock(return_value=rsp)
+        ):
+            success, failure = await occupancy_cluster.read_attributes([occupancy.id])
+        assert success == {occupancy.id: value}
+        assert not failure
+
+    # reading an unoccupied state doesn't send motion or start the timer
+    await read_occupancy(OccupancySensing.Occupancy.Unoccupied)
+    assert len(motion_listener.cluster_commands) == 0
+    assert occupancy_cluster._timer_handle is None
+
+    # reading an occupied state does both
+    with mock.patch.object(occupancy_cluster, "reset_s", 0):
+        await read_occupancy(OccupancySensing.Occupancy.Occupied)
+
+    assert len(motion_listener.cluster_commands) == 1
+    assert motion_listener.cluster_commands[0][1] == ZONE_STATUS_CHANGE_COMMAND
+    assert motion_listener.cluster_commands[0][2][0] == ON
+    assert occupancy_cluster.get(occupancy.id) == OccupancySensing.Occupancy.Occupied
+
+    # the timer sets it back to unoccupied
+    await asyncio.sleep(0.1)
+    assert occupancy_cluster.get(occupancy.id) == OccupancySensing.Occupancy.Unoccupied
+
+
 @pytest.mark.parametrize("presence", [0, 1, 0xFF, 2, None])
 @pytest.mark.parametrize("initial", [0, 1])
 async def test_aqara_fp1_heartbeat(zigpy_device_from_quirk, presence, initial):
