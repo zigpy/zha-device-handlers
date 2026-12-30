@@ -8,11 +8,26 @@ round-trip.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import typing
 
 from zigpy.typing import UNDEFINED, UndefinedType
 import zigpy.zcl
-from zigpy.zcl import foundation
+from zigpy.zcl import (
+    AttributeReadEvent,
+    AttributeReportedEvent,
+    AttributeUpdatedEvent,
+    AttributeWrittenEvent,
+    foundation,
+)
+
+# The events carrying a new or refreshed value of a cluster attribute
+type AttributeEvent = (
+    AttributeReadEvent
+    | AttributeReportedEvent
+    | AttributeUpdatedEvent
+    | AttributeWrittenEvent
+)
 
 
 class CustomCluster(zigpy.zcl.Cluster):
@@ -102,6 +117,35 @@ class CustomCluster(zigpy.zcl.Cluster):
             return self._CONSTANT_ATTRIBUTES[attr_def.id]
 
         return super().get(key, default)
+
+    def _listen_to_attribute_events(
+        self,
+        handler: Callable[[AttributeEvent], None],
+        *,
+        reads: bool = False,
+        writes: bool = False,
+    ) -> None:
+        """Call `handler` for attribute reports and updates of this cluster.
+
+        `reads` adds values read from the device, `writes` adds values successfully
+        written to it. If the quirk changes the reported or read value of a defined
+        attribute, it arrives as an `AttributeUpdatedEvent` instead, for reads also
+        without `reads`.
+        """
+        self.on_event(AttributeReportedEvent.event_type, handler)
+        self.on_event(AttributeUpdatedEvent.event_type, handler)
+
+        if reads:
+            self.on_event(AttributeReadEvent.event_type, handler)
+
+        if writes:
+
+            def handle_write(event: AttributeWrittenEvent) -> None:
+                # The event is also emitted for writes the device rejected
+                if event.status == foundation.Status.SUCCESS:
+                    handler(event)
+
+            self.on_event(AttributeWrittenEvent.event_type, handle_write)
 
     def is_attribute_unsupported(
         self, attr: int | str | foundation.ZCLAttributeDef

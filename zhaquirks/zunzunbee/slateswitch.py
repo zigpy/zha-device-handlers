@@ -1,10 +1,10 @@
 """ZunZunBee button device."""
 
-from zigpy.zcl import AttributeReportedEvent, AttributeUpdatedEvent, ClusterType
+from zigpy.zcl import ClusterType
 from zigpy.zcl.clusters.security import IasZone
 
 from zhaquirks.builder import ButtonEvent, ButtonEventType, QuirkBuilder
-from zhaquirks.clusters import CustomCluster
+from zhaquirks.clusters import AttributeEvent, CustomCluster
 from zhaquirks.const import (
     BUTTON,
     BUTTON_1,
@@ -47,12 +47,9 @@ class ZunZunBeeIASCluster(CustomCluster, IasZone):
     def __init__(self, *args, **kwargs):
         """Init."""
         super().__init__(*args, **kwargs)
-        self.on_event(AttributeReportedEvent.event_type, self._handle_attribute_event)
-        self.on_event(AttributeUpdatedEvent.event_type, self._handle_attribute_event)
+        self._listen_to_attribute_events(self._handle_attribute_event)
 
-    def _handle_attribute_event(
-        self, event: AttributeReportedEvent | AttributeUpdatedEvent
-    ) -> None:
+    def _handle_attribute_event(self, event: AttributeEvent) -> None:
         """Handle attribute report/update event to emit button press events."""
         if event.attribute_id != self.AttributeDefs.zone_status.id:
             return

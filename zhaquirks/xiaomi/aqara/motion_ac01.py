@@ -6,10 +6,10 @@ from typing import Any
 
 from zigpy import types
 from zigpy.profiles import zha
-from zigpy.zcl import AttributeReportedEvent, AttributeUpdatedEvent
 from zigpy.zcl.clusters.general import Basic, DeviceTemperature, Identify, Ota
 from zigpy.zcl.clusters.measurement import OccupancySensing
 
+from zhaquirks.clusters import AttributeEvent
 from zhaquirks.const import (
     COMMAND,
     DEVICE_TYPE,
@@ -64,9 +64,7 @@ class OppleCluster(XiaomiAqaraE1Cluster):
         RESET_NO_PRESENCE_STATUS: ("reset_no_presence_status", types.uint8_t, True),
     }
 
-    def _handle_attribute_event(
-        self, event: AttributeReportedEvent | AttributeUpdatedEvent
-    ) -> None:
+    def _handle_attribute_event(self, event: AttributeEvent) -> None:
         """Update occupancy from the presence state included in heartbeats."""
         super()._handle_attribute_event(event)
         if event.attribute_id != XIAOMI_AQARA_ATTRIBUTE_E1:

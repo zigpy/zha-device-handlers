@@ -11,13 +11,7 @@ from zigpy import types as t
 import zigpy.device
 from zigpy.profiles import zha
 from zigpy.typing import AddressingMode
-from zigpy.zcl import (
-    AttributeReadEvent,
-    AttributeReportedEvent,
-    AttributeUpdatedEvent,
-    Cluster,
-    foundation,
-)
+from zigpy.zcl import AttributeReadEvent, Cluster, foundation
 from zigpy.zcl.clusters.general import (
     AnalogInput,
     Basic,
@@ -46,7 +40,7 @@ from zhaquirks import (
     OccupancyWithReset,
     QuickInitDevice,
 )
-from zhaquirks.clusters import CustomCluster
+from zhaquirks.clusters import AttributeEvent, CustomCluster
 from zhaquirks.const import (
     ATTRIBUTE_ID,
     ATTRIBUTE_NAME,
@@ -168,13 +162,9 @@ class XiaomiCluster(CustomCluster):
     def __init__(self, *args, **kwargs):
         """Init."""
         super().__init__(*args, **kwargs)
-        self.on_event(AttributeReportedEvent.event_type, self._handle_attribute_event)
-        self.on_event(AttributeUpdatedEvent.event_type, self._handle_attribute_event)
-        self.on_event(AttributeReadEvent.event_type, self._handle_attribute_event)
+        self._listen_to_attribute_events(self._handle_attribute_event, reads=True)
 
-    def _handle_attribute_event(
-        self, event: AttributeReportedEvent | AttributeUpdatedEvent | AttributeReadEvent
-    ) -> None:
+    def _handle_attribute_event(self, event: AttributeEvent) -> None:
         """Handle attribute report event and dispatch Xiaomi blob data."""
         attrid = event.attribute_id
         value = event.value

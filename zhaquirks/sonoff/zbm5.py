@@ -4,15 +4,9 @@ import asyncio
 from typing import Any, Final
 
 import zigpy.types as t
-from zigpy.zcl import (
-    AttributeReadEvent,
-    AttributeReportedEvent,
-    AttributeUpdatedEvent,
-    AttributeWrittenEvent,
-    ClusterType,
-)
+from zigpy.zcl import ClusterType
 from zigpy.zcl.clusters.general import OnOff
-from zigpy.zcl.foundation import BaseAttributeDefs, Status, ZCLAttributeDef
+from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
 from zhaquirks import LocalDataCluster
 from zhaquirks.builder import (
@@ -24,7 +18,7 @@ from zhaquirks.builder import (
     EntityType,
     QuirkBuilder,
 )
-from zhaquirks.clusters import CustomCluster
+from zhaquirks.clusters import AttributeEvent, CustomCluster
 from zhaquirks.const import (
     BUTTON_1,
     BUTTON_2,
@@ -79,21 +73,12 @@ class SonoffCluster(CustomCluster):
     def __init__(self, *args, **kwargs):
         """Init and listen for mask attribute changes."""
         super().__init__(*args, **kwargs)
-        self.on_event(AttributeReadEvent.event_type, self._handle_mask_change)
-        self.on_event(AttributeReportedEvent.event_type, self._handle_mask_change)
-        self.on_event(AttributeUpdatedEvent.event_type, self._handle_mask_change)
-        self.on_event(AttributeWrittenEvent.event_type, self._handle_mask_change)
+        self._listen_to_attribute_events(
+            self._handle_mask_change, reads=True, writes=True
+        )
 
-    def _handle_mask_change(
-        self,
-        event: AttributeReadEvent
-        | AttributeReportedEvent
-        | AttributeUpdatedEvent
-        | AttributeWrittenEvent,
-    ) -> None:
+    def _handle_mask_change(self, event: AttributeEvent) -> None:
         """Sync relay states to local config cluster on mask change."""
-        if isinstance(event, AttributeWrittenEvent) and event.status != Status.SUCCESS:
-            return
         if event.attribute_id == self.AttributeDefs.detach_relay_mask.id:
             self.endpoint.sonoff_input_config.update_relay_states(event.value)
 

@@ -6,13 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from zigpy import types as t
-from zigpy.zcl import (
-    AttributeReadEvent,
-    AttributeReportedEvent,
-    AttributeUpdatedEvent,
-    Cluster,
-    foundation,
-)
+from zigpy.zcl import AttributeReadEvent, AttributeReportedEvent, Cluster, foundation
 from zigpy.zcl.clusters.closures import WindowCovering
 from zigpy.zcl.clusters.general import (
     AnalogOutput,
@@ -24,6 +18,7 @@ from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, ZCLAttributeDef
 
 from zhaquirks import CustomCluster
 from zhaquirks.builder import BinarySensorDeviceClass, QuirkBuilder
+from zhaquirks.clusters import AttributeEvent
 from zhaquirks.xiaomi import (
     LUMI,
     BasicCluster,
@@ -169,9 +164,7 @@ class XiaomiAqaraRollerE1(XiaomiAqaraE1Cluster):
             is_manufacturer_specific=True,
         )
 
-    def _handle_attribute_event(
-        self, event: AttributeReportedEvent | AttributeUpdatedEvent | AttributeReadEvent
-    ) -> None:
+    def _handle_attribute_event(self, event: AttributeEvent) -> None:
         """Forward the battery percentage to the power cluster."""
         super()._handle_attribute_event(event)
 

@@ -27,12 +27,7 @@ import zigpy.endpoint
 import zigpy.types as t
 from zigpy.typing import UNDEFINED, UndefinedType
 from zigpy.util import ListenableMixin
-from zigpy.zcl import (
-    AttributeReportedEvent,
-    AttributeUnsupportedEvent,
-    AttributeUpdatedEvent,
-    foundation,
-)
+from zigpy.zcl import AttributeUnsupportedEvent, foundation
 from zigpy.zcl.clusters.general import LevelControl, PowerConfiguration
 from zigpy.zcl.clusters.measurement import OccupancySensing
 from zigpy.zcl.clusters.security import IasZone
@@ -45,7 +40,7 @@ from zhaquirks.builder.metadata import (
     validate_button_event_matches,
     validate_button_event_triggers,
 )
-from zhaquirks.clusters import CustomCluster
+from zhaquirks.clusters import AttributeEvent, CustomCluster
 from zhaquirks.legacy import (
     DEVICE_REGISTRY,
     PENDING_LEGACY_QUIRKS,
@@ -189,8 +184,7 @@ class EventableCluster(CustomCluster):
     def __init__(self, *args, **kwargs):
         """Init."""
         super().__init__(*args, **kwargs)
-        self.on_event(AttributeReportedEvent.event_type, self._handle_attribute_report)
-        self.on_event(AttributeUpdatedEvent.event_type, self._handle_attribute_report)
+        self._listen_to_attribute_events(self._handle_attribute_report)
 
     def handle_cluster_request(
         self,
@@ -210,9 +204,7 @@ class EventableCluster(CustomCluster):
                 args,
             )
 
-    def _handle_attribute_report(
-        self, event: AttributeReportedEvent | AttributeUpdatedEvent
-    ) -> None:
+    def _handle_attribute_report(self, event: AttributeEvent) -> None:
         """Handle attribute report or update event."""
         self.listener_event(
             ZHA_SEND_EVENT,
@@ -489,12 +481,9 @@ class OccupancyWithReset(_Occupancy):
     def __init__(self, *args, **kwargs):
         """Init."""
         super().__init__(*args, **kwargs)
-        self.on_event(AttributeReportedEvent.event_type, self._handle_attribute_event)
-        self.on_event(AttributeUpdatedEvent.event_type, self._handle_attribute_event)
+        self._listen_to_attribute_events(self._handle_attribute_event)
 
-    def _handle_attribute_event(
-        self, event: AttributeReportedEvent | AttributeUpdatedEvent
-    ) -> None:
+    def _handle_attribute_event(self, event: AttributeEvent) -> None:
         """Handle attribute report/update event."""
         if event.attribute_id == OCCUPANCY_STATE and event.value == ON:
             if self._timer_handle:

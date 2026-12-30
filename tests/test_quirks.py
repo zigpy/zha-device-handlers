@@ -1393,6 +1393,110 @@ async def test_custom_cluster_constant_attributes_not_cached(
         assert read_mock.call_count == 0
 
 
+@pytest.mark.parametrize("writes", [False, True])
+@pytest.mark.parametrize("reads", [False, True])
+async def test_custom_cluster_listen_to_attribute_events(
+    device_mock, reads: bool, writes: bool
+) -> None:
+    """Test which attribute events reach a handler of a custom cluster."""
+    registry = DeviceRegistry()
+
+    class TestCluster(CustomCluster):
+        """Test cluster, doubling the values of one attribute."""
+
+        cluster_id = 0x1234
+
+        class AttributeDefs(foundation.BaseAttributeDefs):
+            """Attribute definitions."""
+
+            plain = foundation.ZCLAttributeDef(id=1, type=t.uint8_t)
+            doubled = foundation.ZCLAttributeDef(id=2, type=t.uint8_t)
+
+        def _update_attribute(self, attrid, value):
+            if attrid == self.AttributeDefs.doubled.id:
+                value = value * 2
+            super()._update_attribute(attrid, value)
+
+    (
+        QuirkBuilder(device_mock.manufacturer, device_mock.model)
+        .adds(TestCluster)
+        .add_to_registry(registry)
+    )
+    cluster = registry.resolve(device_mock).endpoints[1].in_clusters[0x1234]
+    plain = TestCluster.AttributeDefs.plain
+    doubled = TestCluster.AttributeDefs.doubled
+
+    events = []
+    cluster._listen_to_attribute_events(events.append, reads=reads, writes=writes)
+
+    def received() -> list[tuple[type, int, int]]:
+        result = [(type(event), event.attribute_id, event.value) for event in events]
+        events.clear()
+        return result
+
+    def value(number: int) -> foundation.TypeValue:
+        return foundation.TypeValue(
+            type=foundation.DataTypeId.uint8, value=t.uint8_t(number)
+        )
+
+    # updates by the quirk
+    cluster.update_attribute(plain.id, 1)
+    assert received() == [(zcl.AttributeUpdatedEvent, plain.id, 1)]
+
+    # reports, the changed value arrives as an update
+    report = foundation.GENERAL_COMMANDS[
+        foundation.GeneralCommand.Report_Attributes
+    ].schema(
+        attribute_reports=[
+            foundation.Attribute(attrid=plain.id, value=value(2)),
+            foundation.Attribute(attrid=doubled.id, value=value(2)),
+        ]
+    )
+    hdr = foundation.ZCLHeader.general(
+        tsn=1,
+        command_id=foundation.GeneralCommand.Report_Attributes,
+        direction=foundation.Direction.Server_to_Client,
+    )
+    hdr.frame_control = hdr.frame_control.replace(disable_default_response=True)
+    cluster.handle_cluster_general_request(hdr, report)
+    assert received() == [
+        (zcl.AttributeReportedEvent, plain.id, 2),
+        (zcl.AttributeUpdatedEvent, doubled.id, 4),
+    ]
+
+    # reads, the changed value arrives as an update even without `reads`
+    rsp = [
+        [
+            foundation.ReadAttributeRecord(
+                attrid=attr.id, status=foundation.Status.SUCCESS, value=value(3)
+            )
+            for attr in (plain, doubled)
+        ]
+    ]
+    with mock.patch.object(
+        cluster, "_read_attributes", mock.AsyncMock(return_value=rsp)
+    ):
+        await cluster.read_attributes([plain, doubled])
+    assert received() == [
+        *([(zcl.AttributeReadEvent, plain.id, 3)] if reads else []),
+        (zcl.AttributeUpdatedEvent, doubled.id, 6),
+    ]
+
+    # writes, without the one that the device rejects
+    rsp = [
+        [
+            foundation.WriteAttributesStatusRecord(
+                status=foundation.Status.READ_ONLY, attrid=doubled.id
+            )
+        ]
+    ]
+    with mock.patch.object(
+        cluster, "write_attributes_raw", mock.AsyncMock(return_value=rsp)
+    ):
+        await cluster.write_attributes({plain: 4, doubled: 4})
+    assert received() == ([(zcl.AttributeWrittenEvent, plain.id, 4)] if writes else [])
+
+
 @pytest.mark.parametrize(
     "reported, cached",
     [
