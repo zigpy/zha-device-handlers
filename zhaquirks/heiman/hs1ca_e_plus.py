@@ -9,11 +9,12 @@ from zhaquirks.builder import (
     QuirkBuilder,
     ReportingConfig,
 )
-from zhaquirks.heiman import HeimanAlarmCluster
+from zhaquirks.heiman import HeimanAlarmCluster, HeimanCOIasZone
 
 heiman_co_quirk = (
     QuirkBuilder()
     .replaces(HeimanAlarmCluster)
+    .replaces(HeimanCOIasZone)
     .exposes_feature(SIREN_BASIC)
     .change_entity_metadata(
         endpoint_id=1,
