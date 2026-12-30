@@ -3,12 +3,16 @@
 from unittest import mock
 
 import pytest
+from zha.quirks import DEVICE_REGISTRY
+from zigpy.profiles import zha
 import zigpy.types as t
-from zigpy.zcl import AttributeUpdatedEvent
+from zigpy.zcl import AttributeUpdatedEvent, ClusterType
+from zigpy.zcl.clusters.general import Basic, PowerConfiguration
 from zigpy.zcl.clusters.security import IasZone
 
 import zhaquirks
 import zhaquirks.linxura
+from zhaquirks.linxura.button import LinxuraButton
 
 zhaquirks.setup()
 
@@ -129,3 +133,87 @@ async def test_button_triggers(zigpy_device_from_quirk, message, button, press_t
             "press_type": press_type,
         },
     )
+
+
+@pytest.fixture(params=["Smart Controller", "Aura Smart Button"])
+def linxura_device(request, zigpy_device_from_quirk, zigpy_device_from_v2_quirk):
+    """Resolve both Linxura models through the device registry."""
+    if request.param == "Smart Controller":
+        raw = zigpy_device_from_quirk(LinxuraButton, apply_quirk=False)
+        return DEVICE_REGISTRY.resolve(raw), 4
+
+    device = zigpy_device_from_v2_quirk(
+        "Linxura",
+        "Aura Smart Button",
+        cluster_ids={
+            1: {
+                Basic.cluster_id: ClusterType.Server,
+                PowerConfiguration.cluster_id: ClusterType.Server,
+                IasZone.cluster_id: ClusterType.Server,
+            }
+        },
+    )
+    return device, 12
+
+
+@pytest.mark.parametrize(
+    "press_code, press_type",
+    [
+        (1, "remote_button_short_press"),
+        (2, "remote_button_double_press"),
+        (3, "remote_button_double_press"),
+        (4, "remote_button_long_press"),
+        (5, "remote_button_long_press"),
+    ],
+)
+async def test_linxura_reports_and_triggers(linxura_device, press_code, press_type):
+    """Decode every valid code and repeated reports into exactly one event each."""
+    device, button_count = linxura_device
+    cluster = device.endpoints[1].ias_zone
+    listener = mock.MagicMock()
+    cluster.add_listener(listener)
+
+    for button in range(1, button_count + 1):
+        # Attribute report format from the original Linxura packet fixtures.
+        value = (button - 1) * 6 + press_code
+        for sequence in range(2):
+            message = bytes([0x18, sequence, 0x0A, 0x02, 0x00, 0x19]) + value.to_bytes(
+                2, "little"
+            )
+            listener.reset_mock()
+            device.packet_received(
+                t.ZigbeePacket(
+                    profile_id=zha.PROFILE_ID,
+                    cluster_id=IasZone.cluster_id,
+                    src_ep=1,
+                    dst_ep=1,
+                    data=t.SerializableBytes(message),
+                )
+            )
+            command = f"button_{button}_{press_type}"
+            listener.zha_send_event.assert_called_once_with(
+                command, {"button": f"button_{button}", "press_type": press_type}
+            )
+            assert device.device_automation_triggers[
+                (press_type, f"button_{button}")
+            ] == {
+                "command": command,
+                "cluster_id": IasZone.cluster_id,
+            }
+
+
+async def test_linxura_invalid_codes(linxura_device):
+    """Discard separator codes and codes outside each model's button range."""
+    device, button_count = linxura_device
+    cluster = device.endpoints[1].ias_zone
+    listener = mock.MagicMock()
+    cluster.add_listener(listener)
+    for value in [
+        -1,
+        *range(0, button_count * 6, 6),
+        *range(button_count * 6, 73),
+        65535,
+    ]:
+        cluster.update_attribute(IasZone.AttributeDefs.zone_status.id, value)
+    cluster.update_attribute(IasZone.AttributeDefs.zone_type.id, 1)
+    listener.zha_send_event.assert_not_called()
