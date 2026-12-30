@@ -58,6 +58,33 @@ async def test_moes_zs_d1(zigpy_device_from_v2_quirk, manufacturer):
     assert commands[0].datapoints[0].data.payload == 800
 
 
+async def test_whpb9yts_brightness_dp(zigpy_device_from_v2_quirk):
+    """Test the dimmer that has its brightness on DP 3 instead of DP 2."""
+
+    dimmer = zigpy_device_from_v2_quirk("_TZE200_whpb9yts", "TS0601")
+    endpoint = dimmer.endpoints[1]
+    tuya_cluster = endpoint.tuya_manufacturer
+
+    # DP 3 reports the brightness: 800 of 1000
+    hdr, data = tuya_cluster.deserialize(
+        b"\x09\x01\x02\x00\x01\x03\x02\x00\x04\x00\x00\x03\x20"
+    )
+    assert tuya_cluster.handle_get_data(data.data) == foundation.Status.SUCCESS
+    assert endpoint.level.get(LevelControl.AttributeDefs.current_level.name) == 204
+
+    with mock.patch.object(
+        tuya_cluster.endpoint, "request", return_value=foundation.Status.SUCCESS
+    ) as request:
+        await endpoint.level.move_to_level_with_on_off(level=102, transition_time=0)
+        await wait_for_zigpy_tasks()
+
+    # DP 1 turns the light on, then DP 3 sets the brightness: 400 of 1000
+    assert [call.kwargs["data"][5:] for call in request.call_args_list] == [
+        b"\x01\x01\x00\x01\x01",
+        b"\x03\x02\x00\x04\x00\x00\x01\x90",
+    ]
+
+
 async def test_command(zigpy_device_from_v2_quirk):
     """Test write cluster attributes."""
 

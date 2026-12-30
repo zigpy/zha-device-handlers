@@ -64,7 +64,6 @@ class TuyaSingleSwitchDimmer(TuyaDimmerSwitch):
     signature = {
         MODELS_INFO: [
             ("_TZE200_dfxkcots", "TS0601"),
-            ("_TZE200_whpb9yts", "TS0601"),
             ("_TZE200_ebwgzdqq", "TS0601"),
             ("_TZE200_9i9dt8is", "TS0601"),
             ("_TZE200_swaamsoy", "TS0601"),
@@ -251,6 +250,24 @@ class TuyaSingleSwitchDimmerGPWithED00(TuyaDimmerSwitch):
         ep_attribute=TuyaLevelControl.ep_attribute,
         attribute_name=LevelControl.AttributeDefs.current_level.name,
         converter=lambda value: (value * 255) // 1000,
+        dp_converter=lambda value: (value * 1000) // 255,
+    )
+    .adds(TuyaLevelControl)
+    .replaces_endpoint(1, device_type=zha.DeviceType.DIMMABLE_LIGHT)
+    .add_to_registry()
+)
+
+
+(
+    # This dimmer has its brightness on DP 3, which is the minimum brightness on others:
+    # https://github.com/Koenkk/zigbee2mqtt/issues/23059
+    TuyaQuirkBuilder("_TZE200_whpb9yts", "TS0601")
+    .tuya_onoff(dp_id=1, onoff_cfg=TuyaOnOff)
+    .tuya_dp(
+        dp_id=3,
+        ep_attribute=TuyaLevelControl.ep_attribute,
+        attribute_name=LevelControl.AttributeDefs.current_level.name,
+        converter=lambda value: round(value * 255 / 1000),
         dp_converter=lambda value: (value * 1000) // 255,
     )
     .adds(TuyaLevelControl)
