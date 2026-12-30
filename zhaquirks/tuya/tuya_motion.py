@@ -330,23 +330,31 @@ base_tuya_motion = (
         translation_key="self_test",
         fallback_name="Self test result",
     )
-    .tuya_switch(
+    .tuya_number(
         dp_id=101,
-        attribute_name="find_switch",
-        entity_type=EntityType.STANDARD,
-        translation_key="led_indicator",
-        fallback_name="LED indicator",
+        attribute_name="detection_delay",
+        type=t.uint16_t,
+        device_class=NumberDeviceClass.DURATION,
+        unit=UnitOfTime.SECONDS,
+        min_value=0,
+        max_value=10,
+        step=0.1,
+        multiplier=0.1,
+        translation_key="detection_delay",
+        fallback_name="Detection delay",
     )
     .tuya_number(
         dp_id=102,
-        attribute_name="presence_sensitivity",
+        attribute_name="fading_time",
         type=t.uint16_t,
+        device_class=NumberDeviceClass.DURATION,
+        unit=UnitOfTime.SECONDS,
         min_value=0,
-        max_value=10,
-        step=1,
+        max_value=1500,
+        step=0.1,
         multiplier=0.1,
-        translation_key="presence_sensitivity",
-        fallback_name="Presence sensitivity",
+        translation_key="fading_time",
+        fallback_name="Fading time",
     )
     .tuya_illuminance(dp_id=104)
     # 103 cli, z2m lists as not working
