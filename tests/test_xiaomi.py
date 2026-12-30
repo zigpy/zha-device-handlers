@@ -1578,6 +1578,52 @@ async def test_aqara_smoke_sensor_xiaomi_attribute_report(
 
 
 @pytest.mark.parametrize(
+    "voltage_mv, expected_percentage",
+    (
+        (3126, 100),
+        (2891, 100),
+        (2890, 75),
+        (2821, 75),
+        (2820, 50),
+        (2751, 50),
+        (2750, 25),
+        (2700, 25),
+        (2681, 25),
+        (2680, 10),
+        (2500, 10),
+        (2132, 10),
+    ),
+)
+async def test_aqara_smoke_sensor_battery(
+    zigpy_device_from_quirk, voltage_mv, expected_percentage
+):
+    """Test the battery percentage of the Aqara smoke sensor from its voltage report."""
+    raw_report = bytes.fromhex(
+        "1C5F11E10AF700413E0121"
+        + t.uint16_t(voltage_mv).serialize().hex()
+        + "0328190421A81305211E0006240200000000082111010A21"
+        "00000C20016620036720016821A800A0210000A12000A22000A32000A42000A52000"
+    )
+
+    device = zigpy_device_from_quirk(zhaquirks.xiaomi.aqara.smoke.LumiSensorSmokeAcn03)
+    opple_cluster = device.endpoints[1].opple_cluster
+
+    device.packet_received(
+        t.ZigbeePacket(
+            profile_id=zha.PROFILE_ID,
+            cluster_id=opple_cluster.cluster_id,
+            src_ep=opple_cluster.endpoint.endpoint_id,
+            dst_ep=opple_cluster.endpoint.endpoint_id,
+            data=t.SerializableBytes(raw_report),
+        )
+    )
+
+    power_cluster = device.endpoints[1].power
+    assert power_cluster["battery_voltage"] == round(voltage_mv / 100, 1)
+    assert power_cluster["battery_percentage_remaining"] == expected_percentage * 2
+
+
+@pytest.mark.parametrize(
     "attr_redirect, attr_no_redirect",
     [
         ("system_mode", "unoccupied_heating_setpoint"),
