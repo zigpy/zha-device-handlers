@@ -1,5 +1,7 @@
 """Tests for Ikea Starkvind quirks."""
 
+import asyncio
+from contextlib import nullcontext
 from unittest import mock
 
 import pytest
@@ -9,6 +11,7 @@ from zigpy.zcl.clusters.general import (
     Basic,
     LevelControl,
     OnOff,
+    Ota,
     PowerConfiguration,
     Scenes,
 )
@@ -27,6 +30,7 @@ from zhaquirks.const import (
     LONG_RELEASE,
 )
 from zhaquirks.ikea import IKEA
+import zhaquirks.ikea.blinds
 from zhaquirks.ikea.fivebtnremote import (
     IkeaTradfriRemote1,
     IkeaTradfriRemote2,
@@ -215,14 +219,397 @@ async def test_double_power_config_firmware(
             assert f"sw_build_id is not a number: {firmware} for device" in caplog.text
 
 
+def _mock_sw_build_id_read(firmware, status=foundation.Status.SUCCESS):
+    """Return a fake _read_attributes that answers every read with firmware."""
+
+    def mock_read(attributes, manufacturer=None):
+        records = [
+            foundation.ReadAttributeRecord(
+                attr, status, foundation.TypeValue(None, firmware)
+            )
+            for attr in attributes
+        ]
+        return (records,)
+
+    return mock_read
+
+
+@pytest.mark.parametrize(
+    "cached_fw, read_fw, pct_device, pct_before_read, pct_after_read",
+    (
+        ("2.3.079", "24.4.13", 180, 360, 180),  # updated over the air, no doubling
+        ("2.3.079", "2.3.079", 50, 100, 100),  # still old firmware, doubling
+        ("24.4.13", "24.4.13", 180, 180, 180),  # still new firmware, no doubling
+        ("24.4.13", "2.3.079", 50, 50, 100),  # downgraded, doubling
+    ),
+)
+async def test_double_power_config_outdated_firmware(
+    zigpy_device_from_quirk,
+    cached_fw,
+    read_fw,
+    pct_device,
+    pct_before_read,
+    pct_after_read,
+):
+    """Test a cached sw_build_id is read again once per run and after an OTA update."""
+
+    device = zigpy_device_from_quirk(zhaquirks.ikea.blinds.IkeaTradfriRollerBlinds)
+
+    basic_cluster = device.endpoints[1].basic
+    sw_build_id = Basic.AttributeDefs.sw_build_id.id
+    ota_cluster = device.endpoints[1].out_clusters[Ota.cluster_id]
+    current_file_version = Ota.AttributeDefs.current_file_version.id
+
+    power_cluster = device.endpoints[1].power
+    battery_pct_id = PowerConfiguration.AttributeDefs.battery_percentage_remaining.id
+
+    # sw_build_id and the OTA file version are cached from before this run
+    basic_cluster.update_attribute(sw_build_id, cached_fw)
+    ota_cluster.update_attribute(current_file_version, 0x24040013)
+
+    p1 = mock.patch.object(power_cluster, "create_catching_task")
+    p2 = mock.patch.object(
+        basic_cluster,
+        "_read_attributes",
+        mock.AsyncMock(side_effect=_mock_sw_build_id_read(read_fw)),
+    )
+
+    with p1 as mock_task, p2 as request_mock:
+        # first battery report of the run: doubled based on the cached firmware,
+        # and sw_build_id is read again in the background
+        power_listener = ClusterListener(power_cluster)
+        power_cluster.update_attribute(battery_pct_id, pct_device)
+        assert power_listener.attribute_updates == [(battery_pct_id, pct_before_read)]
+        assert mock_task.call_count == 1
+
+        await mock_task.call_args[0][0]
+        assert request_mock.call_count == 1
+        assert request_mock.mock_calls[0][1][0][0] == sw_build_id
+
+        # the percentage is only updated again if the read firmware changed the doubling
+        assert power_cluster.get(battery_pct_id) == pct_after_read
+        expected_updates = [(battery_pct_id, pct_before_read)]
+        if pct_after_read != pct_before_read:
+            expected_updates.append((battery_pct_id, pct_after_read))
+        assert power_listener.attribute_updates == expected_updates
+        assert mock_task.call_count == 1  # no new read started by that update
+
+        # no further reads while the OTA file version stays the same
+        mock_task.reset_mock()
+        request_mock.reset_mock()
+        power_cluster.update_attribute(battery_pct_id, pct_device)
+        assert power_cluster.get(battery_pct_id) == pct_after_read
+        assert mock_task.call_count == 0
+
+        # the device reports another OTA file version after an update: read again
+        ota_cluster.update_attribute(current_file_version, 0x24040014)
+        power_cluster.update_attribute(battery_pct_id, pct_device)
+        assert mock_task.call_count == 1
+        await mock_task.call_args[0][0]
+        assert request_mock.call_count == 1
+
+        # bind() reads sw_build_id and records the OTA file version as well
+        mock_task.reset_mock()
+        request_mock.reset_mock()
+        ota_cluster.update_attribute(current_file_version, 0x24040015)
+        with mock.patch("zigpy.zcl.Cluster.bind", mock.AsyncMock()):
+            await power_cluster.bind()
+        assert request_mock.call_count == 1
+        power_cluster.update_attribute(battery_pct_id, pct_device)
+        assert mock_task.call_count == 0
+
+
+async def test_double_power_config_reports_during_read(zigpy_device_from_quirk):
+    """Test reports arriving before the sw_build_id read returns keep the newest value."""
+
+    device = zigpy_device_from_quirk(zhaquirks.ikea.blinds.IkeaTradfriRollerBlinds)
+
+    basic_cluster = device.endpoints[1].basic
+    basic_cluster.update_attribute(Basic.AttributeDefs.sw_build_id.id, "2.3.079")
+
+    power_cluster = device.endpoints[1].power
+    battery_pct_id = PowerConfiguration.AttributeDefs.battery_percentage_remaining.id
+
+    p1 = mock.patch.object(power_cluster, "create_catching_task")
+    p2 = mock.patch.object(
+        basic_cluster,
+        "_read_attributes",
+        mock.AsyncMock(side_effect=_mock_sw_build_id_read("24.4.13")),
+    )
+
+    with p1 as mock_task, p2:
+        # two reports, each starting a read, before the first read returns
+        power_cluster.update_attribute(battery_pct_id, 180)
+        power_cluster.update_attribute(battery_pct_id, 178)
+        assert power_cluster.get(battery_pct_id) == 356
+        assert mock_task.call_count == 2
+
+        # the first read corrects the newest cached value, not the one it started with
+        await mock_task.call_args_list[0][0][0]
+        assert power_cluster.get(battery_pct_id) == 178
+
+        # a report after the read is not doubled, the second read changes nothing
+        power_cluster.update_attribute(battery_pct_id, 176)
+        await mock_task.call_args_list[1][0][0]
+        assert power_cluster.get(battery_pct_id) == 176
+        assert mock_task.call_count == 2
+
+
+async def test_double_power_config_changes_in_flight(zigpy_device_from_quirk):
+    """Test a report and OTA version changes while a sw_build_id read is in flight."""
+
+    device = zigpy_device_from_quirk(zhaquirks.ikea.blinds.IkeaTradfriRollerBlinds)
+
+    basic_cluster = device.endpoints[1].basic
+    basic_cluster.update_attribute(Basic.AttributeDefs.sw_build_id.id, "2.3.079")
+    ota_cluster = device.endpoints[1].out_clusters[Ota.cluster_id]
+    current_file_version = Ota.AttributeDefs.current_file_version.id
+    ota_cluster.update_attribute(current_file_version, 0x24040013)
+
+    power_cluster = device.endpoints[1].power
+    battery_pct_id = PowerConfiguration.AttributeDefs.battery_percentage_remaining.id
+
+    def mock_read(attributes, manufacturer=None):
+        # the OTA file version changes during every read, a report arrives in the first
+        file_version = ota_cluster.get(current_file_version)
+        ota_cluster.update_attribute(current_file_version, file_version + 1)
+        if request_mock.call_count == 1:
+            power_cluster.update_attribute(battery_pct_id, 178)
+            assert power_cluster.get(battery_pct_id) == 356
+        return _mock_sw_build_id_read("24.4.13")(attributes)
+
+    p1 = mock.patch.object(power_cluster, "create_catching_task")
+    p2 = mock.patch.object(
+        basic_cluster, "_read_attributes", mock.AsyncMock(side_effect=mock_read)
+    )
+
+    with p1 as mock_task, p2 as request_mock:
+        power_cluster.update_attribute(battery_pct_id, 180)
+        assert power_cluster.get(battery_pct_id) == 360
+
+        # the report from during the read is corrected, not replaced by the older one
+        await mock_task.call_args_list[0][0][0]
+        assert power_cluster.get(battery_pct_id) == 178
+        assert mock_task.call_count == 2
+
+        # the read started by that report does not halve the percentage again
+        await mock_task.call_args_list[1][0][0]
+        assert power_cluster.get(battery_pct_id) == 178
+        assert request_mock.call_count == 2
+
+        # the OTA file version changed during the last read, so the next report reads again
+        power_cluster.update_attribute(battery_pct_id, 176)
+        assert power_cluster.get(battery_pct_id) == 176
+        assert mock_task.call_count == 3
+        mock_task.call_args[0][0].close()
+
+
+async def test_double_power_config_unknown_pct_during_read(zigpy_device_from_quirk):
+    """Test an unknown percentage arriving before the read returns is not halved."""
+
+    device = zigpy_device_from_quirk(zhaquirks.ikea.blinds.IkeaTradfriRollerBlinds)
+
+    basic_cluster = device.endpoints[1].basic
+    basic_cluster.update_attribute(Basic.AttributeDefs.sw_build_id.id, "2.3.079")
+
+    power_cluster = device.endpoints[1].power
+    battery_pct_id = PowerConfiguration.AttributeDefs.battery_percentage_remaining.id
+
+    p1 = mock.patch.object(power_cluster, "create_catching_task")
+    p2 = mock.patch.object(
+        basic_cluster,
+        "_read_attributes",
+        mock.AsyncMock(side_effect=_mock_sw_build_id_read("24.4.13")),
+    )
+
+    with p1 as mock_task, p2:
+        # the first report is doubled and starts a read, then the percentage is unknown
+        power_cluster.update_attribute(battery_pct_id, 180)
+        power_cluster.update_attribute(battery_pct_id, 0xFF)
+        assert power_cluster.get(battery_pct_id) == 0xFF
+        assert mock_task.call_count == 1
+
+        await mock_task.call_args[0][0]
+        assert power_cluster.get(battery_pct_id) == 0xFF
+
+
+@mock.patch("zigpy.zcl.Cluster.bind", mock.AsyncMock())
+async def test_double_power_config_bind_corrects_pct(zigpy_device_from_quirk):
+    """Test the sw_build_id read in bind() corrects a percentage doubled in this run."""
+
+    device = zigpy_device_from_quirk(zhaquirks.ikea.blinds.IkeaTradfriRollerBlinds)
+
+    basic_cluster = device.endpoints[1].basic
+    basic_cluster.update_attribute(Basic.AttributeDefs.sw_build_id.id, "2.3.079")
+
+    power_cluster = device.endpoints[1].power
+    battery_pct_id = PowerConfiguration.AttributeDefs.battery_percentage_remaining.id
+
+    p1 = mock.patch.object(power_cluster, "create_catching_task")
+    p2 = mock.patch.object(
+        basic_cluster,
+        "_read_attributes",
+        mock.AsyncMock(side_effect=_mock_sw_build_id_read("24.4.13")),
+    )
+
+    with p1 as mock_task, p2:
+        # restored from the database: no correction without a report in this run
+        power_cluster._attr_cache.set_value(
+            PowerConfiguration.AttributeDefs.battery_percentage_remaining, 200
+        )
+        await power_cluster.bind()
+        assert power_cluster.get(battery_pct_id) == 200
+
+        # sw_build_id changed back without a read: a report is doubled again
+        # and corrected by the read in the next bind()
+        basic_cluster.update_attribute(Basic.AttributeDefs.sw_build_id.id, "2.3.079")
+        power_cluster.update_attribute(battery_pct_id, 90)
+        assert power_cluster.get(battery_pct_id) == 180
+        assert mock_task.call_count == 0
+        await power_cluster.bind()
+        assert power_cluster.get(battery_pct_id) == 90
+
+
+async def test_double_power_config_unsupported_pct_during_read(zigpy_device_from_quirk):
+    """Test nothing is corrected if the percentage is not cached when the read returns."""
+
+    device = zigpy_device_from_quirk(zhaquirks.ikea.blinds.IkeaTradfriRollerBlinds)
+
+    basic_cluster = device.endpoints[1].basic
+    basic_cluster.update_attribute(Basic.AttributeDefs.sw_build_id.id, "2.3.079")
+
+    power_cluster = device.endpoints[1].power
+    battery_pct = PowerConfiguration.AttributeDefs.battery_percentage_remaining
+
+    p1 = mock.patch.object(power_cluster, "create_catching_task")
+    p2 = mock.patch.object(
+        basic_cluster,
+        "_read_attributes",
+        mock.AsyncMock(side_effect=_mock_sw_build_id_read("24.4.13")),
+    )
+
+    with p1 as mock_task, p2:
+        # the first report starts a read, then the attribute is marked unsupported
+        power_cluster.update_attribute(battery_pct.id, 180)
+        assert power_cluster.get(battery_pct.id) == 360
+        power_cluster.add_unsupported_attribute(battery_pct)
+        assert power_cluster.get(battery_pct.id) is None
+
+        power_listener = ClusterListener(power_cluster)
+        await mock_task.call_args[0][0]
+        assert power_cluster.get(battery_pct.id) is None
+        assert power_listener.attribute_updates == []
+
+        # the next report uses the firmware that was read
+        power_cluster.update_attribute(battery_pct.id, 178)
+        assert power_cluster.get(battery_pct.id) == 178
+        assert mock_task.call_count == 1
+
+
+async def test_double_power_config_no_ota_cluster(zigpy_device_from_v2_quirk):
+    """Test sw_build_id is read once per run on a device without an OTA cluster."""
+
+    device = zigpy_device_from_v2_quirk(IKEA, "Remote Control N2")
+    assert Ota.cluster_id not in device.endpoints[1].out_clusters
+
+    basic_cluster = device.endpoints[1].basic
+    basic_cluster.update_attribute(Basic.AttributeDefs.sw_build_id.id, "2.3.079")
+
+    power_cluster = device.endpoints[1].power
+    battery_pct_id = PowerConfiguration.AttributeDefs.battery_percentage_remaining.id
+
+    p1 = mock.patch.object(power_cluster, "create_catching_task")
+    p2 = mock.patch.object(
+        basic_cluster,
+        "_read_attributes",
+        mock.AsyncMock(side_effect=_mock_sw_build_id_read("24.4.13")),
+    )
+
+    with p1 as mock_task, p2:
+        power_cluster.update_attribute(battery_pct_id, 180)
+        assert power_cluster.get(battery_pct_id) == 360
+        assert mock_task.call_count == 1
+        await mock_task.call_args[0][0]
+        assert power_cluster.get(battery_pct_id) == 180
+
+        # without an OTA file version to compare, there are no further reads
+        power_cluster.update_attribute(battery_pct_id, 178)
+        assert power_cluster.get(battery_pct_id) == 178
+        assert mock_task.call_count == 1
+
+
+async def test_double_power_config_other_attribute(zigpy_device_from_quirk):
+    """Test other attributes are not doubled and start no sw_build_id read."""
+
+    device = zigpy_device_from_quirk(zhaquirks.ikea.blinds.IkeaTradfriRollerBlinds)
+    device.endpoints[1].basic.update_attribute(
+        Basic.AttributeDefs.sw_build_id.id, "2.3.079"
+    )
+
+    power_cluster = device.endpoints[1].power
+    battery_voltage_id = PowerConfiguration.AttributeDefs.battery_voltage.id
+
+    with mock.patch.object(power_cluster, "create_catching_task") as mock_task:
+        power_cluster.update_attribute(battery_voltage_id, 74)
+        assert power_cluster.get(battery_voltage_id) == 74
+        assert mock_task.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "read_side_effect, read_result",
+    (
+        (asyncio.TimeoutError, pytest.raises(asyncio.TimeoutError)),
+        (
+            _mock_sw_build_id_read(None, status=foundation.Status.FAILURE),
+            nullcontext(),
+        ),
+    ),
+    ids=("timeout", "failure_status"),
+)
+async def test_double_power_config_firmware_read_fails(
+    zigpy_device_from_quirk, read_side_effect, read_result
+):
+    """Test a failed sw_build_id read is tried again on the next battery report."""
+
+    device = zigpy_device_from_quirk(zhaquirks.ikea.blinds.IkeaTradfriRollerBlinds)
+
+    basic_cluster = device.endpoints[1].basic
+    basic_cluster.update_attribute(Basic.AttributeDefs.sw_build_id.id, "2.3.079")
+
+    power_cluster = device.endpoints[1].power
+    battery_pct_id = PowerConfiguration.AttributeDefs.battery_percentage_remaining.id
+
+    p1 = mock.patch.object(power_cluster, "create_catching_task")
+    p2 = mock.patch.object(
+        basic_cluster,
+        "_read_attributes",
+        mock.AsyncMock(side_effect=read_side_effect),
+    )
+
+    with p1 as mock_task, p2 as request_mock:
+        power_cluster.update_attribute(battery_pct_id, 50)
+        assert power_cluster.get(battery_pct_id) == 100
+        assert mock_task.call_count == 1
+        with read_result:
+            await mock_task.call_args[0][0]
+        assert request_mock.call_count == 1
+
+        # the cached firmware is still used, and the read is tried again
+        mock_task.reset_mock()
+        power_cluster.update_attribute(battery_pct_id, 50)
+        assert power_cluster.get(battery_pct_id) == 100
+        assert mock_task.call_count == 1
+        mock_task.call_args[0][0].close()
+
+
 @pytest.mark.parametrize(
     "firmware, reported, cached, reads_firmware",
     (
-        ("2.3.075", 0x00, 0, False),  # old firmware, empty
-        ("2.3.075", 0x32, 100, False),  # old firmware, 50 % doubled
+        ("2.3.075", 0x00, 0, True),  # old firmware, empty
+        ("2.3.075", 0x32, 100, True),  # old firmware, 50 % doubled
         ("2.3.075", 0xFF, 0xFF, False),  # old firmware, unknown kept as is
         ("24.4.5", 0xFF, 0xFF, False),  # new firmware, unknown kept as is
-        (None, 0x32, 0x32, True),  # firmware not cached, read to know if it is old
+        (None, 0x32, 0x32, True),  # firmware not cached, not doubled for now
         (None, 0xFF, 0xFF, False),  # firmware not needed for an unknown percentage
     ),
 )
