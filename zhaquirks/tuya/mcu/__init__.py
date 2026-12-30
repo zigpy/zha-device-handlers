@@ -798,6 +798,7 @@ class TuyaInWallLevelControl(TuyaAttributesCluster, TuyaLevelControl):
 class TuyaLevelControlManufCluster(TuyaMCUCluster):
     """Tuya with Level Control data points."""
 
+    # Levels are sent rounded down, so reports are rounded to get the same level back
     dp_to_attribute: dict[int, DPToAttributeMapping] = {
         1: DPToAttributeMapping(
             TuyaOnOff.ep_attribute,
@@ -806,13 +807,13 @@ class TuyaLevelControlManufCluster(TuyaMCUCluster):
         2: DPToAttributeMapping(
             TuyaLevelControl.ep_attribute,
             "current_level",
-            converter=lambda x: (x * 255) // 1000,
+            converter=lambda x: round(x * 255 / 1000),
             dp_converter=lambda x: (x * 1000) // 255,
         ),
         3: DPToAttributeMapping(
             TuyaLevelControl.ep_attribute,
             "minimum_level",
-            converter=lambda x: (x * 255) // 1000,
+            converter=lambda x: round(x * 255 / 1000),
             dp_converter=lambda x: (x * 1000) // 255,
         ),
         4: DPToAttributeMapping(
@@ -827,14 +828,14 @@ class TuyaLevelControlManufCluster(TuyaMCUCluster):
         8: DPToAttributeMapping(
             TuyaLevelControl.ep_attribute,
             "current_level",
-            converter=lambda x: (x * 255) // 1000,
+            converter=lambda x: round(x * 255 / 1000),
             dp_converter=lambda x: (x * 1000) // 255,
             endpoint_id=2,
         ),
         9: DPToAttributeMapping(
             TuyaLevelControl.ep_attribute,
             "minimum_level",
-            converter=lambda x: (x * 255) // 1000,
+            converter=lambda x: round(x * 255 / 1000),
             dp_converter=lambda x: (x * 1000) // 255,
             endpoint_id=2,
         ),
@@ -851,14 +852,14 @@ class TuyaLevelControlManufCluster(TuyaMCUCluster):
         16: DPToAttributeMapping(
             TuyaLevelControl.ep_attribute,
             "current_level",
-            converter=lambda x: (x * 255) // 1000,
+            converter=lambda x: round(x * 255 / 1000),
             dp_converter=lambda x: (x * 1000) // 255,
             endpoint_id=3,
         ),
         17: DPToAttributeMapping(
             TuyaLevelControl.ep_attribute,
             "minimum_level",
-            converter=lambda x: (x * 255) // 1000,
+            converter=lambda x: round(x * 255 / 1000),
             dp_converter=lambda x: (x * 1000) // 255,
             endpoint_id=3,
         ),

@@ -293,7 +293,7 @@ async def test_dim_values(zigpy_device_from_v2_quirk):
     )
     tuya_cluster.handle_message(hdr, args)
     succ, fail = await dimmer2_cluster.read_attributes(("current_level",))
-    assert succ["current_level"] == 167
+    assert succ["current_level"] == 168
 
     # payload=400
     hdr, args = tuya_cluster.deserialize(
@@ -309,7 +309,7 @@ async def test_dim_values(zigpy_device_from_v2_quirk):
     )
     tuya_cluster.handle_message(hdr, args)
     succ, fail = await dimmer2_cluster.read_attributes(("current_level",))
-    assert succ["current_level"] == 37
+    assert succ["current_level"] == 38
 
     # payload=339
     hdr, args = tuya_cluster.deserialize(
@@ -318,6 +318,38 @@ async def test_dim_values(zigpy_device_from_v2_quirk):
     tuya_cluster.handle_message(hdr, args)
     succ, fail = await dimmer2_cluster.read_attributes(("current_level",))
     assert succ["current_level"] == 86
+
+
+@pytest.mark.parametrize(
+    "manufacturer, endpoint_id",
+    (
+        ("_TZE200_a1ovdobn", 1),
+        ("_TZE200_vm1gyrso", 1),
+        ("_TZE200_vm1gyrso", 2),
+        ("_TZE200_vm1gyrso", 3),
+    ),
+)
+async def test_level_unchanged_by_report(
+    zigpy_device_from_v2_quirk, manufacturer, endpoint_id
+):
+    """Test that the dimmer's report of a level that was set gives the same level."""
+
+    dimmer = zigpy_device_from_v2_quirk(manufacturer, "TS0601")
+    tuya_cluster = dimmer.endpoints[1].tuya_manufacturer
+    level_cluster = dimmer.endpoints[endpoint_id].level
+
+    for level in range(1, 255):
+        (command,) = tuya_cluster.from_cluster_data(
+            TuyaClusterData(
+                endpoint_id=endpoint_id,
+                cluster_name=TuyaLevelControl.ep_attribute,
+                cluster_attr=LevelControl.AttributeDefs.current_level.name,
+                attr_value=level,
+                expect_reply=True,
+            )
+        )
+        assert tuya_cluster.handle_get_data(command) == foundation.Status.SUCCESS
+        assert level_cluster.get(LevelControl.AttributeDefs.current_level.name) == level
 
 
 async def test_doubledimmer_state_report(zigpy_device_from_v2_quirk):
@@ -347,7 +379,7 @@ async def test_doubledimmer_state_report(zigpy_device_from_v2_quirk):
     assert len(dimmer1_listener.attribute_updates) == 0
     assert len(dimmer2_listener.attribute_updates) == 1
     assert dimmer2_listener.attribute_updates[0][0] == 0x0000
-    assert dimmer2_listener.attribute_updates[0][1] == 180
+    assert dimmer2_listener.attribute_updates[0][1] == 181
 
     # events from channel 1 updates only EP 1
     hdr, args = tuya_cluster.deserialize(TUYA_EP2_DIMM_2)
@@ -355,7 +387,7 @@ async def test_doubledimmer_state_report(zigpy_device_from_v2_quirk):
     assert len(dimmer1_listener.attribute_updates) == 0
     assert len(dimmer2_listener.attribute_updates) == 2
     assert dimmer2_listener.attribute_updates[1][0] == 0x0000
-    assert dimmer2_listener.attribute_updates[1][1] == 170
+    assert dimmer2_listener.attribute_updates[1][1] == 171
 
 
 @pytest.mark.parametrize(
