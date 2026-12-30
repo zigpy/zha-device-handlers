@@ -10,9 +10,7 @@ from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
 from zhaquirks.builder import EntityType, NumberDeviceClass, QuirkBuilder, UnitOfTime
 from zhaquirks.clusters import CustomCluster
-from zhaquirks.nodon import NodOnSwitchType
-
-NODON = "NodOn"
+from zhaquirks.nodon import NODON, NodOnSwitchType
 
 
 class NodOnWindowCovering(WindowCovering, CustomCluster):

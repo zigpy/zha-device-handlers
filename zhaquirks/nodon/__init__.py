@@ -1,6 +1,8 @@
-"""NODON module for custom device handlers."""
+"""NodOn module for custom device handlers."""
 
 import zigpy.types as t
+
+NODON = "NodOn"
 
 
 class NodOnSwitchType(t.enum8):
