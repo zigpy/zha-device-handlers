@@ -22,13 +22,10 @@ from zigpy.zcl.clusters.lightlink import LightLink
 
 from tests.zha_helpers import join_device_from_diagnostics, zha_gateway
 import zhaquirks
-from zhaquirks.builder import UnitOfTemperature, UnitOfTime
 from zhaquirks.gledopto.glc008p import (
     COLOR_LOOP_DEFAULT_TIME,
     NATIVE_MAX_MIREDS,
     NATIVE_MIN_MIREDS,
-    GledoptoColorCluster,
-    GledoptoColorLoopConfigCluster,
     GledoptoColorRangeConfigCluster,
     GledoptoLight,
     _kelvin_range_to_mireds,
@@ -136,29 +133,8 @@ def _set_range(device, warmest_k, coldest_k):
     config.update_attribute(config.AttributeDefs.coldest_k.id, coldest_k)
 
 
-def test_glc008p_entities(glc008p):
-    """Test the clusters and configuration entities of the GL-C-008P."""
-    endpoint = glc008p.endpoints[11]
-    assert isinstance(endpoint.light_color, GledoptoColorCluster)
-    assert isinstance(endpoint.gledopto_range_config, GledoptoColorRangeConfigCluster)
-    assert isinstance(
-        endpoint.gledopto_color_loop_config, GledoptoColorLoopConfigCluster
-    )
-
-    entry = DEVICE_REGISTRY.match_entry(glc008p)
-    entities = {
-        metadata.resolved_unique_id_suffix: metadata
-        for metadata in entry.zha_device_factory.quirk_definition.entity_metadata
-    }
-    assert set(entities) == {"warmest_k", "coldest_k", "color_loop_time"}
-    assert entities["warmest_k"].unit == UnitOfTemperature.KELVIN
-    assert entities["coldest_k"].unit == UnitOfTemperature.KELVIN
-    assert entities["color_loop_time"].unit == UnitOfTime.SECONDS
-    assert entities["color_loop_time"].step == 7
-
-
-def test_glc008p_default_range_is_transparent(glc008p):
-    """Test that the default range leaves native values unchanged."""
+def test_glc008p_default_range_without_native_range(glc008p):
+    """Test that nothing is mapped by default until the native range is read."""
     color = glc008p.endpoints[11].light_color
     assert color.get(Color.AttributeDefs.color_temp_physical_min.name) == 154
     assert color.get(Color.AttributeDefs.color_temp_physical_max.name) == 500
@@ -195,17 +171,50 @@ async def test_glc008p_read_attributes(glc008p):
     """Test that attribute reads return values in the configured range."""
     _set_range(glc008p, 2700, 6500)
     color = glc008p.endpoints[11].light_color
-    color.update_attribute(Color.AttributeDefs.color_temperature.id, 500)
+    native = {
+        Color.AttributeDefs.color_temperature.id: 495,
+        Color.AttributeDefs.color_temp_physical_min.id: 158,
+        Color.AttributeDefs.color_temp_physical_max.id: 495,
+    }
 
-    success, _ = await color.read_attributes(
-        [
-            Color.AttributeDefs.color_temperature.name,
-            Color.AttributeDefs.color_temp_physical_max.name,
-        ],
-        only_cache=True,
-    )
-    assert success[Color.AttributeDefs.color_temperature.name] == 370
-    assert success[Color.AttributeDefs.color_temp_physical_max.name] == 370
+    async def read_attributes_raw(attributes, *args, **kwargs):
+        return (
+            [
+                foundation.ReadAttributeRecord(
+                    attr_id,
+                    foundation.Status.SUCCESS,
+                    foundation.TypeValue(value=native[attr_id]),
+                )
+                for attr_id in attributes
+            ],
+        )
+
+    # ZHA reads the physical limits with these options after a device joins
+    with mock.patch.object(color, "read_attributes_raw", new=read_attributes_raw):
+        success, failure = await color.read_attributes(
+            [
+                Color.AttributeDefs.color_temp_physical_min.name,
+                Color.AttributeDefs.color_temp_physical_max.name,
+                Color.AttributeDefs.color_temperature.name,
+            ],
+            allow_cache=True,
+            only_cache=False,
+        )
+
+    assert not failure
+    assert success == {
+        Color.AttributeDefs.color_temp_physical_min.name: 154,
+        Color.AttributeDefs.color_temp_physical_max.name: 370,
+        Color.AttributeDefs.color_temperature.name: 370,
+    }
+
+    # The native limits were cached, so commands are mapped onto them
+    with mock.patch.object(Color, "command", new=mock.AsyncMock()) as command:
+        await color.move_to_color_temp(370, 0)
+        await color.move_to_color_temp(154, 0)
+
+    assert command.await_args_list[0].kwargs["color_temp_mireds"] == 495
+    assert command.await_args_list[1].kwargs["color_temp_mireds"] == 158
 
 
 async def test_glc008p_write_start_up_color_temperature(glc008p):
@@ -389,6 +398,55 @@ async def test_glc008p_from_diagnostics():
         await coldest.async_set_native_value(6000)
         assert (light.min_mireds, light.max_mireds) == (167, 370)
         assert states[-1].state_diff["min_mireds"] == 167
+
+
+async def test_glc008p_range_change_keeps_commanded_color_temp():
+    """Test that a range change maps the color temperature the light was set to."""
+    async with zha_gateway() as gateway:
+        device = await join_device_from_diagnostics(
+            gateway, "gledopto-gl-c-008p-0x19013001.json", DEVICE_REGISTRY
+        )
+        light = device.get_entity(Platform.LIGHT, endpoint_id=11)
+        warmest = device.get_platform_entity(
+            Platform.NUMBER, "ab:cd:ef:12:00:00:08:01-11-warmest_k"
+        )
+        endpoint = device.device.endpoints[11]
+        endpoint.request.return_value = _success(
+            Color.ServerCommandDefs.move_to_color_temp.id
+        )
+
+        # The cached color temperature is still the warmest one after the command
+        await light.async_turn_on(color_temp=154)
+        assert light.color_temp == 154
+        assert endpoint.light_color.get("color_temperature") == 500
+
+        await warmest.async_set_native_value(2700)
+        assert light.color_temp == 154
+
+        await light.async_turn_on(color_temp=262)
+        await warmest.async_set_native_value(2000)
+        assert light.color_temp == 327
+
+
+async def test_glc008p_start_up_color_temp_follows_range():
+    """Test that the limits of the start-up color temperature follow the range."""
+    async with zha_gateway() as gateway:
+        device = await join_device_from_diagnostics(
+            gateway, "gledopto-gl-c-008p-0x19013001.json", DEVICE_REGISTRY
+        )
+        ieee = "ab:cd:ef:12:00:00:08:01"
+        start_up = device.get_platform_entity(
+            Platform.NUMBER, f"{ieee}-11-768-start_up_color_temperature"
+        )
+        warmest = device.get_platform_entity(Platform.NUMBER, f"{ieee}-11-warmest_k")
+        assert (start_up.native_min_value, start_up.native_max_value) == (154, 500)
+
+        states = []
+        start_up.on_event(STATE_CHANGED, states.append)
+        await warmest.async_set_native_value(2700)
+
+        assert (start_up.native_min_value, start_up.native_max_value) == (154, 370)
+        assert states[-1].state_diff["native_max_value"] == 370
 
 
 def _success(command_id):

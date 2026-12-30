@@ -15,7 +15,9 @@ from __future__ import annotations
 import logging
 from typing import Any, Final
 
+from zha.application.platforms import ZclPlatformEntity
 from zha.application.platforms.light import Light
+from zha.application.platforms.number import StartUpColorTemperatureConfigurationEntity
 import zigpy.types as t
 from zigpy.typing import UNDEFINED, UndefinedType
 from zigpy.zcl import AttributeUpdatedEvent, foundation
@@ -35,8 +37,8 @@ ENDPOINT_ID: Final = 11
 NATIVE_MIN_MIREDS: Final = 154
 NATIVE_MAX_MIREDS: Final = 500
 
-# The defaults match the native range, so the mapping is transparent until the
-# user configures the range of the connected strip.
+# The defaults are close to the native range (158-495 mireds), so the mapping
+# barely changes values until the user configures the range of the connected strip.
 DEFAULT_WARMEST_K: Final = 2000
 DEFAULT_COLDEST_K: Final = 6500
 KELVIN_MIN: Final = 1000
@@ -86,6 +88,15 @@ def _kelvin_range_to_mireds(warmest_k: Any, coldest_k: Any) -> tuple[int, int]:
         return NATIVE_MIN_MIREDS, NATIVE_MAX_MIREDS
 
     return min_mireds, max_mireds
+
+
+def _map_mireds(
+    value: float, from_range: tuple[int, int], to_range: tuple[int, int]
+) -> int:
+    """Map a mired value linearly from one range onto another."""
+    ratio = (float(value) - from_range[0]) / (from_range[1] - from_range[0])
+    ratio = min(max(ratio, 0.0), 1.0)
+    return round(to_range[0] + ratio * (to_range[1] - to_range[0]))
 
 
 class GledoptoColorRangeConfigCluster(LocalDataCluster):
@@ -198,28 +209,17 @@ class GledoptoColorCluster(CustomCluster, Color):
             return native_min, native_max
         return NATIVE_MIN_MIREDS, NATIVE_MAX_MIREDS
 
-    @staticmethod
-    def _map(
-        value: float,
-        from_range: tuple[int, int],
-        to_range: tuple[int, int],
-    ) -> int:
-        """Map a mired value linearly from one range onto another."""
-        ratio = (float(value) - from_range[0]) / (from_range[1] - from_range[0])
-        ratio = min(max(ratio, 0.0), 1.0)
-        return round(to_range[0] + ratio * (to_range[1] - to_range[0]))
-
     def _to_native(self, mireds: Any) -> Any:
         """Map a configured-range value to the native range."""
         if mireds in _UNMAPPED_VALUES:
             return mireds
-        return self._map(mireds, self._virtual_range(), self._native_range())
+        return _map_mireds(mireds, self._virtual_range(), self._native_range())
 
     def _to_virtual(self, mireds: Any) -> Any:
         """Map a native value to the configured range."""
         if mireds in _UNMAPPED_VALUES:
             return mireds
-        return self._map(mireds, self._native_range(), self._virtual_range())
+        return _map_mireds(mireds, self._native_range(), self._virtual_range())
 
     def _scale_to_native(self, amount: Any) -> Any:
         """Scale a mired step size or rate to the native range."""
@@ -265,28 +265,20 @@ class GledoptoColorCluster(CustomCluster, Color):
     ) -> Any:
         """Return read values in the configured range.
 
-        The physical limits are answered locally, as they only depend on the
-        configured range.
+        The native values are cached, so the physical limits have to be read from
+        the controller as well: they are the range commands are mapped onto.
         """
-        local = {
-            key: self._translate_value(attr_id, None)
-            for key in attributes
-            if (attr_id := self.find_attribute(key).id) in _RANGE_ATTR_IDS
-        }
-        remote = [key for key in attributes if key not in local]
-
-        success, failure = {}, {}
-        if remote:
-            success, failure = await super().read_attributes(
-                remote,
-                allow_cache=allow_cache,
-                only_cache=only_cache,
-                manufacturer=manufacturer,
-                **kwargs,
-            )
-        for key, value in success.items():
-            success[key] = self._translate_value(self.find_attribute(key).id, value)
-        return {**success, **local}, failure
+        success, failure = await super().read_attributes(
+            attributes,
+            allow_cache=allow_cache,
+            only_cache=only_cache,
+            manufacturer=manufacturer,
+            **kwargs,
+        )
+        return {
+            key: self._translate_value(self.find_attribute(key).id, value)
+            for key, value in success.items()
+        }, failure
 
     async def write_attributes(
         self,
@@ -393,6 +385,13 @@ class GledoptoColorCluster(CustomCluster, Color):
             )
 
 
+def _range_config(entity: ZclPlatformEntity) -> GledoptoColorRangeConfigCluster:
+    """Return the cluster holding the configured range."""
+    return entity.endpoint.zigpy_endpoint.in_clusters[
+        GledoptoColorRangeConfigCluster.cluster_id
+    ]
+
+
 class GledoptoLight(Light):
     """Light that follows the configured color temperature range live.
 
@@ -414,20 +413,44 @@ class GledoptoLight(Light):
     def on_add(self) -> None:
         """Listen for changes of the configured range."""
         super().on_add()
-        config = self.endpoint.zigpy_endpoint.in_clusters.get(
-            GledoptoColorRangeConfigCluster.cluster_id
-        )
-        if config is not None:
-            self._on_remove_callbacks.append(
-                config.on_event(
-                    AttributeUpdatedEvent.event_type, self._handle_range_updated
-                )
+        self._configured_range = (self.min_mireds, self.max_mireds)
+        self._on_remove_callbacks.append(
+            _range_config(self).on_event(
+                AttributeUpdatedEvent.event_type, self._handle_range_updated
             )
+        )
 
     def _handle_range_updated(self, event: AttributeUpdatedEvent) -> None:
-        """Update the limits and current color temperature in Home Assistant."""
-        if self.color_temp is not None:
-            self._color_temp = self._color_temperature
+        """Update the limits and current color temperature in Home Assistant.
+
+        The color temperature is mapped from the old range onto the new one. The
+        cached attribute can't be used, as ZHA doesn't update it after a command.
+        """
+        old_range = self._configured_range
+        self._configured_range = (self.min_mireds, self.max_mireds)
+        color_temp = self.color_temp
+        if color_temp is not None and color_temp not in _UNMAPPED_VALUES:
+            self._color_temp = _map_mireds(
+                color_temp, old_range, self._configured_range
+            )
+        self.maybe_emit_state_changed_event()
+
+
+class GledoptoStartUpColorTemperature(StartUpColorTemperatureConfigurationEntity):
+    """Start-up color temperature that follows the configured range live."""
+
+    def on_add(self) -> None:
+        """Listen for changes of the configured range."""
+        super().on_add()
+        self._on_remove_callbacks.append(
+            _range_config(self).on_event(
+                AttributeUpdatedEvent.event_type, self._handle_range_updated
+            )
+        )
+
+    def _handle_range_updated(self, event: AttributeUpdatedEvent) -> None:
+        """Update the limits in Home Assistant."""
+        self.recompute_capabilities()
         self.maybe_emit_state_changed_event()
 
 
@@ -441,6 +464,12 @@ class GledoptoLight(Light):
         GledoptoLight,
         endpoint_id=ENDPOINT_ID,
         cluster_id=OnOff.cluster_id,
+    )
+    .replaces_entity(
+        StartUpColorTemperatureConfigurationEntity,
+        GledoptoStartUpColorTemperature,
+        endpoint_id=ENDPOINT_ID,
+        cluster_id=Color.cluster_id,
     )
     .number(
         attribute_name=GledoptoColorRangeConfigCluster.AttributeDefs.warmest_k.name,
