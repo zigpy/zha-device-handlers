@@ -442,6 +442,32 @@ async def test_singleswitch_requests(zigpy_device_from_quirk, quirk):
     assert rsp.status == foundation.Status.UNSUP_CLUSTER_COMMAND
 
 
+@pytest.mark.parametrize(
+    "mode, local_setpoint, expected",
+    [
+        (Thermostat.SetpointMode.Cool, 2000, foundation.Status.INVALID_VALUE),
+        (Thermostat.SetpointMode.Heat, None, foundation.Status.FAILURE),
+    ],
+)
+async def test_setpoint_raise_lower_failure(
+    zigpy_device_from_quirk, mode, local_setpoint, expected
+):
+    """Test a relative setpoint change that the thermostat can't execute."""
+    device = zigpy_device_from_quirk(zhaquirks.tuya.ts0601_trv.MoesHY368_Type1)
+    cluster = device.endpoints[1].thermostat
+    if local_setpoint is not None:
+        cluster.update_attribute("occupied_heating_setpoint", local_setpoint)
+
+    with mock.patch.object(
+        device.endpoints[1].tuya_manufacturer.endpoint, "request"
+    ) as m1:
+        rsp = await cluster.setpoint_raise_lower(mode, 20)
+
+    m1.assert_not_called()
+    assert rsp.command_id == Thermostat.ServerCommandDefs.setpoint_raise_lower.id
+    assert rsp.status == expected
+
+
 def test_ts0121_signature(assert_signature_matches_quirk):
     """Test TS0121 remote signature is matched to its quirk."""
     signature = {

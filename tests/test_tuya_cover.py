@@ -53,6 +53,22 @@ async def test_zemismart_zm16b_quirk(zigpy_device_from_v2_quirk):
     assert isinstance(tuya_cluster, TuyaMCUCluster)
 
 
+async def test_zemismart_zm16b_unsupported_command(zigpy_device_from_v2_quirk):
+    """Test that an unsupported command is not sent to the device."""
+
+    quirked = zigpy_device_from_v2_quirk("_TZE284_3mzb0sdz", "TS0601")
+    ep = quirked.endpoints[1]
+    command_id = WindowCovering.ServerCommandDefs.go_to_tilt_value.id
+
+    with mock.patch.object(ep.tuya_manufacturer.endpoint, "request") as req_mock:
+        rsp = await ep.window_covering.command(command_id, 25)
+        await wait_for_zigpy_tasks()
+
+    req_mock.assert_not_called()
+    assert rsp.command_id == command_id
+    assert rsp.status == foundation.Status.UNSUP_CLUSTER_COMMAND
+
+
 async def test_zemismart_zm16b_position_report(zigpy_device_from_v2_quirk):
     """Test that incoming position DP reports update the cover position."""
 

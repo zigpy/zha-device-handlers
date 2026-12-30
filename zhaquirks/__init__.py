@@ -152,18 +152,6 @@ class LocalDataCluster(CustomCluster):
                 record.status = foundation.Status.SUCCESS
         return (records,)
 
-    def _write_attr_records(self, attributes: dict) -> list[foundation.Attribute]:
-        """Convert attributes dict to list of Attribute records."""
-        records = []
-        for attr, value in attributes.items():
-            attr_def = self.find_attribute(attr)
-            record = foundation.Attribute(
-                attrid=attr_def.id, value=foundation.TypeValue()
-            )
-            record.value.value = attr_def.type(value)
-            records.append(record)
-        return records
-
     async def write_attributes(
         self,
         attributes: dict[str | int | foundation.ZCLAttributeDef, Any],
