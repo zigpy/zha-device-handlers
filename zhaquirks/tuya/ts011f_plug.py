@@ -1354,6 +1354,8 @@ class Plug_v4(EnchantedDevice):
 class Plug_v6(EnchantedDevice):
     """Another TS011F Tuya plug. This one using this definition is _TZ3000_r6buo8ba."""
 
+    quirk_id = TUYA_PLUG_ONOFF
+
     signature = {
         MODEL: "TS011F",
         ENDPOINTS: {
