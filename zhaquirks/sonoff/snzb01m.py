@@ -1,19 +1,23 @@
 """SONOFF SNZB-01M 4-button wireless switch quirk."""
 
 import zigpy.types as t
+from zigpy.zcl import ClusterType
+from zigpy.zcl.clusters.general import LevelControl
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
 from zhaquirks import CustomCluster
-from zhaquirks.builder import QuirkBuilder
+from zhaquirks.builder import ButtonEvent, ButtonEventType, QuirkBuilder
 from zhaquirks.const import (
     BUTTON_1,
     BUTTON_2,
     BUTTON_3,
     BUTTON_4,
+    CLUSTER_ID,
     COMMAND,
     COMMAND_DOUBLE,
     COMMAND_HOLD,
     COMMAND_SINGLE,
+    COMMAND_STOP,
     COMMAND_TRIPLE,
     DOUBLE_PRESS,
     ENDPOINT_ID,
@@ -68,7 +72,7 @@ class SonoffButtonCluster(CustomCluster):
                 self.listener_event(ZHA_SEND_EVENT, action, {})
 
 
-(
+snzb01m_quirk = (
     QuirkBuilder("SONOFF", "SNZB-01M")
     .replaces(SonoffButtonCluster, endpoint_id=1)
     .replaces(SonoffButtonCluster, endpoint_id=2)
@@ -83,5 +87,49 @@ class SonoffButtonCluster(CustomCluster):
             for command, trigger in TRIGGER_MAP.items()
         }
     )
-    .add_to_registry()
 )
+
+# Each button counts its presses, so its single press is a resolved gesture. The
+# long press is one event, sent once when the hold reaches its threshold, so it
+# starts the hold. The button sends no release on this cluster, but while held it
+# also dims with Level control steps from its endpoint and stops them on release
+# (seen on button 1 with firmware 0x00001100), so that stop ends the hold. The hold
+# isn't marked to repeat, as a lost stop would then swallow the next hold.
+for ep, button in BUTTONS.items():
+    snzb01m_quirk.button_event_numbered(
+        number=ep,
+        events=[
+            ButtonEvent(
+                event_type=ButtonEventType.SINGLE_PRESS,
+                trigger=(SHORT_PRESS, button),
+            ),
+            ButtonEvent(
+                event_type=ButtonEventType.MULTI_PRESS,
+                trigger=(DOUBLE_PRESS, button),
+                press_count=2,
+            ),
+            ButtonEvent(
+                event_type=ButtonEventType.MULTI_PRESS,
+                trigger=(TRIPLE_PRESS, button),
+                press_count=3,
+            ),
+            ButtonEvent(
+                event_type=ButtonEventType.LONG_PRESS_START,
+                trigger=(LONG_PRESS, button),
+            ),
+            ButtonEvent(
+                event_type=ButtonEventType.LONG_PRESS_END,
+                event_data={
+                    COMMAND: COMMAND_STOP,
+                    CLUSTER_ID: LevelControl.cluster_id,
+                    ENDPOINT_ID: ep,
+                },
+                while_held=True,
+            ),
+        ],
+        cluster_id=SonoffButtonCluster.cluster_id,
+        cluster_type=ClusterType.Server,
+        endpoint_id=ep,
+    )
+
+snzb01m_quirk.add_to_registry()
