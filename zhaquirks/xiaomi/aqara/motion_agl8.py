@@ -39,6 +39,14 @@ class MotionSensitivity(t.enum8):
     High = 0x03
 
 
+class PresenceDetectionMode(t.enum8):
+    """Which sensors are used for presence."""
+
+    Both = 0
+    Only_mmWave = 1
+    Only_PIR = 2
+
+
 class FP300PowerConfigurationVoltage(XiaomiPowerConfigurationPercent):
     """Battery from the Aqara TLV report: voltage from tag 23, percentage from tag 24.
 
@@ -117,6 +125,14 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
             manufacturer_code=0x115F,
         )
 
+        presence_detection_options: Final = ZCLAttributeDef(
+            id=0x0199,
+            type=PresenceDetectionMode,
+            zcl_type=DataTypeId.uint8,
+            access="rwp",
+            manufacturer_code=0x115F,
+        )
+
 
 (
     QuirkBuilder("Aqara", "lumi.sensor_occupy.agl8")
@@ -154,6 +170,14 @@ class AqaraFP300ManuCluster(XiaomiAqaraE1Cluster):
         cluster_id=AqaraFP300ManuCluster.cluster_id,
         translation_key="presence_sensitivity",
         fallback_name="Presence sensitivity",
+    )
+    .enum(
+        attribute_name=AqaraFP300ManuCluster.AttributeDefs.presence_detection_options.name,
+        enum_class=PresenceDetectionMode,
+        cluster_id=AqaraFP300ManuCluster.cluster_id,
+        entity_type=EntityType.CONFIG,
+        translation_key="presence_detection_mode",
+        fallback_name="Presence detection mode",
     )
     .add_to_registry()
 )
