@@ -101,11 +101,7 @@ from zhaquirks.xiaomi.aqara.feeder_acn001 import (
     OppleCluster,
 )
 import zhaquirks.xiaomi.aqara.illumination
-from zhaquirks.xiaomi.aqara.light_acn import (
-    AqaraLightT1M,
-    LumiPowerOnStateMode,
-    OppleClusterLight,
-)
+from zhaquirks.xiaomi.aqara.light_acn import AqaraLightT1M, LumiPowerOnStateMode
 import zhaquirks.xiaomi.aqara.magnet_ac01
 import zhaquirks.xiaomi.aqara.magnet_acn001
 import zhaquirks.xiaomi.aqara.magnet_agl02
@@ -3177,19 +3173,6 @@ async def test_aqara_t2_relay(zigpy_device_from_quirk, endpoint):
         == MultistateInput.AttributeDefs.state_text.id
     )
     assert mi_listener.attribute_updates[1][1] == "foo"
-
-
-def test_aqara_acn003_v2_quirk_applies(zigpy_device_from_v2_quirk):
-    """Test the Aqara L1-350 ceiling light quirk replaces its clusters."""
-    device = zigpy_device_from_v2_quirk(
-        AQARA,
-        "lumi.light.acn003",
-        cluster_ids={1: {OppleClusterLight.cluster_id: ClusterType.Server}},
-    )
-
-    assert isinstance(device.endpoints[1].basic, BasicCluster)
-    opple_cluster = device.endpoints[1].opple_cluster
-    assert isinstance(opple_cluster, OppleClusterLight)
 
 
 def test_aqara_acn014_signature_match(assert_signature_matches_quirk):

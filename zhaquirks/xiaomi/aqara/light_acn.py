@@ -24,7 +24,7 @@ from zigpy.zcl.clusters.lighting import Color
 from zigpy.zcl.clusters.smartenergy import Metering
 from zigpy.zcl.foundation import BaseAttributeDefs, DataTypeId, ZCLAttributeDef
 
-from zhaquirks.builder import EntityType, QuirkBuilder
+from zhaquirks.builder import QuirkBuilder
 from zhaquirks.const import (
     DEVICE_TYPE,
     ENDPOINTS,
@@ -183,9 +183,8 @@ class LumiLightAcn014(XiaomiCustomDevice):
     .replaces(BasicCluster)
     .replaces(OppleClusterLight)
     .switch(
-        OppleClusterLight.AttributeDefs.power_outage_memory.name,
-        OppleClusterLight.cluster_id,
-        entity_type=EntityType.CONFIG,
+        attribute_name=OppleClusterLight.AttributeDefs.power_outage_memory.name,
+        cluster_id=OppleClusterLight.cluster_id,
         translation_key="power_outage_memory",
         fallback_name="Power outage memory",
     )
