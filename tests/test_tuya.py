@@ -1663,6 +1663,48 @@ async def test_moes(zigpy_device_from_quirk, quirk):
         )
 
 
+@pytest.mark.parametrize(
+    ("quirk", "manufacturer", "answered"),
+    [
+        (zhaquirks.tuya.ts0601_electric_heating.MoesBHT, "_TZE200_aoclfnxz", True),
+        # The X5H reads the time response differently
+        (zhaquirks.tuya.ts0601_electric_heating.MoesBHT, "_TZE200_2ekuz3dz", False),
+        (zhaquirks.tuya.ts0601_trv.ZonnsmartTV01_ZG, "_TZE200_e9ba97vf", True),
+    ],
+)
+async def test_thermostat_time_request(
+    zigpy_device_from_quirk, quirk, manufacturer, answered
+):
+    """Test that a time request is answered with the UTC and the local time."""
+
+    raw_device = zigpy_device_from_quirk(quirk, apply_quirk=False)
+    raw_device.manufacturer = manufacturer
+    device = quirk(raw_device.application, raw_device.ieee, raw_device.nwk, raw_device)
+    tuya_cluster = device.endpoints[1].tuya_manufacturer
+
+    # The configured time zone is used, not the one of the process
+    device.application.local_timezone = ZoneInfo("Europe/Berlin")
+
+    with (
+        time_machine.travel(
+            datetime.datetime(2026, 1, 15, 11, tzinfo=ZoneInfo("UTC")), tick=False
+        ),
+        mock.patch.object(tuya_cluster.endpoint, "request") as request,
+    ):
+        hdr, args = tuya_cluster.deserialize(ZCL_TUYA_SET_TIME_REQUEST)
+        tuya_cluster.handle_message(hdr, args)
+        await wait_for_zigpy_tasks()
+
+    replies = [
+        call.kwargs["data"][3:]
+        for call in request.mock_calls
+        if call.kwargs["command_id"] == 0x24
+    ]
+    # 11:00 UTC and 12:00 local time, in seconds since 1970
+    time_payload = bytes.fromhex("0008 6968c8b0 6968d6c0")
+    assert replies == ([time_payload] if answered else [])
+
+
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_electric_heating.MoesBHT,))
 async def test_eheating_state_report(zigpy_device_from_quirk, quirk):
     """Test thermostatic valves standard reporting from incoming commands."""

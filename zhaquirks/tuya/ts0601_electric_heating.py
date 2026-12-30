@@ -1,5 +1,6 @@
 """Map from manufacturer to standard clusters for electric heating thermostats."""
 
+import datetime
 from typing import Final
 
 from zigpy.profiles import zha
@@ -36,6 +37,16 @@ MOESBHT_CHILD_LOCK_ATTR = 0x0128  # [0] unlocked [1] child-locked
 
 class MoesBHTManufCluster(TuyaManufClusterAttributes):
     """Manufacturer Specific Cluster of some electric heating thermostats."""
+
+    set_time_offset = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
+    set_time_local_offset = datetime.datetime(1970, 1, 1)
+
+    def __init__(self, *args, **kwargs):
+        """Init."""
+        super().__init__(*args, **kwargs)
+        # The X5H would show a wrong time, since it reads the time response differently
+        if self.endpoint.device.manufacturer == "_TZE200_2ekuz3dz":
+            self.set_time_offset = None
 
     class AttributeDefs(TuyaManufClusterAttributes.AttributeDefs):
         """Attribute definitions."""
