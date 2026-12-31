@@ -1,7 +1,7 @@
 """Tests for the Aqara Floor Lamp T1 built-in scenes."""
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 from zha.application.helpers import LightOptions
@@ -45,17 +45,25 @@ def lamp(zigpy_device_from_v2_quirk):
     return device
 
 
-async def test_scene_effect_and_select(lamp):
-    """Both entities recall the correct scene and track readback and delivery errors."""
+@pytest.fixture
+async def scene_entities(lamp):
+    """Discover the two controls sharing the active scene."""
     gateway = MagicMock()
     gateway.config.config.light_options = LightOptions()
     entities = list(BaseDevice.new(lamp, gateway).discover_entities())
     (light,) = (e for e in entities if isinstance(e, FloorLampT1Light))
     (select,) = (e for e in entities if isinstance(e, BuiltInSceneSelect))
-    ep = lamp.endpoints[1]
-    ep.aqara_light_scenes.update_attribute(
+    lamp.endpoints[1].aqara_light_scenes.update_attribute(
         AqaraSceneCluster.AttributeDefs.music_sync, False
     )
+    yield light, select
+    await light.on_remove()
+
+
+async def test_scene_effect_and_select(lamp, scene_entities):
+    """Both entities recall the correct scene and track readback and delivery errors."""
+    light, select = scene_entities
+    ep = lamp.endpoints[1]
     with patch.object(ep, "request", new_callable=AsyncMock) as send:
         await light.async_turn_on(effect="Relax (35)")
         await select.async_select_option("Relax (0)")
@@ -93,6 +101,94 @@ async def test_scene_effect_and_select(lamp):
     ):
         await light.async_turn_on(xy_color=(0.4, 0.3))
     assert light.effect == "off"
+    assert select.current_option is None
+
+
+async def test_invalid_scene_id_does_not_touch_lamp(lamp):
+    """An out-of-range ID must not disable music sync or send a recall."""
+    ep = lamp.endpoints[1]
+    scenes = ep.aqara_light_scenes
+    scenes.update_attribute(scenes.AttributeDefs.music_sync, True)
+    with patch.object(ep, "request", new_callable=AsyncMock) as send:
+        with pytest.raises(ValueError, match="0-47"):
+            await scenes.recall_scene(48)
+        send.assert_not_awaited()
+    assert scenes.get(scenes.AttributeDefs.music_sync.name)
+
+
+async def test_refresh_scene_after_physical_change(lamp, scene_entities):
+    """Refresh both controls from the lamp and keep that scene if the next read fails."""
+    light, select = scene_entities
+    scenes = lamp.endpoints[1].aqara_light_scenes
+    active = scenes.AttributeDefs.active_scene
+    scenes.update_attribute(active, 7)
+    reply = foundation.ReadAttributeRecord(
+        active.id, foundation.Status.SUCCESS, foundation.TypeValue(value=t.uint8_t(23))
+    )
+    with patch.object(
+        scenes.endpoint,
+        "request",
+        side_effect=[([reply],), (foundation.Status.FAILURE,)],
+    ):
+        await select.async_update()
+        assert light.effect == select.current_option == "Fireflies"
+        with pytest.raises(ZHAException, match="Could not read the active scene"):
+            await select.async_update()
+        assert light.effect == select.current_option == "Fireflies"
+
+
+async def test_recall_with_brightness_ignores_snapshot_color(lamp, scene_entities):
+    """Restoring a scene's brightness must not overwrite its preset with a stale color."""
+    light, select = scene_entities
+    ep = lamp.endpoints[1]
+    with patch.object(
+        ep, "request", return_value=(0, foundation.Status.SUCCESS)
+    ) as send:
+        await light.async_turn_on(
+            effect="Sunset", brightness=81, transition=1, xy_color=(0.4, 0.2)
+        )
+    assert [call.kwargs["cluster"] for call in send.await_args_list] == [
+        AqaraSceneCluster.cluster_id,
+        LevelControl.cluster_id,
+    ]
+    assert light.brightness == 81
+    assert light.effect == select.current_option == "Sunset"
+
+
+@pytest.mark.parametrize(
+    ("previous", "command", "expected"),
+    [
+        (
+            {"xy_color": (0.4, 0.2)},
+            Color.ServerCommandDefs.move_to_color,
+            {"color_x": 26214, "color_y": 13107},
+        ),
+        (
+            {"color_temp": 200},
+            Color.ServerCommandDefs.move_to_color_temp,
+            {"color_temp_mireds": 200},
+        ),
+        ({}, Color.ServerCommandDefs.move_to_color_temp, {"color_temp_mireds": 250}),
+    ],
+    ids=["last-xy", "last-white", "default-white"],
+)
+async def test_effect_off_restores_static_color(
+    lamp, scene_entities, previous, command, expected
+):
+    """Leaving a preset sends a solid color without turning the lamp off."""
+    light, select = scene_entities
+    ep = lamp.endpoints[1]
+    success = (0, foundation.Status.SUCCESS)
+    with patch.object(ep, "request", return_value=success):
+        if previous:
+            await light.async_turn_on(**previous)
+        await light.async_turn_on(effect="Sunset")
+        with patch.object(
+            ep.light_color, command.name, new_callable=AsyncMock, return_value=success
+        ) as restore:
+            await light.async_turn_on(effect="off")
+        restore.assert_awaited_once_with(**expected, transition_time=ANY)
+    assert light.is_on and light.effect == "off"
     assert select.current_option is None
 
 
@@ -165,8 +261,8 @@ def report_off(cluster):
 
 @pytest.mark.parametrize(
     "readback",
-    [None, True, False, TimeoutError()],
-    ids=["no-late-report", "stale-off", "real-off", "unreachable"],
+    [None, True, False, TimeoutError(), foundation.Status.FAILURE],
+    ids=["no-late-report", "stale-off", "real-off", "unreachable", "read-rejected"],
 )
 async def test_recall_immediately_after_off(lamp, recalled_light, readback, caplog):
     """Check a late off report against the lamp, but not an off report before recall."""
@@ -177,6 +273,8 @@ async def test_recall_immediately_after_off(lamp, recalled_light, readback, capl
             report_off(power)
             if isinstance(readback, TimeoutError):
                 read.side_effect = readback
+            elif readback is foundation.Status.FAILURE:
+                read.return_value = (readback,)
             else:
                 read.return_value = (
                     [
@@ -197,7 +295,7 @@ async def test_recall_immediately_after_off(lamp, recalled_light, readback, capl
             read.assert_awaited_once()
     assert bool(light.is_on) == (readback is None or readback is True)
     assert light.effect == "Candlelight"
-    if isinstance(readback, TimeoutError):
+    if isinstance(readback, TimeoutError) or readback is foundation.Status.FAILURE:
         assert "Could not verify power" in caplog.text
 
 
