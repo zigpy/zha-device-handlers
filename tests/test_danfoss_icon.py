@@ -7,13 +7,18 @@ from zigpy.zcl.clusters.hvac import Thermostat
 
 from tests.zha_helpers import join_device_from_diagnostics, zha_gateway
 import zhaquirks
-from zhaquirks.danfoss.icon import DanfossOutputStatus
+from zhaquirks.danfoss.icon import (
+    DanfossIconThermostatCluster,
+    DanfossOutputStatus,
+    _room_count,
+)
 
 zhaquirks.setup()
 
 DIAGNOSTICS = "danfoss-0x0200-0x00000214.json"
 IEEE = "ab:cd:ef:12:34:56:78:90"
 INVALID_TEMPERATURE = -0x8000
+OUTPUT_STATUS = DanfossIconThermostatCluster.AttributeDefs.danfoss_output_status.id
 
 
 async def _join(gateway):
@@ -46,7 +51,7 @@ async def test_running_state(output, running_state, action):
     async with zha_gateway() as gateway:
         device = await _join(gateway)
         thermostat = device.device.endpoints[1].thermostat
-        thermostat.update_attribute(0x4110, output)
+        thermostat.update_attribute(OUTPUT_STATUS, output)
 
         assert thermostat.get("running_state") == running_state
         assert _climate(device).hvac_action == action
@@ -67,8 +72,9 @@ async def test_running_state_read():
         assert success["local_temperature"] == 2066
         assert not failure
         read = [c.args[0] for c in thermostat.read_attributes_raw.call_args_list]
-        assert [0x4110] in read
-        assert not any(0x0029 in attributes for attributes in read)
+        assert [OUTPUT_STATUS] in read
+        running_state = Thermostat.AttributeDefs.running_state.id
+        assert not any(running_state in attributes for attributes in read)
 
 
 async def test_running_state_read_timeout():
@@ -79,7 +85,7 @@ async def test_running_state_read_timeout():
         real_read = thermostat.read_attributes_raw
 
         async def read_attributes_raw(attributes, *args, **kwargs):
-            if 0x4110 in attributes:
+            if OUTPUT_STATUS in attributes:
                 raise TimeoutError
             return await real_read(attributes, *args, **kwargs)
 
@@ -133,3 +139,15 @@ async def test_invalid_temperature_in_cache():
         assert "local_temperature" not in success
         assert "local_temperature" in failure
         assert thermostat.get("local_temperature") is None
+
+
+async def test_room_count(caplog):
+    """The controller gets entities only for the rooms it has."""
+    async with zha_gateway() as gateway:
+        device = await _join(gateway)
+
+        assert _room_count(device.device) == 13
+        assert device.get_platform_entity(
+            Platform.SENSOR, unique_id=f"{IEEE}-13-local_temperature"
+        )
+        assert "does not have an endpoint" not in caplog.text

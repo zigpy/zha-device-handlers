@@ -57,8 +57,8 @@ from zhaquirks.danfoss.thermostat import DANFOSS
 
 DANFOSS_MANUFACTURER_CODE: Final = 0x1246
 
-# Only configured rooms are present on the device. ZHA skips entities whose
-# endpoint doesn't exist.
+# Each Icon module has up to 15 room endpoints, but only rooms that are set up
+# on the controller are present.
 ROOM_ENDPOINTS: Final = range(1, 16)
 MAIN_CONTROLLER_ENDPOINT: Final = 232
 
@@ -188,7 +188,7 @@ class DanfossIconThermostatCluster(CustomCluster, Thermostat):
             manufacturer_code=DANFOSS_MANUFACTURER_CODE,
         )
 
-    _OUTPUT_STATUS: Final = 0x4110
+    _OUTPUT_STATUS: Final = AttributeDefs.danfoss_output_status.id
     _RUNNING_STATE: Final = Thermostat.AttributeDefs.running_state.id
     _LOCAL_TEMPERATURE: Final = Thermostat.AttributeDefs.local_temperature.id
     _INVALID_TEMPERATURE: Final = -0x8000
@@ -357,20 +357,16 @@ HOURLY_ON_CHANGE: Final = ReportingConfig(
     min_interval=0, max_interval=3600, reportable_change=1
 )
 
-builder = (
-    QuirkBuilder(DANFOSS, "0x0200")
-    .friendly_name(manufacturer=DANFOSS, model="Icon main controller")
-    .replace_cluster_occurrences(
-        DanfossIconThermostatCluster, replace_client_instances=False
-    )
-    .replace_cluster_occurrences(
-        DanfossIconDiagnosticsCluster, replace_client_instances=False
-    )
-)
 
-for ep in ROOM_ENDPOINTS:
+def _room_count(device) -> int:
+    """Return the highest room endpoint that the controller has."""
+    return max((ep for ep in device.endpoints if ep in ROOM_ENDPOINTS), default=0)
+
+
+def _add_room(builder: QuirkBuilder, ep: int) -> QuirkBuilder:
+    """Add a room's child device and its entities."""
     room = str(ep)
-    builder = (
+    return (
         builder.child_device(
             room,
             endpoint_id=ep,
@@ -465,48 +461,68 @@ for ep in ROOM_ENDPOINTS:
         )
     )
 
-builder = (
-    builder.enum(
-        DanfossIconDiagnosticsCluster.AttributeDefs.danfoss_system_status_code.name,
-        DanfossSystemStatusCode,
-        DIAG,
-        endpoint_id=MAIN_CONTROLLER_ENDPOINT,
-        entity_platform=EntityPlatform.SENSOR,
-        entity_type=EntityType.DIAGNOSTIC,
-        reporting_config=HOURLY_ON_CHANGE,
-        translation_key="system_status",
-        fallback_name="System status",
-    )
-    .enum(
-        DanfossIconDiagnosticsCluster.AttributeDefs.danfoss_system_status_water.name,
-        DanfossSystemStatusWater,
-        DIAG,
-        endpoint_id=MAIN_CONTROLLER_ENDPOINT,
-        entity_platform=EntityPlatform.SENSOR,
-        entity_type=EntityType.DIAGNOSTIC,
-        translation_key="water_status",
-        fallback_name="Water status",
-    )
-    .enum(
-        DanfossIconDiagnosticsCluster.AttributeDefs.danfoss_multimaster_role.name,
-        DanfossMultimasterRole,
-        DIAG,
-        endpoint_id=MAIN_CONTROLLER_ENDPOINT,
-        entity_platform=EntityPlatform.SENSOR,
-        entity_type=EntityType.DIAGNOSTIC,
-        initially_disabled=True,
-        translation_key="multimaster_role",
-        fallback_name="Multimaster role",
-    )
-    .sensor(
-        DanfossIconDiagnosticsCluster.AttributeDefs.danfoss_icon_application.name,
-        DIAG,
-        endpoint_id=MAIN_CONTROLLER_ENDPOINT,
-        entity_type=EntityType.DIAGNOSTIC,
-        initially_disabled=True,
-        translation_key="icon_application",
-        fallback_name="Icon application",
-    )
-)
 
-builder.add_to_registry()
+def _add_controller(builder: QuirkBuilder) -> QuirkBuilder:
+    """Add the main controller's entities."""
+    return (
+        builder.enum(
+            DanfossIconDiagnosticsCluster.AttributeDefs.danfoss_system_status_code.name,
+            DanfossSystemStatusCode,
+            DIAG,
+            endpoint_id=MAIN_CONTROLLER_ENDPOINT,
+            entity_platform=EntityPlatform.SENSOR,
+            entity_type=EntityType.DIAGNOSTIC,
+            reporting_config=HOURLY_ON_CHANGE,
+            translation_key="system_status",
+            fallback_name="System status",
+        )
+        .enum(
+            DanfossIconDiagnosticsCluster.AttributeDefs.danfoss_system_status_water.name,
+            DanfossSystemStatusWater,
+            DIAG,
+            endpoint_id=MAIN_CONTROLLER_ENDPOINT,
+            entity_platform=EntityPlatform.SENSOR,
+            entity_type=EntityType.DIAGNOSTIC,
+            translation_key="water_status",
+            fallback_name="Water status",
+        )
+        .enum(
+            DanfossIconDiagnosticsCluster.AttributeDefs.danfoss_multimaster_role.name,
+            DanfossMultimasterRole,
+            DIAG,
+            endpoint_id=MAIN_CONTROLLER_ENDPOINT,
+            entity_platform=EntityPlatform.SENSOR,
+            entity_type=EntityType.DIAGNOSTIC,
+            initially_disabled=True,
+            translation_key="multimaster_role",
+            fallback_name="Multimaster role",
+        )
+        .sensor(
+            DanfossIconDiagnosticsCluster.AttributeDefs.danfoss_icon_application.name,
+            DIAG,
+            endpoint_id=MAIN_CONTROLLER_ENDPOINT,
+            entity_type=EntityType.DIAGNOSTIC,
+            initially_disabled=True,
+            translation_key="icon_application",
+            fallback_name="Icon application",
+        )
+    )
+
+
+# One variant per room count, so that entities are only made for rooms that
+# exist and ZHA doesn't warn about the missing endpoints on every start.
+for rooms in ROOM_ENDPOINTS:
+    builder = (
+        QuirkBuilder(DANFOSS, "0x0200")
+        .filter(lambda device, rooms=rooms: _room_count(device) == rooms)
+        .friendly_name(manufacturer=DANFOSS, model="Icon main controller")
+        .replace_cluster_occurrences(
+            DanfossIconThermostatCluster, replace_client_instances=False
+        )
+        .replace_cluster_occurrences(
+            DanfossIconDiagnosticsCluster, replace_client_instances=False
+        )
+    )
+    for ep in range(1, rooms + 1):
+        builder = _add_room(builder, ep)
+    _add_controller(builder).add_to_registry()
