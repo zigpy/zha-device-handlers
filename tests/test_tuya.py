@@ -972,6 +972,8 @@ async def test_siterwell_running_state(zigpy_device_from_quirk):
     assert thermostat.get("running_state") == idle
     report(b"\x6d\x02\x00\x04\x00\x00\x00\x37")  # 55 % open
     assert thermostat.get("running_state") == heating
+    report(ZCL_TUYA_VALVE_OFF[5:])
+    assert thermostat.get("running_state") == idle
 
 
 @pytest.mark.parametrize(

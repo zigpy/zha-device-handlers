@@ -194,7 +194,7 @@ class SiterwellThermostat(TuyaThermostatCluster):
             self.state_change(valve_state)
             return
 
-        # Most valves don't report their position, so compare the temperatures
+        # The valves don't seem to report their position, so compare the temperatures
         temp_current = self.get("local_temperature")
         temp_set = self.get("occupied_heating_setpoint")
         if system_mode is None or temp_current is None or temp_set is None:
