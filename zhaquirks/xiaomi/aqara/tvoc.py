@@ -26,6 +26,7 @@ from zhaquirks.const import (
     NODE_DESCRIPTOR,
     OUTPUT_CLUSTERS,
     PROFILE_ID,
+    BatterySize,
 )
 from zhaquirks.xiaomi import (
     LUMI,
@@ -104,6 +105,12 @@ class TVOCCluster(XiaomiAqaraE1Cluster):
 class TVOCMonitor(XiaomiCustomDevice):
     """Aqara LUMI lumi.airmonitor.acn01."""
 
+    def __init__(self, *args, **kwargs):
+        """Init."""
+        self.battery_size = BatterySize.CR2450
+        self.battery_quantity = 2
+        super().__init__(*args, **kwargs)
+
     signature = {
         # <SimpleDescriptor endpoint=1 profile=260 device_type=770
         # device_version=1
@@ -153,6 +160,12 @@ class TVOCMonitor(XiaomiCustomDevice):
 
 class TVOCMonitor2(XiaomiCustomDevice):
     """Aqara LUMI lumi.airmonitor.acn01."""
+
+    def __init__(self, *args, **kwargs):
+        """Init."""
+        self.battery_size = BatterySize.CR2450
+        self.battery_quantity = 2
+        super().__init__(*args, **kwargs)
 
     signature = {
         # <SimpleDescriptor endpoint=1 profile=260 device_type=1026

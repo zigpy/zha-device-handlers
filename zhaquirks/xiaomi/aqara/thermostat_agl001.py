@@ -22,6 +22,7 @@ from zhaquirks.const import (
     MODELS_INFO,
     OUTPUT_CLUSTERS,
     PROFILE_ID,
+    BatterySize,
 )
 from zhaquirks.xiaomi import (
     LUMI,
@@ -443,6 +444,12 @@ class AqaraThermostatSpecificCluster(XiaomiAqaraE1Cluster):
 
 class AGL001(XiaomiCustomDevice):
     """Aqara E1 Radiator Thermostat (AGL001) Device."""
+
+    def __init__(self, *args, **kwargs):
+        """Init."""
+        self.battery_size = BatterySize.AA
+        self.battery_quantity = 2
+        super().__init__(*args, **kwargs)
 
     signature = {
         # <SimpleDescriptor endpoint=1 profile=260 device_type=769
