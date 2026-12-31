@@ -111,13 +111,12 @@ class SiterwellManufCluster(TuyaManufClusterAttributes):
                 self.TEMPERATURE_ATTRS[attrid],
                 value * 10,  # decidegree to centidegree
             )
+            self.endpoint.device.thermostat_bus.listener_event("update_running_state")
         elif attrid == SITERWELL_MODE_ATTR:
             self.endpoint.device.thermostat_bus.listener_event("mode_change", value)
-            self.endpoint.device.thermostat_bus.listener_event(
-                "state_change", value > 0
-            )
+            self.endpoint.device.thermostat_bus.listener_event("update_running_state")
         elif attrid == SITERWELL_VALVE_STATE_ATTR:
-            self.endpoint.device.thermostat_bus.listener_event("state_change", value)
+            self.endpoint.device.thermostat_bus.listener_event("update_running_state")
         elif attrid == SITERWELL_CHILD_LOCK_ATTR:
             mode = 1 if value else 0
             self.endpoint.device.ui_bus.listener_event("child_lock_change", mode)
@@ -182,6 +181,25 @@ class SiterwellThermostat(TuyaThermostatCluster):
             self.attributes_by_name["system_mode"].id, self.SystemMode.Heat
         )
         self._update_attribute(self.attributes_by_name["programing_oper_mode"].id, mode)
+
+    def update_running_state(self):
+        """Set heating state based on the mode, valve position and temperatures."""
+        if self.get("system_mode") == self.SystemMode.Off:
+            self.state_change(0)
+            return
+
+        valve_state = self.endpoint.tuya_manufacturer.get("valve_state")
+        if valve_state is not None:
+            self.state_change(valve_state)
+            return
+
+        # Most valves don't report their position, so compare the temperatures
+        temp_current = self.get("local_temperature")
+        temp_set = self.get("occupied_heating_setpoint")
+        if temp_current is None or temp_set is None:
+            return
+
+        self.state_change(0 if temp_current >= temp_set else 1)
 
 
 class SiterwellUserInterface(TuyaUserInterfaceCluster):
