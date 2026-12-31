@@ -46,6 +46,12 @@ class ThirdRealityVibrationSensorCluster(CustomCluster):
             access="rwp",
             manufacturer_code=None,
         )
+        siren_zone_id: Final = ZCLAttributeDef(
+            id=0x0008,
+            type=t.uint8_t,
+            access="rwp",
+            manufacturer_code=None,
+        )
 
 
 (
@@ -87,6 +93,14 @@ class ThirdRealityVibrationSensorCluster(CustomCluster):
         divisor=1000,
         translation_key="acceleration_z",
         fallback_name="Acceleration Z",
+    )
+    .number(
+        attribute_name=ThirdRealityVibrationSensorCluster.AttributeDefs.siren_zone_id.name,
+        cluster_id=ThirdRealityVibrationSensorCluster.cluster_id,
+        min_value=0,
+        max_value=255,
+        translation_key="siren_zone_id",
+        fallback_name="Siren zone ID",
     )
     .add_to_registry()
 )
