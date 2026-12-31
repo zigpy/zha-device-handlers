@@ -21,7 +21,9 @@ Each room is its own child device, holding its climate entity, floor sensor
 and the room entities above. Entities are only made for rooms that exist.
 
 Thermostat 0x4110 (output status) is also mapped to the standard
-running_state, so the climate entities show hvac_action heating/idle.
+running_state, so the climate entities show hvac_action heating, cooling or
+idle. A room counts as cooling when its system mode is cool or, without a heat
+or cool system mode, when the controller reports cool water flow (0x4200).
 
 The controller reports local_temperature 0x8000 (-327.68 degrees) for a room
 it has lost contact with. That value is dropped, so the room shows unknown
@@ -193,16 +195,46 @@ class DanfossIconThermostatCluster(CustomCluster, Thermostat):
     _LOCAL_TEMPERATURE: Final = Thermostat.AttributeDefs.local_temperature.id
     _INVALID_TEMPERATURE: Final = -0x8000
 
-    @staticmethod
-    def _to_running_state(output_status):
+    _SYSTEM_MODE: Final = Thermostat.AttributeDefs.system_mode.id
+
+    def _cooling(self) -> bool:
+        """Return True if the room is cooling rather than heating.
+
+        The room's system mode decides when it is heat or cool. Otherwise the
+        controller's water flow does (cool water during a cooling period).
+        """
+        system_mode = self.get(self._SYSTEM_MODE)
+        if system_mode == Thermostat.SystemMode.Cool:
+            return True
+        if system_mode == Thermostat.SystemMode.Heat:
+            return False
+
+        controller = self.endpoint.device.endpoints.get(MAIN_CONTROLLER_ENDPOINT)
+        diagnostic = getattr(controller, Diagnostic.ep_attribute, None)
+        if diagnostic is None:
+            return False
+        water = diagnostic.get(
+            DanfossIconDiagnosticsCluster.AttributeDefs.danfoss_system_status_water.id
+        )
+        return water == DanfossSystemStatusWater.Cool_water_flow
+
+    def _to_running_state(self, output_status):
         """Translate Danfoss output status to standard running_state."""
         if output_status is None:
             return None
         if int(output_status) == DanfossOutputStatus.Active:
+            if self._cooling():
+                return Thermostat.RunningState.Cool_State_On
             return Thermostat.RunningState.Heat_State_On
         if int(output_status) == DanfossOutputStatus.Inactive:
             return Thermostat.RunningState.Idle
         return None
+
+    def update_running_state(self) -> None:
+        """Derive running_state from the cached output status."""
+        running_state = self._to_running_state(self.get(self._OUTPUT_STATUS))
+        if running_state is not None:
+            super()._update_attribute(self._RUNNING_STATE, running_state)
 
     def _update_attribute(self, attrid, value):
         """Cache reports, drop invalid temperatures, derive running_state."""
@@ -211,11 +243,8 @@ class DanfossIconThermostatCluster(CustomCluster, Thermostat):
             self._clear_local_temperature()
             return
         super()._update_attribute(attrid, value)
-        attrid = attr_id
-        if attrid == self._OUTPUT_STATUS:
-            running_state = self._to_running_state(value)
-            if running_state is not None:
-                super()._update_attribute(self._RUNNING_STATE, running_state)
+        if attr_id in (self._OUTPUT_STATUS, self._SYSTEM_MODE):
+            self.update_running_state()
 
     def _clear_local_temperature(self):
         """Forget the room temperature and tell ZHA, which ignores clears."""
@@ -347,6 +376,16 @@ class DanfossIconDiagnosticsCluster(CustomCluster, Diagnostic):
             access="rp",
             manufacturer_code=DANFOSS_MANUFACTURER_CODE,
         )
+
+    def _update_attribute(self, attrid, value):
+        """Update the rooms' running_state when the water flow changes."""
+        super()._update_attribute(attrid, value)
+        attr_id = attrid.id if isinstance(attrid, ZCLAttributeDef) else attrid
+        if attr_id == self.AttributeDefs.danfoss_system_status_water.id:
+            for endpoint in self.endpoint.device.non_zdo_endpoints:
+                thermostat = endpoint.in_clusters.get(Thermostat.cluster_id)
+                if isinstance(thermostat, DanfossIconThermostatCluster):
+                    thermostat.update_running_state()
 
 
 # --- Quirk ------------------------------------------------------------------

@@ -8,8 +8,11 @@ from zigpy.zcl.clusters.hvac import Thermostat
 from tests.zha_helpers import join_device_from_diagnostics, zha_gateway
 import zhaquirks
 from zhaquirks.danfoss.icon import (
+    MAIN_CONTROLLER_ENDPOINT,
+    DanfossIconDiagnosticsCluster,
     DanfossIconThermostatCluster,
     DanfossOutputStatus,
+    DanfossSystemStatusWater,
     _room_count,
 )
 
@@ -19,6 +22,10 @@ DIAGNOSTICS = "danfoss-0x0200-0x00000214.json"
 IEEE = "ab:cd:ef:12:34:56:78:90"
 INVALID_TEMPERATURE = -0x8000
 OUTPUT_STATUS = DanfossIconThermostatCluster.AttributeDefs.danfoss_output_status.id
+SYSTEM_MODE = Thermostat.AttributeDefs.system_mode.id
+WATER_STATUS = (
+    DanfossIconDiagnosticsCluster.AttributeDefs.danfoss_system_status_water.id
+)
 
 
 async def _join(gateway):
@@ -180,3 +187,53 @@ async def test_unknown_output_status():
         thermostat.update_attribute(OUTPUT_STATUS, 0x05)
 
         assert thermostat.get("running_state") == Thermostat.RunningState.Heat_State_On
+
+
+async def test_cooling_from_system_mode():
+    """An active output in cool system mode is cooling."""
+    async with zha_gateway() as gateway:
+        device = await _join(gateway)
+        thermostat = device.device.endpoints[1].thermostat
+        thermostat.update_attribute(OUTPUT_STATUS, DanfossOutputStatus.Active)
+        assert _climate(device).hvac_action == "heating"
+
+        thermostat.update_attribute(SYSTEM_MODE, Thermostat.SystemMode.Cool)
+
+        assert thermostat.get("running_state") == Thermostat.RunningState.Cool_State_On
+        assert _climate(device).hvac_action == "cooling"
+
+
+@pytest.mark.parametrize(
+    ("system_mode", "water", "running_state"),
+    [
+        (
+            Thermostat.SystemMode.Auto,
+            DanfossSystemStatusWater.Cool_water_flow,
+            Thermostat.RunningState.Cool_State_On,
+        ),
+        (
+            Thermostat.SystemMode.Auto,
+            DanfossSystemStatusWater.Hot_water_flow,
+            Thermostat.RunningState.Heat_State_On,
+        ),
+        (
+            Thermostat.SystemMode.Heat,
+            DanfossSystemStatusWater.Cool_water_flow,
+            Thermostat.RunningState.Heat_State_On,
+        ),
+    ],
+)
+async def test_cooling_from_water_flow(system_mode, water, running_state):
+    """Without a heat or cool system mode, the water flow decides."""
+    async with zha_gateway() as gateway:
+        device = await _join(gateway)
+        rooms = [device.device.endpoints[ep].thermostat for ep in (1, 2)]
+        for thermostat in rooms:
+            thermostat.update_attribute(SYSTEM_MODE, system_mode)
+            thermostat.update_attribute(OUTPUT_STATUS, DanfossOutputStatus.Active)
+
+        diagnostic = device.device.endpoints[MAIN_CONTROLLER_ENDPOINT].diagnostic
+        diagnostic.update_attribute(WATER_STATUS, water)
+
+        for thermostat in rooms:
+            assert thermostat.get("running_state") == running_state
