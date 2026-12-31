@@ -204,6 +204,7 @@ class FloorLampT1Light(Light):
     """Expose Aqara scene recall through the native light effect picker."""
 
     _transition_brightness_buffer: int | None
+    _transition_on_off_buffer: bool | None = None
     _recalled_during_transition = False
     _power_check: asyncio.Task[None] | None = None
 
@@ -270,8 +271,7 @@ class FloorLampT1Light(Light):
             self._off_with_transition = False
             self._off_brightness = None
             self._recalled_during_transition = self._transitioning_individual
-            if self._transition_brightness_buffer == 0:
-                self._transition_brightness_buffer = None
+            self._clear_buffered_power()
             self.maybe_emit_state_changed_event()
             return
         super().handle_attribute_updated(event)
@@ -281,20 +281,26 @@ class FloorLampT1Light(Light):
             self._power_check.cancel()
             self._power_check = None
 
-    def async_transition_set_flag(self) -> None:
-        """Supersede any pending power check when a new transition starts."""
+    def _clear_buffered_power(self) -> None:
+        self._transition_on_off_buffer = None
+        if self._transition_brightness_buffer == 0:
+            self._transition_brightness_buffer = None
+
+    def _supersede_recall(self) -> None:
         self._cancel_power_check()
         self._recalled_during_transition = False
-        super().async_transition_set_flag()
 
     def async_transition_complete(self, _: Any = None) -> None:
         """Verify a conflicting off report rather than guessing which command won."""
-        verify_off = (
-            self._recalled_during_transition and self._transition_brightness_buffer == 0
+        buffered_off = (
+            self._transition_brightness_buffer == 0
+            if self._transition_on_off_buffer is None
+            else not self._transition_on_off_buffer
         )
+        verify_off = self._recalled_during_transition and buffered_off
         self._recalled_during_transition = False
         if verify_off:
-            self._transition_brightness_buffer = None
+            self._clear_buffered_power()
         super().async_transition_complete()
         if verify_off:
             task = self.device.gateway.async_create_task(
@@ -341,13 +347,20 @@ class FloorLampT1Light(Light):
             if brightness is None and transition is None and flash is None:
                 return
             color_temp = xy_color = None
-        elif effect == EFFECT_OFF and color_temp is None and xy_color is None:
-            # The lamp has no stop-scene command. Reapply its last known solid
-            # color, or use neutral white if it has not reported one yet.
-            if self.color_mode == ColorMode.XY and self.xy_color not in (None, (0, 0)):
-                xy_color = self.xy_color
-            else:
-                color_temp = self.color_temp or 250  # 4000 K in mireds
+        else:
+            # Only a separate command supersedes the recall, not a brightness
+            # adjustment sent as part of the same preset request.
+            self._supersede_recall()
+            if effect == EFFECT_OFF and color_temp is None and xy_color is None:
+                # The lamp has no stop-scene command. Reapply its last known solid
+                # color, or use neutral white if it has not reported one yet.
+                if self.color_mode == ColorMode.XY and self.xy_color not in (
+                    None,
+                    (0, 0),
+                ):
+                    xy_color = self.xy_color
+                else:
+                    color_temp = self.color_temp or 250  # 4000 K in mireds
 
         await super().async_turn_on(
             transition=transition,
@@ -356,6 +369,11 @@ class FloorLampT1Light(Light):
             color_temp=color_temp,
             xy_color=xy_color,
         )
+
+    async def async_turn_off(self, *, transition: float | None = None) -> None:
+        """Let a new off command supersede an earlier scene recall."""
+        self._supersede_recall()
+        await super().async_turn_off(transition=transition)
 
     async def async_handle_color_commands(
         self,

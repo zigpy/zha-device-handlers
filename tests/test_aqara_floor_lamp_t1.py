@@ -221,8 +221,8 @@ async def test_recall_with_unknown_music_sync(lamp, status):
 
 
 @pytest.fixture
-async def recalled_light(lamp):
-    """Recall a preset during a fade, with an earlier off report already buffered."""
+async def fading_light(lamp):
+    """Start a fade to off and deliver its first off report."""
     gateway = MagicMock()
     gateway.config.config.light_options = LightOptions()
     (light,) = (
@@ -246,9 +246,7 @@ async def recalled_light(lamp):
         light.on_add()
         try:
             await light.async_turn_off(transition=1)
-            ep.on_off.update_attribute(OnOff.AttributeDefs.on_off, False)
-            await light.async_turn_on(effect="Candlelight")
-            assert light.is_on
+            report_off(ep.on_off)
             yield light
         finally:
             await light.on_remove()
@@ -260,13 +258,33 @@ def report_off(cluster):
 
 
 @pytest.mark.parametrize(
-    "readback",
-    [None, True, False, TimeoutError(), foundation.Status.FAILURE],
-    ids=["no-late-report", "stale-off", "real-off", "unreachable", "read-rejected"],
+    ("brightness", "readback"),
+    [
+        (None, None),
+        (None, True),
+        (81, True),
+        (81, False),
+        (None, False),
+        (None, TimeoutError()),
+        (None, foundation.Status.FAILURE),
+    ],
+    ids=[
+        "no-late-report",
+        "stale-off",
+        "brightness-stale-off",
+        "brightness-real-off",
+        "real-off",
+        "unreachable",
+        "read-rejected",
+    ],
 )
-async def test_recall_immediately_after_off(lamp, recalled_light, readback, caplog):
+async def test_recall_immediately_after_off(
+    lamp, fading_light, brightness, readback, caplog
+):
     """Check a late off report against the lamp, but not an off report before recall."""
-    light = recalled_light
+    light = fading_light
+    await light.async_turn_on(effect="Candlelight", brightness=brightness)
+    assert light.is_on
     power = lamp.endpoints[1].on_off
     with patch.object(power, "read_attributes_raw", new_callable=AsyncMock) as read:
         if readback is not None:
@@ -299,8 +317,21 @@ async def test_recall_immediately_after_off(lamp, recalled_light, readback, capl
         assert "Could not verify power" in caplog.text
 
 
-async def test_new_scene_supersedes_pending_power_check(lamp, recalled_light):
+async def test_new_off_supersedes_recall(lamp, fading_light):
+    """An explicit off after a scene is not a conflicting report from the old fade."""
+    power = lamp.endpoints[1].on_off
+    await fading_light.async_turn_on(effect="Candlelight", brightness=81)
+    await fading_light.async_turn_off(transition=1)
+    with patch.object(fading_light.device.gateway, "async_create_task") as schedule:
+        report_off(power)
+        fading_light.async_transition_complete()
+        assert not fading_light.is_on
+        schedule.assert_not_called()
+
+
+async def test_new_scene_supersedes_pending_power_check(lamp, fading_light):
     """An earlier readback must not undo a newer preset."""
+    await fading_light.async_turn_on(effect="Candlelight")
     power = lamp.endpoints[1].on_off
     started = asyncio.Event()
     release = asyncio.Event()
@@ -312,13 +343,13 @@ async def test_new_scene_supersedes_pending_power_check(lamp, recalled_light):
 
     with patch.object(power, "read_attributes_raw", side_effect=delayed_read):
         async with asyncio.TaskGroup() as tasks:
-            recalled_light.device.gateway.async_create_task.side_effect = (
+            fading_light.device.gateway.async_create_task.side_effect = (
                 tasks.create_task
             )
             report_off(power)
-            recalled_light.async_transition_complete()
+            fading_light.async_transition_complete()
             await asyncio.wait_for(started.wait(), timeout=2)
-            await recalled_light.async_turn_on(effect="Sunset")
+            await fading_light.async_turn_on(effect="Sunset")
             release.set()
-    assert recalled_light.is_on
-    assert recalled_light.effect == "Sunset"
+    assert fading_light.is_on
+    assert fading_light.effect == "Sunset"
