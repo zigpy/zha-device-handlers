@@ -66,6 +66,14 @@ class NeoAlarmVolume(t.enum8):
     High = 0x02
 
 
+class NeoAlarmVolumeReversed(t.enum8):
+    """Neo alarm volume enum of the NAS-AB02B0, where 0 is the loudest."""
+
+    Low = 0x02
+    Medium = 0x01
+    High = 0x00
+
+
 class NeoAlarmMelody18(t.enum8):
     """Neo alarm melody 18 step enum."""
 
@@ -309,7 +317,7 @@ class NeoBatteryState(t.enum8):
     .tuya_enum(
         dp_id=116,
         attribute_name="alarm_volume",
-        enum_class=NeoAlarmVolume,
+        enum_class=NeoAlarmVolumeReversed,
         translation_key="alarm_volume",
         fallback_name="Alarm volume",
     )
