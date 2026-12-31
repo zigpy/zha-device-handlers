@@ -1836,6 +1836,24 @@ async def test_eheating_negative_temperature(zigpy_device_from_quirk):
     assert ep.thermostat.get("local_temperature") == -150
 
 
+async def test_eheating_whole_degree_temperature(zigpy_device_from_quirk):
+    """Test that _TZE200_ye5jkfsb reports the room temperature in whole degrees."""
+
+    raw_device = zigpy_device_from_quirk(
+        zhaquirks.tuya.ts0601_electric_heating.MoesBHT, apply_quirk=False
+    )
+    raw_device.manufacturer = "_TZE200_ye5jkfsb"
+    ep = get_device(raw_device).endpoints[1]
+
+    # The device sends 18 °C as 18
+    hdr, args = ep.tuya_manufacturer.deserialize(
+        b"\tp\x02\x00\x02\x18\x02\x00\x04\x00\x00\x00\x12"
+    )
+    ep.tuya_manufacturer.handle_message(hdr, args)
+
+    assert ep.thermostat.get("local_temperature") == 1800
+
+
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_electric_heating.MoesBHT,))
 async def test_eheat_send_attribute(zigpy_device_from_quirk, quirk):
     """Test electric thermostat outgoing commands."""

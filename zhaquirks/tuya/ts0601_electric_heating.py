@@ -26,7 +26,7 @@ from zhaquirks.tuya import (
 # https://github.com/Koenkk/zigbee-herdsman-converters/blob/master/converters/fromZigbee.js#L239
 # and https://github.com/Koenkk/zigbee-herdsman-converters/blob/master/converters/common.js#L113
 MOESBHT_TARGET_TEMP_ATTR = 0x0210  # [0,0,0,21] target room temp (degree)
-MOESBHT_TEMPERATURE_ATTR = 0x0218  # [0,0,0,200] current room temp (decidegree)
+MOESBHT_TEMPERATURE_ATTR = 0x0218  # [0,0,0,200] room temp (decidegree, some: degree)
 MOESBHT_SCHEDULE_MODE_ATTR = 0x0403  # [1] false [0] true   /!\ inverted
 MOESBHT_MANUAL_MODE_ATTR = 0x0402  # [1] false [0] true /!\ inverted
 MOESBHT_ENABLED_ATTR = 0x0101  # [0] off [1] on
@@ -36,6 +36,9 @@ MOESBHT_CHILD_LOCK_ATTR = 0x0128  # [0] unlocked [1] child-locked
 
 class MoesBHTManufCluster(TuyaManufClusterAttributes):
     """Manufacturer Specific Cluster of some electric heating thermostats."""
+
+    # Converts the reported room temperature to centidegree
+    local_temperature_multiplier = 10  # decidegree
 
     class AttributeDefs(TuyaManufClusterAttributes.AttributeDefs):
         """Attribute definitions."""
@@ -77,7 +80,7 @@ class MoesBHTManufCluster(TuyaManufClusterAttributes):
             self.endpoint.device.thermostat_bus.listener_event(
                 "temperature_change",
                 "local_temperature",
-                value * 10,  # decidegree to centidegree
+                value * self.local_temperature_multiplier,
             )
         elif attrid == MOESBHT_SCHEDULE_MODE_ATTR:
             if value == 0:  # value is inverted
@@ -98,6 +101,12 @@ class MoesBHTManufCluster(TuyaManufClusterAttributes):
             )
         elif attrid == MOESBHT_CHILD_LOCK_ATTR:
             self.endpoint.device.ui_bus.listener_event("child_lock_change", value)
+
+
+class MoesBHTWholeDegreeManufCluster(MoesBHTManufCluster):
+    """Manufacturer Specific Cluster of thermostats reporting whole degrees."""
+
+    local_temperature_multiplier = 100  # degree
 
 
 class MoesBHTThermostat(TuyaThermostatCluster):
@@ -160,7 +169,6 @@ class MoesBHT(TuyaThermostat):
         MODELS_INFO: [
             ("_TZE200_aoclfnxz", "TS0601"),
             ("_TZE200_2ekuz3dz", "TS0601"),
-            ("_TZE200_ye5jkfsb", "TS0601"),
             ("_TZE200_u9bfwha0", "TS0601"),
         ],
         ENDPOINTS: {
@@ -188,6 +196,33 @@ class MoesBHT(TuyaThermostat):
                     Groups.cluster_id,
                     Scenes.cluster_id,
                     MoesBHTManufCluster,
+                    MoesBHTThermostat,
+                    MoesBHTUserInterface,
+                ],
+                OUTPUT_CLUSTERS: [Time.cluster_id, Ota.cluster_id],
+            }
+        }
+    }
+
+
+class MoesBHTWholeDegree(MoesBHT):
+    """Moes BHT thermostat that reports the room temperature in whole degrees."""
+
+    signature = {
+        MODELS_INFO: [("_TZE200_ye5jkfsb", "TS0601")],
+        ENDPOINTS: MoesBHT.signature[ENDPOINTS],
+    }
+
+    replacement = {
+        ENDPOINTS: {
+            1: {
+                PROFILE_ID: zha.PROFILE_ID,
+                DEVICE_TYPE: zha.DeviceType.THERMOSTAT,
+                INPUT_CLUSTERS: [
+                    Basic.cluster_id,
+                    Groups.cluster_id,
+                    Scenes.cluster_id,
+                    MoesBHTWholeDegreeManufCluster,
                     MoesBHTThermostat,
                     MoesBHTUserInterface,
                 ],
