@@ -23,10 +23,11 @@ ACTIVE_POWER = ElectricalMeasurement.AttributeDefs.active_power.id
         # Power, 0.1 W
         ("09 28 02 00 c8 13 02 00 04 00 00 12 34", (ACTIVE_POWER, 466.0)),
         ("09 28 02 00 c8 13 02 00 04 00 01 67 60", (ACTIVE_POWER, 9200.0)),
+        ("09 28 02 00 c8 13 02 00 04 ff ff ec 78", (ACTIVE_POWER, -500.0)),
     ),
 )
 async def test_tuya_power_meter_high_load(zigpy_device_from_quirk, frame, update):
-    """Test that current and power are reported at normal and high loads."""
+    """Test that current and power are reported, also high and negative values."""
 
     device = zigpy_device_from_quirk(zhaquirks.tuya.ts0601_din_power.TuyaPowerMeter)
     tuya_cluster = device.endpoints[1].tuya_manufacturer
