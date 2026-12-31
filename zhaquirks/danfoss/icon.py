@@ -10,6 +10,8 @@ standard climate entities it exposes, per room:
 - Room status (no_error, missing_rt, floor_sensor_disconnected, ...)
 - Floor sensor mode
 - Floor min/max temperature (writable)
+- Room temperature (the room thermostat's reading, also shown on the climate
+  entity)
 
 and for the main controller (endpoint 232):
 
@@ -18,14 +20,19 @@ and for the main controller (endpoint 232):
 Thermostat 0x4110 (output status) is also mapped to the standard
 running_state, so the climate entities show hvac_action heating/idle.
 
-Attribute IDs, types and value tables follow the Danfoss Icon Zigbee spec as
-implemented in zigbee-herdsman-converters (Zigbee2MQTT).
+The controller reports local_temperature 0x8000 (-327.68 degrees) for a room
+it has lost contact with. That value is dropped, so the room shows unknown
+instead of a temperature far below zero.
+
+Attribute IDs, types and value tables follow Danfoss' "Zigbee API Danfoss
+Icon Zigbee Radio Module and Icon2 Main Controller" (AM535029985638en).
 """
 
 from typing import Final
 
 from zigpy import types as t
 import zigpy.exceptions
+from zigpy.zcl import AttributeUpdatedEvent
 from zigpy.zcl.clusters.general import PowerConfiguration
 from zigpy.zcl.clusters.homeautomation import Diagnostic
 from zigpy.zcl.clusters.hvac import Thermostat
@@ -110,6 +117,7 @@ class DanfossSystemStatusWater(t.enum8):
 
     Hot_water_flow = 0x00
     Cool_water_flow = 0x01
+    No_flow = 0x02
 
 
 class DanfossMultimasterRole(t.enum8):
@@ -119,6 +127,7 @@ class DanfossMultimasterRole(t.enum8):
     Master = 0x01
     Slave_1 = 0x02
     Slave_2 = 0x03
+    Secondary_3 = 0x04
 
 
 class DanfossForcedHeatingCooling(t.enum8):
@@ -178,6 +187,8 @@ class DanfossIconThermostatCluster(CustomCluster, Thermostat):
 
     _OUTPUT_STATUS: Final = 0x4110
     _RUNNING_STATE: Final = Thermostat.AttributeDefs.running_state.id
+    _LOCAL_TEMPERATURE: Final = Thermostat.AttributeDefs.local_temperature.id
+    _INVALID_TEMPERATURE: Final = -0x8000
 
     @staticmethod
     def _to_running_state(output_status):
@@ -191,14 +202,34 @@ class DanfossIconThermostatCluster(CustomCluster, Thermostat):
         return None
 
     def _update_attribute(self, attrid, value):
-        """Cache reports and synthesize running_state from 0x4110."""
+        """Cache reports, drop invalid temperatures, derive running_state."""
+        attr_id = attrid.id if isinstance(attrid, ZCLAttributeDef) else attrid
+        if attr_id == self._LOCAL_TEMPERATURE and value == self._INVALID_TEMPERATURE:
+            self._clear_local_temperature()
+            return
         super()._update_attribute(attrid, value)
-        if isinstance(attrid, ZCLAttributeDef):
-            attrid = attrid.id
+        attrid = attr_id
         if attrid == self._OUTPUT_STATUS:
             running_state = self._to_running_state(value)
             if running_state is not None:
                 super()._update_attribute(self._RUNNING_STATE, running_state)
+
+    def _clear_local_temperature(self):
+        """Forget the room temperature and tell ZHA, which ignores clears."""
+        super()._update_attribute(self._LOCAL_TEMPERATURE, None)
+        self.emit(
+            AttributeUpdatedEvent.event_type,
+            AttributeUpdatedEvent(
+                device_ieee=str(self.endpoint.device.ieee),
+                endpoint_id=self.endpoint.endpoint_id,
+                cluster_type=self._type,
+                cluster_id=self.cluster_id,
+                attribute_name=Thermostat.AttributeDefs.local_temperature.name,
+                attribute_id=self._LOCAL_TEMPERATURE,
+                manufacturer_code=None,
+                value=None,
+            ),
+        )
 
     async def read_attributes(
         self,
@@ -212,13 +243,14 @@ class DanfossIconThermostatCluster(CustomCluster, Thermostat):
         requested = list(attributes)
         rs_keys = [a for a in requested if a in (self._RUNNING_STATE, "running_state")]
         if not rs_keys:
-            return await super().read_attributes(
+            success, failure = await super().read_attributes(
                 requested,
                 allow_cache=allow_cache,
                 only_cache=only_cache,
                 manufacturer=manufacturer,
                 **kwargs,
             )
+            return self._drop_invalid_temperature(success, failure)
 
         rest = [a for a in requested if a not in rs_keys]
         success, failure = {}, {}
@@ -263,6 +295,15 @@ class DanfossIconThermostatCluster(CustomCluster, Thermostat):
         if running_state is not None:
             super()._update_attribute(self._RUNNING_STATE, running_state)
 
+        return self._drop_invalid_temperature(success, failure)
+
+    def _drop_invalid_temperature(self, success, failure):
+        """Report an invalid room temperature as missing, also from the cache."""
+        for key in (self._LOCAL_TEMPERATURE, "local_temperature"):
+            if success.get(key) == self._INVALID_TEMPERATURE:
+                del success[key]
+                failure[key] = "Invalid temperature"
+                self._clear_local_temperature()
         return success, failure
 
 
@@ -342,6 +383,18 @@ for ep in ROOM_ENDPOINTS:
             translation_key="battery",
             fallback_name="Battery",
         )
+        .sensor(
+            Thermostat.AttributeDefs.local_temperature.name,
+            TH,
+            endpoint_id=ep,
+            divisor=100,
+            suggested_display_precision=1,
+            unit=UnitOfTemperature.CELSIUS,
+            device_class=SensorDeviceClass.TEMPERATURE,
+            state_class=SensorStateClass.MEASUREMENT,
+            translation_key="room_temperature",
+            fallback_name="Room temperature",
+        )
         .binary_sensor(
             DanfossIconThermostatCluster.AttributeDefs.danfoss_output_status.name,
             TH,
@@ -389,7 +442,7 @@ for ep in ROOM_ENDPOINTS:
             DanfossIconThermostatCluster.AttributeDefs.danfoss_floor_max_setpoint.name,
             TH,
             endpoint_id=ep,
-            min_value=18,
+            min_value=15,
             max_value=35,
             step=0.5,
             multiplier=0.01,
