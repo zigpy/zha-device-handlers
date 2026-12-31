@@ -4,7 +4,7 @@ from collections import UserDict
 import logging
 from types import MappingProxyType
 from typing import Any
-from unittest.mock import AsyncMock, sentinel
+from unittest.mock import AsyncMock, MagicMock, sentinel
 
 from frozendict import frozendict
 import pytest
@@ -574,6 +574,28 @@ async def test_quirks_v2_device_automation_triggers_on_zigpy_device(device_mock)
     # Consumers reading only the zigpy device (e.g. HA's early device trigger
     # cache) see the same triggers a v1 quirk exposes as a class attribute.
     assert quirked.device_automation_triggers == triggers
+
+
+async def test_quirks_v2_device_automation_trigger_args(device_mock):
+    """Test that the args of triggers stay a list, as in the `zha_event`."""
+    registry = DeviceRegistry()
+    triggers = {
+        ("short_press", "button"): {"command": "toggle", "args": []},
+        ("double_press", "button"): {"command": "press", "args": {"values": [1, 2]}},
+    }
+
+    entry = (
+        QuirkBuilder(device_mock.manufacturer, device_mock.model, registry=registry)
+        .device_automation_triggers(triggers)
+        .add_to_registry()
+    )
+    quirked = registry.resolve(device_mock)
+    zha_device = entry.zha_device_factory(quirked, MagicMock())
+
+    # A tuple would not equal a list, so the triggers would never fire
+    for device in (quirked, zha_device):
+        # ZHA adds a trigger of its own
+        assert device.device_automation_triggers.items() >= triggers.items()
 
 
 async def test_quirks_v2_no_device_automation_triggers(device_mock):

@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING, Any
 # `discovery` must be imported before `zha.zigbee.device`: the platform modules
 # it loads participate in an import cycle with the device module and cannot be
 # loaded while `zha.zigbee.device` is only partially initialized.
-from zha.application import Platform, discovery  # noqa: F401
-from zha.application.platforms import PlatformEntity, ZclPlatformEntity
+from zha.application import EntityType, Platform, discovery  # noqa: F401
+from zha.application.platforms import EntityCategory, PlatformEntity, ZclPlatformEntity
 from zha.zigbee.child_device import ChildDevice
 from zha.zigbee.device import BaseDevice, ZigbeeDevice
 import zigpy.device
@@ -23,10 +23,20 @@ from zhaquirks.builder.discovery import (
     discover_quirks_v2_entities,
     quirk_unique_id_base,
 )
-from zhaquirks.builder.metadata import AddedEntityMetadata, QuirkDefinition
+from zhaquirks.builder.metadata import (
+    AddedEntityMetadata,
+    QuirkDefinition,
+    thaw_device_automation_triggers,
+)
 
 if TYPE_CHECKING:
     from zha.application.gateway import Gateway
+
+_ENTITY_TYPE_TO_CATEGORY: dict[EntityType, EntityCategory | None] = {
+    EntityType.CONFIG: EntityCategory.CONFIG,
+    EntityType.DIAGNOSTIC: EntityCategory.DIAGNOSTIC,
+    EntityType.STANDARD: None,
+}
 
 
 def create_added_entities(
@@ -181,7 +191,9 @@ class QuirkV2Device(ZigbeeDevice):
     def _quirk_device_automation_triggers(
         self,
     ) -> dict[tuple[str, str], dict[str, str]]:
-        return dict(self._quirk_definition.device_automation_triggers)
+        return thaw_device_automation_triggers(
+            self._quirk_definition.device_automation_triggers
+        )
 
     def _quirk_child_devices(self) -> Sequence[ChildDevice] | None:
         if self._quirk_definition.child_devices is None:
@@ -230,7 +242,10 @@ class QuirkV2Device(ZigbeeDevice):
             if meta.new_state_class is not None:
                 entity._attr_state_class = meta.new_state_class
             if meta.new_entity_category is not None:
-                entity._attr_entity_category = meta.new_entity_category
+                # A standard entity has no category, as in ZHA's entity base
+                entity._attr_entity_category = _ENTITY_TYPE_TO_CATEGORY.get(
+                    meta.new_entity_category, meta.new_entity_category
+                )
             if meta.new_entity_registry_enabled_default is not None:
                 entity._attr_entity_registry_enabled_default = (
                     meta.new_entity_registry_enabled_default

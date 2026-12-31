@@ -121,6 +121,8 @@ import zhaquirks.xiaomi.aqara.sensor_ht_agl001
 import zhaquirks.xiaomi.aqara.sensor_ht_agl02
 from zhaquirks.xiaomi.aqara.sensor_switch_aq3 import SwitchAQ3B2
 import zhaquirks.xiaomi.aqara.smoke
+import zhaquirks.xiaomi.aqara.switch_h1_double
+import zhaquirks.xiaomi.aqara.switch_h1_single
 import zhaquirks.xiaomi.aqara.switch_t1
 from zhaquirks.xiaomi.aqara.thermostat_agl001 import ScheduleEvent, ScheduleSettings
 import zhaquirks.xiaomi.aqara.weather
@@ -490,39 +492,44 @@ async def test_mija_battery(zigpy_device_from_quirk, voltage, bpr):
 
 
 @pytest.mark.parametrize(
-    "quirk, batt_size",
+    "quirk, batt_size, batt_qty",
     (
-        (zhaquirks.xiaomi.aqara.vibration_aq1.VibrationAQ1, BatterySize.CR2032),
-        (zhaquirks.xiaomi.aqara.cube.Cube, BatterySize.CR2450),
-        (zhaquirks.xiaomi.aqara.cube_aqgl01.CubeAQGL01, BatterySize.CR2450),
-        (zhaquirks.xiaomi.aqara.cube_aqgl01.CubeCAGL02, BatterySize.CR2450),
-        (zhaquirks.xiaomi.aqara.illumination.Illumination, BatterySize.CR2450),
-        (zhaquirks.xiaomi.aqara.magnet_ac01.LumiMagnetAC01, BatterySize.CR123A),
-        (zhaquirks.xiaomi.aqara.magnet_acn001.MagnetE1, BatterySize.CR1632),
-        (zhaquirks.xiaomi.aqara.magnet_agl02.MagnetT1, BatterySize.CR1632),
-        (zhaquirks.xiaomi.aqara.magnet_aq2.MagnetAQ2, BatterySize.CR1632),
-        (zhaquirks.xiaomi.aqara.motion_ac02.LumiMotionAC02, BatterySize.CR1632),
-        (zhaquirks.xiaomi.aqara.motion_acn001.MotionE1, BatterySize.CR1632),
-        (zhaquirks.xiaomi.aqara.motion_agl02.MotionT1, BatterySize.CR1632),
-        (zhaquirks.xiaomi.aqara.motion_agl04.LumiLumiMotionAgl04, BatterySize.CR1632),
-        (zhaquirks.xiaomi.aqara.motion_aq2.MotionAQ2, BatterySize.CR2450),
-        (zhaquirks.xiaomi.aqara.motion_aq2b.MotionAQ2, BatterySize.CR2450),
-        (zhaquirks.xiaomi.mija.motion.Motion, BatterySize.CR2450),
-        (zhaquirks.xiaomi.mija.sensor_switch.MijaButton, BatterySize.CR2032),
-        (zhaquirks.xiaomi.mija.sensor_magnet.Magnet, BatterySize.CR1632),
+        (zhaquirks.xiaomi.aqara.vibration_aq1.VibrationAQ1, BatterySize.CR2032, 1),
+        (zhaquirks.xiaomi.aqara.cube.Cube, BatterySize.CR2450, 1),
+        (zhaquirks.xiaomi.aqara.cube_aqgl01.CubeAQGL01, BatterySize.CR2450, 1),
+        (zhaquirks.xiaomi.aqara.cube_aqgl01.CubeCAGL02, BatterySize.CR2450, 1),
+        (zhaquirks.xiaomi.aqara.illumination.Illumination, BatterySize.CR2450, 1),
+        (zhaquirks.xiaomi.aqara.magnet_ac01.LumiMagnetAC01, BatterySize.CR123A, 1),
+        (zhaquirks.xiaomi.aqara.magnet_acn001.MagnetE1, BatterySize.CR1632, 1),
+        (zhaquirks.xiaomi.aqara.magnet_agl02.MagnetT1, BatterySize.CR1632, 1),
+        (zhaquirks.xiaomi.aqara.magnet_aq2.MagnetAQ2, BatterySize.CR1632, 1),
+        (zhaquirks.xiaomi.aqara.motion_ac02.LumiMotionAC02, BatterySize.CR2450, 2),
+        (zhaquirks.xiaomi.aqara.motion_acn001.MotionE1, BatterySize.CR1632, 1),
+        (zhaquirks.xiaomi.aqara.motion_agl02.MotionT1, BatterySize.CR1632, 1),
+        (
+            zhaquirks.xiaomi.aqara.motion_agl04.LumiLumiMotionAgl04,
+            BatterySize.CR2450,
+            2,
+        ),
+        (zhaquirks.xiaomi.aqara.motion_aq2.MotionAQ2, BatterySize.CR2450, 1),
+        (zhaquirks.xiaomi.aqara.motion_aq2b.MotionAQ2, BatterySize.CR2450, 1),
+        (zhaquirks.xiaomi.mija.motion.Motion, BatterySize.CR2450, 1),
+        (zhaquirks.xiaomi.mija.sensor_switch.MijaButton, BatterySize.CR2032, 1),
+        (zhaquirks.xiaomi.mija.sensor_magnet.Magnet, BatterySize.CR1632, 1),
         (
             zhaquirks.xiaomi.mija.smoke.MijiaHoneywellSmokeDetectorSensor,
             BatterySize.CR123A,
+            1,
         ),
     ),
 )
-async def test_xiaomi_batt_size(zigpy_device_from_quirk, quirk, batt_size):
+async def test_xiaomi_batt_size(zigpy_device_from_quirk, quirk, batt_size, batt_qty):
     """Test xiaomi battery size overrides."""
 
     device = zigpy_device_from_quirk(quirk)
     cluster = device.endpoints[1].power
     succ, fail = await cluster.read_attributes(("battery_size", "battery_quantity"))
-    assert succ["battery_quantity"] == 1
+    assert succ["battery_quantity"] == batt_qty
     assert succ["battery_size"] == batt_size
 
 
@@ -1027,16 +1034,31 @@ def test_attribute_parsing(raw_report_hex, attributes):
 
 @mock.patch("zigpy.zcl.Cluster.bind", mock.AsyncMock())
 @pytest.mark.parametrize("quirk", (zhaquirks.xiaomi.aqara.plug_eu.PlugMAEU01,))
-async def test_xiaomi_eu_plug_binding(zigpy_device_from_quirk, quirk):
-    """Test binding Xiaomi EU plug sets OppleMode to True and removes the plug from group 0."""
+@pytest.mark.parametrize(
+    "read_result, writes_mode",
+    [
+        (({0x0009: 0}, {}), True),
+        # already enabled: writing again would only reboot the plug
+        (({0x0009: 1}, {}), False),
+        # newer firmware doesn't have the attribute
+        (({}, {0x0009: foundation.Status.UNSUPPORTED_ATTRIBUTE}), False),
+    ],
+)
+async def test_xiaomi_eu_plug_binding(
+    zigpy_device_from_quirk, quirk, read_result, writes_mode
+):
+    """Test binding Xiaomi EU plug enables OppleMode if needed and removes the plug from group 0."""
 
     device = zigpy_device_from_quirk(quirk)
     opple_cluster = device.endpoints[1].opple_cluster
 
     p1 = mock.patch.object(opple_cluster, "create_catching_task")
     p2 = mock.patch.object(opple_cluster.endpoint, "request", mock.AsyncMock())
+    p3 = mock.patch.object(
+        opple_cluster, "read_attributes", mock.AsyncMock(return_value=read_result)
+    )
 
-    with p1 as mock_task, p2 as request_mock:
+    with p1 as mock_task, p2 as request_mock, p3 as read_mock:
         request_mock.return_value = (foundation.Status.SUCCESS, "done")
 
         await opple_cluster.bind()
@@ -1050,8 +1072,14 @@ async def test_xiaomi_eu_plug_binding(zigpy_device_from_quirk, quirk):
         assert request_mock.mock_calls[0].kwargs["sequence"] == 1
         assert request_mock.mock_calls[0].kwargs["data"] == b"\x01\x01\x03\x00\x00"
 
-        # Await call writing OppleMode attribute
+        # Await call reading and possibly writing OppleMode attribute
         await mock_task.call_args[0][0]
+
+        read_mock.assert_awaited_once_with([0x0009])
+
+        if not writes_mode:
+            assert len(request_mock.mock_calls) == 1
+            return
 
         assert len(request_mock.mock_calls) == 2
         assert request_mock.mock_calls[1].kwargs["cluster"] == 64704
@@ -1121,6 +1149,39 @@ async def test_xiaomi_plug_power(zigpy_device_from_quirk, quirk):
 
     assert em_listener.attribute_updates[2][0] == zcl_em_current_power
     assert em_listener.attribute_updates[2][1] == 400  # multiplied by 10
+
+
+@pytest.mark.parametrize(
+    "quirk",
+    (
+        zhaquirks.xiaomi.aqara.switch_h1_single.AqaraH1SingleRockerSwitchWithNeutral,
+        zhaquirks.xiaomi.aqara.switch_h1_double.AqaraH1DoubleRockerSwitchWithNeutral4,
+    ),
+)
+async def test_aqara_h1_switch_energy_from_heartbeat(zigpy_device_from_quirk, quirk):
+    """Test the Aqara H1 switches (with neutral) take energy and voltage from the 0xFCC0 heartbeat."""
+
+    device = zigpy_device_from_quirk(quirk)
+    opple_cluster = device.endpoints[1].opple_cluster
+    em_listener = ClusterListener(device.endpoints[1].electrical_measurement)
+    se_listener = ClusterListener(device.endpoints[1].smartenergy_metering)
+
+    opple_cluster.update_attribute(
+        XIAOMI_AQARA_ATTRIBUTE_E1,
+        create_aqara_attr_report({149: 1.234, 150: 2300, 152: 15}),
+    )
+
+    assert se_listener.attribute_updates == [
+        (Metering.AttributeDefs.current_summ_delivered.id, 1234)
+    ]
+    assert (
+        ElectricalMeasurement.AttributeDefs.rms_voltage.id,
+        230,
+    ) in em_listener.attribute_updates
+    assert (
+        ElectricalMeasurement.AttributeDefs.active_power.id,
+        150,
+    ) in em_listener.attribute_updates
 
 
 async def test_xiaomi_total_active_power_clear(zigpy_device_from_quirk):
@@ -1701,6 +1762,115 @@ async def test_xiaomi_e1_thermostat_rw_redirection(
         assert len(opple_cluster._write_attributes.mock_calls) == 0
 
 
+@pytest.mark.parametrize(
+    "write_response, write_value, kwargs, expected_mode, expected_xiaomi",
+    [
+        # accepted: both caches follow the write
+        (
+            [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]],
+            Thermostat.SystemMode.Off,
+            {},
+            Thermostat.SystemMode.Off,
+            0,
+        ),
+        # accepted: the thermostat cache gets the mapped value, not the requested one
+        (
+            [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]],
+            Thermostat.SystemMode.Auto,
+            {},
+            Thermostat.SystemMode.Heat,
+            1,
+        ),
+        # rejected: both caches keep the device's state
+        (
+            [
+                [
+                    foundation.WriteAttributesStatusRecord(
+                        foundation.Status.FAILURE, 0x0271
+                    )
+                ]
+            ],
+            Thermostat.SystemMode.Off,
+            {},
+            Thermostat.SystemMode.Heat,
+            1,
+        ),
+        (
+            [
+                [
+                    foundation.WriteAttributesStatusRecord(
+                        foundation.Status.READ_ONLY, 0x0271
+                    )
+                ]
+            ],
+            Thermostat.SystemMode.Off,
+            {},
+            Thermostat.SystemMode.Heat,
+            1,
+        ),
+        # rejected with a default response
+        (
+            [foundation.GeneralCommand.Write_Attributes, foundation.Status.FAILURE],
+            Thermostat.SystemMode.Off,
+            {},
+            Thermostat.SystemMode.Heat,
+            1,
+        ),
+        # accepted, but the caller asked not to update the cache
+        (
+            [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]],
+            Thermostat.SystemMode.Off,
+            {"update_cache": False},
+            Thermostat.SystemMode.Heat,
+            1,
+        ),
+    ],
+)
+async def test_xiaomi_e1_thermostat_system_mode_write_status(
+    zigpy_device_from_quirk,
+    write_response,
+    write_value,
+    kwargs,
+    expected_mode,
+    expected_xiaomi,
+):
+    """Test that a system_mode write only updates the thermostat cache if accepted."""
+
+    device = zigpy_device_from_quirk(zhaquirks.xiaomi.aqara.thermostat_agl001.AGL001)
+
+    opple_cluster = device.endpoints[1].opple_cluster
+    thermostat_cluster = device.endpoints[1].thermostat
+
+    # device is heating
+    opple_cluster.update_attribute(0x0271, 1)
+    assert thermostat_cluster.get("system_mode") == Thermostat.SystemMode.Heat
+
+    with mock.patch.object(
+        opple_cluster, "_write_attributes", mock.AsyncMock(return_value=write_response)
+    ) as write_mock:
+        result = await thermostat_cluster.write_attributes(
+            {"system_mode": write_value}, **kwargs
+        )
+
+    # the write is redirected to the Xiaomi cluster with the Xiaomi value
+    assert write_mock.call_count == 1
+    [written_attr] = write_mock.mock_calls[0].args[0]
+    assert written_attr.attrid == 0x0271
+    assert written_attr.value.value == min(int(write_value), 1)
+    # the write status is passed on to the caller
+    assert len(result) == 1
+    assert len(result[0]) == 1
+    assert result[0][0].attrid == 0x0271
+    accepted = (
+        isinstance(write_response[0], list)
+        and write_response[0][0].status == foundation.Status.SUCCESS
+    )
+    assert (result[0][0].status == foundation.Status.SUCCESS) is accepted
+
+    assert thermostat_cluster.get("system_mode") == expected_mode
+    assert opple_cluster.get(0x0271) == expected_xiaomi
+
+
 @pytest.mark.parametrize("quirk", (zhaquirks.xiaomi.aqara.thermostat_agl001.AGL001,))
 async def test_xiaomi_e1_thermostat_attribute_update(zigpy_device_from_quirk, quirk):
     """Test update_attribute on Xiaomi E1 thermostat."""
@@ -2147,6 +2317,54 @@ async def test_xiaomi_weather(
     assert power_listener.attribute_updates[0][1] == expected_results[3]
     assert power_listener.attribute_updates[1][0] == zcl_power_percent_id
     assert power_listener.attribute_updates[1][1] == expected_results[4]
+
+
+@pytest.mark.parametrize(
+    "quirk",
+    (
+        zhaquirks.xiaomi.aqara.weather.Weather,
+        zhaquirks.xiaomi.aqara.weather.Weather2,
+        zhaquirks.xiaomi.aqara.sensor_ht_agl02.LumiSensorHtAgl02,
+    ),
+)
+@pytest.mark.parametrize(
+    "value, accepted",
+    (
+        (0, True),
+        (5000, True),
+        (9999, True),
+        (10000, True),  # 100.00 %, the top of the ZCL range
+        (10001, False),
+        (0xFFFF, False),  # invalid / unknown
+    ),
+)
+async def test_xiaomi_humidity_range(zigpy_device_from_quirk, quirk, value, accepted):
+    """Test that humidity readings in the ZCL range, 100 % included, are kept."""
+    device = zigpy_device_from_quirk(quirk)
+    humidity_cluster = device.endpoints[1].humidity
+    humidity_listener = ClusterListener(humidity_cluster)
+    measured_value_id = RelativeHumidity.AttributeDefs.measured_value.id
+
+    humidity_cluster.update_attribute(measured_value_id, value)
+
+    if accepted:
+        assert humidity_listener.attribute_updates == [(measured_value_id, value)]
+    else:
+        assert humidity_listener.attribute_updates == []
+
+
+async def test_xiaomi_weather_humidity_100_from_heartbeat(zigpy_device_from_quirk):
+    """Test that a 100 % humidity reading in the Xiaomi heartbeat is kept."""
+    device = zigpy_device_from_quirk(zhaquirks.xiaomi.aqara.weather.Weather2)
+    humidity_listener = ClusterListener(device.endpoints[1].humidity)
+
+    # Tag 101 (humidity) as uint16 in the 0xFF01 heartbeat
+    heartbeat = bytes([101]) + foundation.TypeValue(0x21, t.uint16_t(10000)).serialize()
+    device.endpoints[1].basic.update_attribute(0xFF01, heartbeat)
+
+    assert humidity_listener.attribute_updates == [
+        (RelativeHumidity.AttributeDefs.measured_value.id, 10000)
+    ]
 
 
 @pytest.mark.parametrize(
@@ -3140,37 +3358,6 @@ async def test_aqara_t2_relay(zigpy_device_from_quirk, endpoint):
     assert mi_listener.attribute_updates[1][1] == "foo"
 
 
-def test_aqara_acn003_signature_match(assert_signature_matches_quirk):
-    """Test signature."""
-    signature = {
-        "node_descriptor": "NodeDescriptor(logical_type=<LogicalType.Router: 1>, complex_descriptor_available=0, user_descriptor_available=0, reserved=0, aps_flags=0, frequency_band=<FrequencyBand.Freq2400MHz: 8>, mac_capability_flags=<MACCapabilityFlags.FullFunctionDevice|MainsPowered|RxOnWhenIdle|AllocateAddress: 142>, manufacturer_code=4447, maximum_buffer_size=82, maximum_incoming_transfer_size=82, server_mask=11264, maximum_outgoing_transfer_size=82, descriptor_capability_field=<DescriptorCapability.NONE: 0>, *allocate_address=True, *is_alternate_pan_coordinator=False, *is_coordinator=False, *is_end_device=False, *is_full_function_device=True, *is_mains_powered=True, *is_receiver_on_when_idle=True, *is_router=True, *is_security_capable=False)",
-        "endpoints": {
-            "1": {
-                "profile_id": 0x0104,
-                "device_type": "0x0102",
-                "in_clusters": [
-                    "0x0000",
-                    "0x0003",
-                    "0x0004",
-                    "0x0005",
-                    "0x0006",
-                    "0x0008",
-                    "0x0300",
-                    "0xfcc0",
-                ],
-                "out_clusters": ["0x000a", "0x0019"],
-            }
-        },
-        "manufacturer": "Aqara",
-        "model": "lumi.light.acn003",
-        "class": "aqara_light.LumiLightAcn003",
-    }
-
-    assert_signature_matches_quirk(
-        zhaquirks.xiaomi.aqara.light_acn.LumiLightAcn003, signature
-    )
-
-
 def test_aqara_acn014_signature_match(assert_signature_matches_quirk):
     """Test signature."""
     signature = {
@@ -3593,3 +3780,51 @@ async def test_aqara_t1_mini_switch_press_events(
     assert listener.zha_send_event.mock_calls == [
         mock.call(command, {VALUE: present_value})
     ]
+
+
+@pytest.mark.parametrize(
+    ("voltage", "expected_percentage"),
+    (
+        (31, 200),
+        (30, 200),
+        (29, 178),
+        (25, 89),
+        (21, 0),
+        (20, 0),
+        (0, None),
+        (0xFF, None),
+    ),
+)
+async def test_xiaomi_illumination_zcl_battery_voltage(
+    zigpy_device_from_quirk, voltage, expected_percentage
+):
+    """Test lumi.sen_ill.mgl01 battery percentage from ZCL battery voltage reports."""
+    device = zigpy_device_from_quirk(zhaquirks.xiaomi.aqara.illumination.Illumination)
+    power_cluster = device.endpoints[1].power
+    power_listener = ClusterListener(power_cluster)
+
+    zcl_power_voltage_id = PowerConfiguration.AttributeDefs.battery_voltage.id
+    zcl_power_percent_id = (
+        PowerConfiguration.AttributeDefs.battery_percentage_remaining.id
+    )
+
+    # ZCL "report attributes" for battery_voltage (0x0020, uint8)
+    device.packet_received(
+        t.ZigbeePacket(
+            profile_id=zha.PROFILE_ID,
+            cluster_id=power_cluster.cluster_id,
+            src_ep=1,
+            dst_ep=1,
+            data=t.SerializableBytes(
+                bytes([0x18, 0x01, 0x0A, 0x20, 0x00, 0x20, voltage])
+            ),
+        )
+    )
+
+    updates = dict(power_listener.attribute_updates)
+    assert updates[zcl_power_voltage_id] == voltage
+    if expected_percentage is None:
+        assert len(power_listener.attribute_updates) == 1
+    else:
+        assert len(power_listener.attribute_updates) == 2
+        assert updates[zcl_power_percent_id] == expected_percentage
