@@ -1283,10 +1283,12 @@ class ZONNSMARTThermostat(TuyaThermostatCluster):
             id=0x4002, type=Preset, is_manufacturer_specific=True
         )
 
+    # The valves have no datapoint for the writable min/max_heat_setpoint_limit, so only
+    # the absolute limits are provided, which don't make ZHA add number entities.
     _CONSTANT_ATTRIBUTES = {
         **TuyaThermostatCluster._CONSTANT_ATTRIBUTES,
-        Thermostat.AttributeDefs.min_heat_setpoint_limit.id: ZONNSMART_MIN_TEMPERATURE_VAL,
-        Thermostat.AttributeDefs.max_heat_setpoint_limit.id: ZONNSMART_MAX_TEMPERATURE_VAL,
+        Thermostat.AttributeDefs.abs_min_heat_setpoint_limit.id: ZONNSMART_MIN_TEMPERATURE_VAL,
+        Thermostat.AttributeDefs.abs_max_heat_setpoint_limit.id: ZONNSMART_MAX_TEMPERATURE_VAL,
     }
 
     DIRECT_MAPPING_ATTRS = {
@@ -1296,6 +1298,20 @@ class ZONNSMARTThermostat(TuyaThermostatCluster):
         ),
         "local_temperature_calibration": (ZONNSMART_TEMPERATURE_CALIBRATION_ATTR, None),
     }
+
+    def is_attribute_unsupported(
+        self, attr: int | str | foundation.ZCLAttributeDef
+    ) -> bool:
+        """Report the writable limits as unsupported.
+
+        Earlier versions of the quirk set them, so they can still be in the database.
+        """
+        if self.find_attribute(attr).id in (
+            Thermostat.AttributeDefs.min_heat_setpoint_limit.id,
+            Thermostat.AttributeDefs.max_heat_setpoint_limit.id,
+        ):
+            return True
+        return super().is_attribute_unsupported(attr)
 
     def map_attribute(self, attribute, value):
         """Map standardized attribute value to dict of manufacturer values."""
@@ -1338,6 +1354,8 @@ class ZONNSMARTThermostat(TuyaThermostatCluster):
                 return {ZONNSMART_FROST_PROTECT_ATTR: 1}
             else:
                 self.error("Unsupported value for OperationPreset")
+
+        return {}
 
     def mode_change(self, attrid, value):
         """Mode change."""

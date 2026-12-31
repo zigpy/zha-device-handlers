@@ -720,8 +720,8 @@ async def test_zonnsmart_quirk_values_survive_cache_clear(
 
     thermostat = valve_dev.endpoints[1].thermostat
     for attr, value in (
-        (Thermostat.AttributeDefs.min_heat_setpoint_limit, 500),
-        (Thermostat.AttributeDefs.max_heat_setpoint_limit, 3000),
+        (Thermostat.AttributeDefs.abs_min_heat_setpoint_limit, 500),
+        (Thermostat.AttributeDefs.abs_max_heat_setpoint_limit, 3000),
         (
             Thermostat.AttributeDefs.ctrl_sequence_of_oper,
             Thermostat.ControlSequenceOfOperation.Heating_Only,
@@ -734,6 +734,35 @@ async def test_zonnsmart_quirk_values_survive_cache_clear(
     assert temperature_offset.get("description") == "Temperature Offset"
     assert temperature_offset.get("min_present_value") == -5
     assert temperature_offset.get("max_present_value") == 5
+
+
+@pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_trv.ZonnsmartTV01_ZG,))
+@pytest.mark.parametrize(
+    "attr",
+    (
+        Thermostat.AttributeDefs.min_heat_setpoint_limit,
+        Thermostat.AttributeDefs.max_heat_setpoint_limit,
+    ),
+)
+async def test_zonnsmart_writable_limits_unsupported(
+    zigpy_device_from_quirk, quirk, attr
+):
+    """Test the limits the valve doesn't have are unsupported and can't be written."""
+
+    valve_dev = zigpy_device_from_quirk(quirk)
+    thermostat = valve_dev.endpoints[1].thermostat
+
+    # a value which an earlier version of the quirk left in the database
+    thermostat._update_attribute(attr.id, 1000)
+    assert thermostat.is_attribute_unsupported(attr)
+
+    with mock.patch.object(valve_dev.endpoints[1], "request") as request:
+        (status,) = await thermostat.write_attributes({attr.name: 1500})
+
+    request.assert_not_called()
+    assert status == [
+        foundation.WriteAttributesStatusRecord(foundation.Status.FAILURE, attr.id)
+    ]
 
 
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_trv.ZonnsmartTV01_ZG,))
