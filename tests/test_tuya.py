@@ -921,8 +921,6 @@ async def test_valve_state_report(zigpy_device_from_quirk, quirk):
     assert thermostat_listener.attribute_updates == [
         (0x0000, 1790),  # TEMP
         (0x0012, 500),  # TARGET
-        (0x001E, 0x00),
-        (0x0029, 0x00),
         (0x001C, 0x00),  # OFF
         (0x001E, 0x00),
         (0x0029, 0x00),
@@ -953,6 +951,8 @@ async def test_siterwell_running_state(zigpy_device_from_quirk):
 
     # the valve position isn't reported
     report(b"\x03\x02\x00\x04\x00\x00\x00\xed")  # room 23.7 °C
+    report(b"\x02\x02\x00\x04\x00\x00\x00\xfa")  # target 25 °C
+    assert thermostat.get("running_state") is None  # it may be off
     report(b"\x02\x02\x00\x04\x00\x00\x00\x46")  # target 7 °C
     report(ZCL_TUYA_VALVE_MANUAL[5:])
     assert thermostat.get("running_state") == idle

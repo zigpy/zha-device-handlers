@@ -184,7 +184,8 @@ class SiterwellThermostat(TuyaThermostatCluster):
 
     def update_running_state(self):
         """Set heating state based on the mode, valve position and temperatures."""
-        if self.get("system_mode") == self.SystemMode.Off:
+        system_mode = self.get("system_mode")
+        if system_mode == self.SystemMode.Off:
             self.state_change(0)
             return
 
@@ -196,7 +197,7 @@ class SiterwellThermostat(TuyaThermostatCluster):
         # Most valves don't report their position, so compare the temperatures
         temp_current = self.get("local_temperature")
         temp_set = self.get("occupied_heating_setpoint")
-        if temp_current is None or temp_set is None:
+        if system_mode is None or temp_current is None or temp_set is None:
             return
 
         self.state_change(0 if temp_current >= temp_set else 1)
