@@ -67,6 +67,7 @@ AQARA = "Aqara"
 BATTERY_LEVEL = "battery_level"
 BATTERY_PERCENTAGE_REMAINING = 0x0021
 BATTERY_PERCENTAGE_REMAINING_ATTRIBUTE = "battery_percentage"
+BATTERY_QUANTITY = "battery_quantity"
 BATTERY_SIZE = "battery_size"
 BATTERY_SIZE_ATTR = 0x0031
 BATTERY_QUANTITY_ATTR = 0x0033
@@ -420,14 +421,19 @@ class XiaomiCluster(CustomCluster):
                 }
             )
         elif self.endpoint.device.model in [
+            "lumi.ctrl_ln1.aq1",
+            "lumi.ctrl_ln2.aq1",
             "lumi.plug",
             "lumi.plug.maus01",
+            "lumi.plug.mitw01",
             "lumi.plug.maeu01",
             "lumi.plug.mmeu01",
             "lumi.relay.c2acn01",
             "lumi.switch.n0agl1",
             "lumi.switch.n0acn2",
             "lumi.switch.acn047",
+            "lumi.switch.n1aeu1",
+            "lumi.switch.n2aeu1",
         ]:
             attribute_names.update({149: CONSUMPTION, 150: VOLTAGE, 152: POWER})
         elif self.endpoint.device.model == "lumi.switch.agl011":
@@ -580,7 +586,7 @@ class XiaomiPowerConfiguration(PowerConfiguration, LocalDataCluster):
         """Init."""
         super().__init__(*args, **kwargs)
         self._CONSTANT_ATTRIBUTES = {
-            BATTERY_QUANTITY_ATTR: 1,
+            BATTERY_QUANTITY_ATTR: getattr(self.endpoint.device, BATTERY_QUANTITY, 1),
             BATTERY_SIZE_ATTR: getattr(
                 self.endpoint.device, BATTERY_SIZE, BatterySize.Unknown
             ),
@@ -672,8 +678,8 @@ class RelativeHumidityCluster(CustomCluster, RelativeHumidity):
     """Humidity cluster that filters out invalid humidity readings."""
 
     def _update_attribute(self, attrid, value):
-        # drop values above and below documented range for this sensor
-        if attrid == self.AttributeDefs.measured_value.id and (0 <= value <= 9999):
+        # drop values outside the ZCL range of 0 to 100.00 % (0x2710)
+        if attrid == self.AttributeDefs.measured_value.id and (0 <= value <= 10000):
             super()._update_attribute(attrid, value)
 
 
