@@ -13,6 +13,9 @@ standard climate entities it exposes, per room:
 - Room temperature (the room thermostat's reading, also shown on the climate
   entity)
 
+Each room is its own child device, holding its climate entity, floor sensor
+and the entities above.
+
 and for the main controller (endpoint 232):
 
 - System status, water status, multimaster role, application
@@ -366,8 +369,16 @@ builder = (
 )
 
 for ep in ROOM_ENDPOINTS:
+    room = str(ep)
     builder = (
-        builder.sensor(
+        builder.child_device(
+            room,
+            endpoint_id=ep,
+            translation_key="channel",
+            translation_placeholders={"index": room},
+            fallback_name=f"Channel {ep}",
+        )
+        .sensor(
             PowerConfiguration.AttributeDefs.battery_percentage_remaining.name,
             PowerConfiguration.cluster_id,
             endpoint_id=ep,
@@ -382,6 +393,8 @@ for ep in ROOM_ENDPOINTS:
             ),
             translation_key="battery",
             fallback_name="Battery",
+            # Each room thermostat has its own battery
+            child_device_id=room,
         )
         .sensor(
             Thermostat.AttributeDefs.local_temperature.name,
