@@ -504,8 +504,8 @@ async def test_mija_battery(zigpy_device_from_quirk, voltage, bpr):
         (zhaquirks.xiaomi.aqara.magnet_agl02.MagnetT1, BatterySize.CR1632, 1),
         (zhaquirks.xiaomi.aqara.magnet_aq2.MagnetAQ2, BatterySize.CR1632, 1),
         (zhaquirks.xiaomi.aqara.motion_ac02.LumiMotionAC02, BatterySize.CR2450, 2),
-        (zhaquirks.xiaomi.aqara.motion_acn001.MotionE1, BatterySize.CR1632, 1),
-        (zhaquirks.xiaomi.aqara.motion_agl02.MotionT1, BatterySize.CR1632, 1),
+        (zhaquirks.xiaomi.aqara.motion_acn001.MotionE1, BatterySize.CR2450, 1),
+        (zhaquirks.xiaomi.aqara.motion_agl02.MotionT1, BatterySize.CR2450, 1),
         (
             zhaquirks.xiaomi.aqara.motion_agl04.LumiLumiMotionAgl04,
             BatterySize.CR2450,
