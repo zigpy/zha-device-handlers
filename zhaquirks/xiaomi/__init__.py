@@ -733,16 +733,20 @@ class ElectricalMeasurementCluster(LocalDataCluster, ElectricalMeasurement):
         ElectricalMeasurement.AttributeDefs.rms_voltage.id: 0,
     }
 
-    def __init__(self, *args, **kwargs):
-        """Init."""
-        super().__init__(*args, **kwargs)
-        # Previously, this cluster was wrongly setting the total_active_power attribute,
-        # which was not added to HA.
-        # Since it is now added to HA and the incorrect value could be set, we need to
-        # reset it.
-        self._update_attribute(
-            ElectricalMeasurement.AttributeDefs.total_active_power.id, None
-        )
+    def is_attribute_unsupported(
+        self, attr: int | str | foundation.ZCLAttributeDef
+    ) -> bool:
+        """Report the total active power as unsupported.
+
+        This cluster used to store the energy consumption in it. zigpy restores that
+        value from its database after applying the quirk, so it can't be cleared here.
+        """
+        if (
+            self.find_attribute(attr).id
+            == ElectricalMeasurement.AttributeDefs.total_active_power.id
+        ):
+            return True
+        return super().is_attribute_unsupported(attr)
 
 
 class MeteringCluster(LocalDataCluster, Metering):
