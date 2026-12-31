@@ -2,6 +2,7 @@
 
 import asyncio
 from enum import IntEnum
+from functools import cached_property
 from typing import Any, Final
 
 from zha.application.helpers import write_attributes_safe
@@ -147,6 +148,11 @@ class AqaraSceneCluster(CustomCluster):
             id=t.uint8_t(0x00), schema=RecallScene, manufacturer_code=AQARA_CODE
         )
 
+    @cached_property
+    def command_lock(self) -> asyncio.Lock:
+        """Keep multi-step commands from the light and scene selector in order."""
+        return asyncio.Lock()
+
     @property
     def scene_name(self) -> str | None:
         """Return the last known built-in scene, if any."""
@@ -191,7 +197,8 @@ class BuiltInSceneSelect(ZCLEnumSelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         """Recall the selected scene rather than writing the read-only attribute."""
-        await self._cluster.recall_scene(self.options.index(option))
+        async with self._cluster.command_lock:
+            await self._cluster.recall_scene(self.options.index(option))
 
     async def async_update(self) -> None:
         """Read the active scene on demand, without enabling background polling."""
@@ -260,6 +267,10 @@ class FloorLampT1Light(Light):
             event, (AttributeUpdatedEvent, AttributeReportedEvent)
         ):
             self._cancel_power_check()
+            if self._recalled_during_transition and isinstance(
+                event, AttributeReportedEvent
+            ):
+                self._clear_buffered_power()
         if (
             power_on
             and isinstance(event, AttributeUpdatedEvent)
@@ -338,42 +349,44 @@ class FloorLampT1Light(Light):
         xy_color: tuple[float, float] | None = None,
     ) -> None:
         """Route named effects to scene recall and other controls to the ZHA light."""
-        if effect is not None and effect != EFFECT_OFF:
-            if effect not in SCENE_NAMES:
-                raise ZHAException(f"Unknown Floor Lamp T1 effect: {effect}")
-            await self._scenes.recall_scene(SCENE_NAMES.index(effect))
-            # Recall turns the lamp on and supplies its colors, even if an HA
-            # scene snapshot also contains the old static color.
-            if brightness is None and transition is None and flash is None:
-                return
-            color_temp = xy_color = None
-        else:
-            # Only a separate command supersedes the recall, not a brightness
-            # adjustment sent as part of the same preset request.
-            self._supersede_recall()
-            if effect == EFFECT_OFF and color_temp is None and xy_color is None:
-                # The lamp has no stop-scene command. Reapply its last known solid
-                # color, or use neutral white if it has not reported one yet.
-                if self.color_mode == ColorMode.XY and self.xy_color not in (
-                    None,
-                    (0, 0),
-                ):
-                    xy_color = self.xy_color
-                else:
-                    color_temp = self.color_temp or 250  # 4000 K in mireds
+        async with self._scenes.command_lock:
+            if effect is not None and effect != EFFECT_OFF:
+                if effect not in SCENE_NAMES:
+                    raise ZHAException(f"Unknown Floor Lamp T1 effect: {effect}")
+                await self._scenes.recall_scene(SCENE_NAMES.index(effect))
+                # Recall turns the lamp on and supplies its colors, even if an HA
+                # scene snapshot also contains the old static color.
+                if brightness is None and transition is None and flash is None:
+                    return
+                color_temp = xy_color = None
+            else:
+                # Only a separate command supersedes the recall, not a brightness
+                # adjustment sent as part of the same preset request.
+                self._supersede_recall()
+                if effect == EFFECT_OFF and color_temp is None and xy_color is None:
+                    # The lamp has no stop-scene command. Reapply its last known solid
+                    # color, or use neutral white if it has not reported one yet.
+                    if self.color_mode == ColorMode.XY and self.xy_color not in (
+                        None,
+                        (0, 0),
+                    ):
+                        xy_color = self.xy_color
+                    else:
+                        color_temp = self.color_temp or 250  # 4000 K in mireds
 
-        await super().async_turn_on(
-            transition=transition,
-            brightness=brightness,
-            flash=flash,
-            color_temp=color_temp,
-            xy_color=xy_color,
-        )
+            await super().async_turn_on(
+                transition=transition,
+                brightness=brightness,
+                flash=flash,
+                color_temp=color_temp,
+                xy_color=xy_color,
+            )
 
     async def async_turn_off(self, *, transition: float | None = None) -> None:
         """Let a new off command supersede an earlier scene recall."""
-        self._supersede_recall()
-        await super().async_turn_off(transition=transition)
+        async with self._scenes.command_lock:
+            self._supersede_recall()
+            await super().async_turn_off(transition=transition)
 
     async def async_handle_color_commands(
         self,

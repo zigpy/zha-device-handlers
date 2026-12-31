@@ -220,6 +220,53 @@ async def test_recall_with_unknown_music_sync(lamp, status):
     ]
 
 
+@pytest.mark.parametrize("source", ["effect", "select"])
+@pytest.mark.parametrize("next_command", ["off", "color"])
+async def test_command_during_scene_recall(lamp, scene_entities, source, next_command):
+    """A newer off or static color must follow the entire pending preset request."""
+    light, select = scene_entities
+    ep = lamp.endpoints[1]
+    scenes = ep.aqara_light_scenes
+    scenes.update_attribute(scenes.AttributeDefs.music_sync, True)
+    writing, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed_write(*args, **kwargs):
+        writing.set()
+        await release.wait()
+        return [foundation.Status.SUCCESS]
+
+    with (
+        patch.object(scenes, "write_attributes_raw", side_effect=delayed_write),
+        patch.object(
+            ep, "request", return_value=(0, foundation.Status.SUCCESS)
+        ) as send,
+    ):
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(
+                select.async_select_option("Sunset")
+                if source == "select"
+                else light.async_turn_on(effect="Sunset", brightness=81)
+            )
+            await asyncio.wait_for(writing.wait(), timeout=2)
+            # Start the newer command before letting the pending Zigbee write finish.
+            asyncio.get_running_loop().call_soon(release.set)
+            if next_command == "off":
+                await light.async_turn_off()
+            else:
+                await light.async_turn_on(color_temp=200)
+
+    clusters = [call.kwargs["cluster"] for call in send.await_args_list]
+    assert clusters[0] == AqaraSceneCluster.cluster_id
+    if source == "effect":
+        assert clusters[1] == LevelControl.cluster_id
+    if next_command == "off":
+        assert clusters[-1] == OnOff.cluster_id
+        assert not light.is_on
+    else:
+        assert Color.cluster_id in clusters
+        assert light.effect == "off" and select.current_option is None
+
+
 @pytest.fixture
 async def fading_light(lamp):
     """Start a fade to off and deliver its first off report."""
@@ -246,15 +293,17 @@ async def fading_light(lamp):
         light.on_add()
         try:
             await light.async_turn_off(transition=1)
-            report_off(ep.on_off)
+            report_power(ep.on_off, False)
             yield light
         finally:
             await light.on_remove()
 
 
-def report_off(cluster):
-    """Deliver a server-to-client report of OnOff.on_off = false."""
-    cluster.handle_message(*cluster.deserialize(bytes.fromhex("18 01 0a 0000 10 00")))
+def report_power(cluster, on):
+    """Deliver a server-to-client report of OnOff.on_off."""
+    cluster.handle_message(
+        *cluster.deserialize(bytes.fromhex("18 01 0a 0000 10") + bytes([on]))
+    )
 
 
 @pytest.mark.parametrize(
@@ -288,7 +337,7 @@ async def test_recall_immediately_after_off(
     power = lamp.endpoints[1].on_off
     with patch.object(power, "read_attributes_raw", new_callable=AsyncMock) as read:
         if readback is not None:
-            report_off(power)
+            report_power(power, False)
             if isinstance(readback, TimeoutError):
                 read.side_effect = readback
             elif readback is foundation.Status.FAILURE:
@@ -317,13 +366,31 @@ async def test_recall_immediately_after_off(
         assert "Could not verify power" in caplog.text
 
 
+async def test_on_report_supersedes_buffered_off(lamp, fading_light):
+    """Trust the latest power report rather than verifying a superseded off."""
+    power = lamp.endpoints[1].on_off
+    await fading_light.async_turn_on(effect="Sunset")
+    report_power(power, False)
+    report_power(power, True)
+    with patch.object(
+        power, "read_attributes_raw", new_callable=AsyncMock, side_effect=TimeoutError
+    ) as read:
+        async with asyncio.TaskGroup() as tasks:
+            fading_light.device.gateway.async_create_task.side_effect = (
+                tasks.create_task
+            )
+            fading_light.async_transition_complete()
+        read.assert_not_awaited()
+    assert fading_light.is_on
+
+
 async def test_new_off_supersedes_recall(lamp, fading_light):
     """An explicit off after a scene is not a conflicting report from the old fade."""
     power = lamp.endpoints[1].on_off
     await fading_light.async_turn_on(effect="Candlelight", brightness=81)
     await fading_light.async_turn_off(transition=1)
     with patch.object(fading_light.device.gateway, "async_create_task") as schedule:
-        report_off(power)
+        report_power(power, False)
         fading_light.async_transition_complete()
         assert not fading_light.is_on
         schedule.assert_not_called()
@@ -346,7 +413,7 @@ async def test_new_scene_supersedes_pending_power_check(lamp, fading_light):
             fading_light.device.gateway.async_create_task.side_effect = (
                 tasks.create_task
             )
-            report_off(power)
+            report_power(power, False)
             fading_light.async_transition_complete()
             await asyncio.wait_for(started.wait(), timeout=2)
             await fading_light.async_turn_on(effect="Sunset")
