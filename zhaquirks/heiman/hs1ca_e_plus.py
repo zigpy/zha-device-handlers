@@ -1,7 +1,11 @@
 """Heiman HS1CA-E-PLUS CO sensor."""
 
+from zha.application.platforms import AttrConfig, ClusterConfig
+from zha.application.platforms.sensor import Temperature
 from zha.quirks import SIREN_BASIC
 import zigpy.types as t
+from zigpy.zcl import ReportingConfig as ZclReportingConfig
+from zigpy.zcl.clusters.measurement import TemperatureMeasurement
 from zigpy.zcl.clusters.security import IasWd, IasZone
 from zigpy.zcl.foundation import BaseAttributeDefs, ZCLAttributeDef
 
@@ -83,6 +87,27 @@ class CustomHeimanCluster(CustomCluster):
         )
 
 
+class HeimanTemperature(Temperature):
+    """Temperature with a reporting configuration that the device accepts."""
+
+    # The device rejects ZHA's default (30, 900, 50) with INVALID_VALUE. It also rejects
+    # (30, 900, 100) and (10, 3600, 50).
+    _server_cluster_config = {
+        TemperatureMeasurement.cluster_id: ClusterConfig(
+            bind=True,
+            attributes={
+                TemperatureMeasurement.AttributeDefs.measured_value: AttrConfig(
+                    read_on_startup=True,
+                    reporting=ZclReportingConfig(
+                        min_interval=10, max_interval=3600, reportable_change=100
+                    ),
+                    reporting_override=True,
+                ),
+            },
+        ),
+    }
+
+
 (
     QuirkBuilder()
     .applies_to("HEIMAN", "HS1CA-E PLUS")
@@ -96,6 +121,12 @@ class CustomHeimanCluster(CustomCluster):
         cluster_id=IasWd.cluster_id,
         new_primary=False,
         new_entity_category=EntityType.CONFIG,
+    )
+    .replaces_entity(
+        Temperature,
+        HeimanTemperature,
+        endpoint_id=1,
+        cluster_id=TemperatureMeasurement.cluster_id,
     )
     # XXX: siren_for_automation should be added as a siren entity, needs zigpy API
     .binary_sensor(
