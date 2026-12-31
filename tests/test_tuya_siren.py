@@ -2,6 +2,8 @@
 
 from unittest import mock
 
+import pytest
+from zha.quirks import DEVICE_REGISTRY
 from zigpy.zcl import foundation
 
 from tests.common import ClusterListener, wait_for_zigpy_tasks
@@ -15,6 +17,10 @@ ZCL_TUYA_SIREN_TEMPERATURE = b"\tp\x02\x00\x02i\x02\x00\x04\x00\x00\x00\xb3"
 ZCL_TUYA_SIREN_HUMIDITY = b"\tp\x02\x00\x02j\x02\x00\x04\x00\x00\x00U"
 ZCL_TUYA_SIREN_ON = b"\t\t\x02\x00\x04h\x01\x00\x01\x01"
 ZCL_TUYA_SIREN_OFF = b"\t\t\x02\x00\x04h\x01\x00\x01\x00"
+
+# DP 6, bool: True on battery, False with the USB cable plugged in
+ZCL_TUYA_SIREN_ON_BATTERY = b"\t\t\x02\x00\x04\x06\x01\x00\x01\x01"
+ZCL_TUYA_SIREN_ON_CABLE = b"\t\t\x02\x00\x04\x06\x01\x00\x01\x00"
 
 
 async def test_siren_state_report(zigpy_device_from_v2_quirk):
@@ -106,3 +112,35 @@ async def test_siren_send_attribute(zigpy_device_from_v2_quirk):
 
         _, status = await switch_cluster.command(0x0003)
         assert status == foundation.Status.UNSUP_CLUSTER_COMMAND
+
+
+@pytest.mark.parametrize("manuf", ["_TZE204_k7mfgaen", "_TZE204_fncxk3ob"])
+@pytest.mark.parametrize(
+    "frame,on_battery,charging",
+    [
+        (ZCL_TUYA_SIREN_ON_BATTERY, True, False),
+        (ZCL_TUYA_SIREN_ON_CABLE, False, True),
+    ],
+)
+async def test_siren_charging_inverted(
+    zigpy_device_from_v2_quirk, manuf, frame, on_battery, charging
+):
+    """DP 6 is True on battery power; the charging entity shows the inverse."""
+    siren_dev = zigpy_device_from_v2_quirk(manuf, "TS0601")
+    tuya_cluster = siren_dev.endpoints[1].tuya_manufacturer
+
+    hdr, args = tuya_cluster.deserialize(frame)
+    tuya_cluster.handle_message(hdr, args)
+
+    # The attribute keeps the device's own value.
+    assert tuya_cluster.get("charge_state") == on_battery
+
+    entry = DEVICE_REGISTRY.match_entry(siren_dev)
+    entities = {
+        metadata.resolved_unique_id_suffix: metadata
+        for metadata in entry.zha_device_factory.quirk_definition.entity_metadata
+    }
+    converter = entities["charge_state"].attribute_converter
+    assert converter(tuya_cluster.get("charge_state")) is charging
+    # After a restart the attribute cache holds a plain int.
+    assert converter(int(on_battery)) is charging

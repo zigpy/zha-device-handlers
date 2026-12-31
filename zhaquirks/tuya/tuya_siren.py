@@ -1,6 +1,7 @@
 """Tuya Siren."""
 
 import zigpy.types as t
+from zigpy.zcl.foundation import ZCLAttributeAccess
 
 from zhaquirks.builder import (
     PERCENTAGE,
@@ -11,6 +12,7 @@ from zhaquirks.builder import (
     UnitOfTime,
 )
 from zhaquirks.const import BatterySize
+from zhaquirks.tuya import TUYA_CLUSTER_ID
 from zhaquirks.tuya.builder import TuyaQuirkBuilder
 
 
@@ -421,10 +423,19 @@ class NeoBatteryState(t.enum8):
         translation_key="alarm_volume",
         fallback_name="Alarm volume",
     )
-    .tuya_binary_sensor(
+    # The device reports True while it runs on battery, so invert it for BATTERY_CHARGING
+    .tuya_dp_attribute(
         dp_id=6,
         attribute_name="charge_state",
+        type=t.Bool,
+        access=ZCLAttributeAccess.Read | ZCLAttributeAccess.Report,
+    )
+    .binary_sensor(
+        attribute_name="charge_state",
+        cluster_id=TUYA_CLUSTER_ID,
+        attribute_converter=lambda x: not x,
         device_class=BinarySensorDeviceClass.BATTERY_CHARGING,
+        entity_type=EntityType.DIAGNOSTIC,
         fallback_name="Charging",
     )
     .tuya_number(
