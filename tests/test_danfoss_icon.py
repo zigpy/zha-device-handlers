@@ -239,3 +239,29 @@ async def test_cooling_from_water_flow(system_mode, water, running_state):
 
         for thermostat in rooms:
             assert thermostat.get("running_state") == running_state
+
+
+async def test_heating_without_controller(monkeypatch):
+    """Without the controller's water flow, an active output is heating."""
+    async with zha_gateway() as gateway:
+        device = await _join(gateway)
+        thermostat = device.device.endpoints[1].thermostat
+        thermostat.update_attribute(SYSTEM_MODE, Thermostat.SystemMode.Auto)
+        monkeypatch.delitem(device.device.endpoints, MAIN_CONTROLLER_ENDPOINT)
+
+        thermostat.update_attribute(OUTPUT_STATUS, DanfossOutputStatus.Active)
+
+        assert thermostat.get("running_state") == Thermostat.RunningState.Heat_State_On
+
+
+async def test_running_state_without_output_status():
+    """Clearing the output status leaves running_state alone."""
+    async with zha_gateway() as gateway:
+        device = await _join(gateway)
+        thermostat = device.device.endpoints[1].thermostat
+        running_state = thermostat.get("running_state")
+
+        thermostat.update_attribute(OUTPUT_STATUS, None)
+
+        assert thermostat.get(OUTPUT_STATUS) is None
+        assert thermostat.get("running_state") == running_state
