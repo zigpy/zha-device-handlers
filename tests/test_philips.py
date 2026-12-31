@@ -1047,6 +1047,7 @@ def test_hue_tap_buttons(MockAppController, command_id, suffix):
         application_id=ApplicationID.SrcID,
         src_id=SrcID(0x0042EEE5),
     )
+    gpd.extra_commissioning_payload = b""
     gpd.device_id = DeviceID.OnOffSwitch
 
     entry = DEVICE_REGISTRY.match_green_power_entry(gpd)
