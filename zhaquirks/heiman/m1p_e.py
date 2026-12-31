@@ -153,7 +153,7 @@ class CustomHeimanCluster(CustomCluster):
         attribute_name=OccupancySensing.AttributeDefs.pir_o_to_u_delay.name,
         cluster_id=OccupancySensing.cluster_id,
         attribute_initialized_from_cache=False,
-        min_value=5,
+        min_value=30,
         max_value=3600,
         step=1,
         unit=UnitOfTime.SECONDS,
