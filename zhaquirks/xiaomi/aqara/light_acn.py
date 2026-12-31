@@ -76,62 +76,6 @@ class AqaraLightT1M(XiaomiAqaraE1Cluster):
         )
 
 
-class LumiLightAcn003(XiaomiCustomDevice):
-    """Quirk for Aqara ceiling light L1-350 also known as Xiaomi ZNXDD01LM.
-
-    Provides dimmable light control with color temperature setting.
-    This quirk adds support for power on behavior by adding the power_outage_memory attribute.
-    """
-
-    signature = {
-        MODELS_INFO: [
-            ("Aqara", "lumi.light.acn003"),
-        ],
-        ENDPOINTS: {
-            1: {
-                PROFILE_ID: zha.PROFILE_ID,
-                DEVICE_TYPE: zha.DeviceType.COLOR_DIMMABLE_LIGHT,
-                INPUT_CLUSTERS: [
-                    BasicCluster.cluster_id,  # 0x0000
-                    Identify.cluster_id,  # 0x0003
-                    Groups.cluster_id,  # 0x0004
-                    Scenes.cluster_id,  # 0x0005
-                    OnOff.cluster_id,  # 0x0006
-                    LevelControl.cluster_id,  # 0x0008
-                    Color.cluster_id,  # 0x0300
-                    OppleClusterLight.cluster_id,  # 0xFCC0 - manufacturer specific
-                ],
-                OUTPUT_CLUSTERS: [
-                    Time.cluster_id,  # 0x000A
-                    Ota.cluster_id,  # 0x0019
-                ],
-            }
-        },
-    }
-    replacement = {
-        ENDPOINTS: {
-            1: {
-                PROFILE_ID: zha.PROFILE_ID,
-                DEVICE_TYPE: zha.DeviceType.COLOR_DIMMABLE_LIGHT,
-                INPUT_CLUSTERS: [
-                    BasicCluster,
-                    Identify.cluster_id,  # 0x0003
-                    Groups.cluster_id,  # 0x0004
-                    Scenes.cluster_id,  # 0x0005
-                    OnOff.cluster_id,  # 0x0006
-                    LevelControl.cluster_id,  # 0x0008
-                    Color.cluster_id,  # 0x0300
-                    OppleClusterLight,
-                ],
-                OUTPUT_CLUSTERS: [
-                    Time.cluster_id,  # 0x000A
-                    Ota.cluster_id,  # 0x0019
-                ],
-            }
-        }
-    }
-
-
 class LumiLightAcn014(XiaomiCustomDevice):
     """Quirk for Aqara LED Bulb T1 also known as Xiaomi ZNLDP13LM.
 
@@ -234,6 +178,21 @@ class LumiLightAcn014(XiaomiCustomDevice):
 
 
 (
+    # Aqara ceiling light L1-350, also known as Xiaomi ZNXDD01LM
+    QuirkBuilder(AQARA, "lumi.light.acn003")
+    .replaces(BasicCluster)
+    .replaces(OppleClusterLight)
+    .switch(
+        attribute_name=OppleClusterLight.AttributeDefs.power_outage_memory.name,
+        cluster_id=OppleClusterLight.cluster_id,
+        translation_key="power_outage_memory",
+        fallback_name="Power outage memory",
+    )
+    .add_to_registry()
+)
+
+
+(
     QuirkBuilder(AQARA, "lumi.light.acn032")
     .friendly_name(manufacturer="Aqara", model="Ceiling Light T1M")
     .replaces(AqaraLightT1M)
@@ -252,6 +211,21 @@ class LumiLightAcn014(XiaomiCustomDevice):
         endpoint_id=2,
         translation_key="power_on_state",
         fallback_name="Power on state",
+    )
+    .add_to_registry()
+)
+
+(
+    # LED Bulb T1 on firmware 0x00000028 reports manufacturer "Aqara" and a
+    # single endpoint, so the LumiLightAcn014 signature above does not match.
+    QuirkBuilder(AQARA, "lumi.light.acn014")
+    .friendly_name(manufacturer="Aqara", model="LED Bulb T1")
+    .replaces(OppleClusterLight)
+    .switch(
+        attribute_name=OppleClusterLight.AttributeDefs.power_outage_memory.name,
+        cluster_id=OppleClusterLight.cluster_id,
+        translation_key="power_outage_memory",
+        fallback_name="Power outage memory",
     )
     .add_to_registry()
 )
