@@ -1798,6 +1798,33 @@ async def test_moes(zigpy_device_from_quirk, quirk):
         )
 
 
+@pytest.mark.parametrize(
+    ("reported", "sent"),
+    [
+        (None, b"\x01\x05\x05"),  # not reported yet: 5 °C, 5 minutes
+        (b"\x00\x00\x05", b"\x01\x05\x05"),  # 0 °C from an earlier version
+        (b"\x00\x0a\x0f", b"\x01\x0a\x0f"),  # 10 °C, 15 minutes
+    ],
+)
+async def test_moes_window_detection_turn_on(zigpy_device_from_quirk, reported, sent):
+    """Test turning on the window detection sends a temperature the valve takes."""
+
+    valve_dev = zigpy_device_from_quirk(zhaquirks.tuya.ts0601_trv.MoesHY368_Type1)
+    tuya_cluster = valve_dev.endpoints[1].tuya_manufacturer
+
+    if reported is not None:
+        hdr, args = tuya_cluster.deserialize(
+            b"\x09\x32\x02\x00\x01\x68\x00\x00\x03" + reported
+        )
+        tuya_cluster.handle_message(hdr, args)
+
+    with mock.patch.object(valve_dev.endpoints[1], "request") as request:
+        await valve_dev.endpoints[1].on_off.command(OnOff.ServerCommandDefs.on.id)
+
+    request.assert_called_once()
+    assert request.call_args.kwargs["data"][5:] == b"\x68\x00\x00\x03" + sent
+
+
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_electric_heating.MoesBHT,))
 async def test_eheating_state_report(zigpy_device_from_quirk, quirk):
     """Test thermostatic valves standard reporting from incoming commands."""
