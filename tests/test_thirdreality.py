@@ -12,6 +12,10 @@ from tests.common import ClusterListener
 import zhaquirks
 from zhaquirks.thirdreality.button import MultistateInputCluster
 import zhaquirks.thirdreality.night_light
+from zhaquirks.thirdreality.smart_alarm_siren import (
+    ThirdRealitySirenCluster,
+    _has_siren_cluster,
+)
 from zhaquirks.thirdreality.soil_moisture_sensor import has_soil_moisture_cluster
 import zhaquirks.thirdreality.three_button
 
@@ -156,3 +160,21 @@ def test_third_reality_soil_moisture_duplicate_filter(
     )
 
     assert has_soil_moisture_cluster(entity) is has_soil_moisture
+
+
+@pytest.mark.parametrize("has_siren_cluster", [False, True])
+def test_third_reality_siren_cluster_filter(
+    zigpy_device_from_v2_quirk, has_siren_cluster
+):
+    """Test the siren quirk filter only accepts devices with the private cluster."""
+    clusters = {}
+    if has_siren_cluster:
+        clusters[ThirdRealitySirenCluster.cluster_id] = ClusterType.Server
+
+    device = zigpy_device_from_v2_quirk(
+        "Third Reality, Inc",
+        "3RAS1098Z",
+        cluster_ids={1: clusters},
+    )
+
+    assert _has_siren_cluster(device) is has_siren_cluster
