@@ -114,20 +114,22 @@ async def test_invalid_temperature_report():
         room_temperature = device.get_platform_entity(
             Platform.SENSOR, unique_id=f"{IEEE}-1-local_temperature"
         )
-        assert climate.current_temperature == 20.66
-        assert room_temperature.native_value == 20.66
+
+        def temperatures():
+            """Return the climate and room temperature sensor values."""
+            return climate.current_temperature, room_temperature.native_value
+
+        assert temperatures() == (20.66, 20.66)
 
         thermostat.update_attribute(
             Thermostat.AttributeDefs.local_temperature.id, INVALID_TEMPERATURE
         )
 
         assert thermostat.get("local_temperature") is None
-        assert climate.current_temperature is None
-        assert room_temperature.native_value is None
+        assert temperatures() == (None, None)
 
         thermostat.update_attribute(Thermostat.AttributeDefs.local_temperature.id, 2100)
-        assert climate.current_temperature == 21.0
-        assert room_temperature.native_value == 21.0
+        assert temperatures() == (21.0, 21.0)
 
 
 async def test_invalid_temperature_in_cache():
