@@ -917,33 +917,63 @@ async def test_valve_state_report(zigpy_device_from_quirk, quirk):
         tuya_cluster.handle_message(hdr, args)
 
     assert len(thermostat_listener.cluster_commands) == 0
-    assert len(thermostat_listener.attribute_updates) == 13
-    assert thermostat_listener.attribute_updates[0][0] == 0x0000  # TEMP
-    assert thermostat_listener.attribute_updates[0][1] == 1790
-    assert thermostat_listener.attribute_updates[1][0] == 0x0012  # TARGET
-    assert thermostat_listener.attribute_updates[1][1] == 500
-    assert thermostat_listener.attribute_updates[2][0] == 0x001C  # OFF
-    assert thermostat_listener.attribute_updates[2][1] == 0x00
-    assert thermostat_listener.attribute_updates[3][0] == 0x001E
-    assert thermostat_listener.attribute_updates[3][1] == 0x00
-    assert thermostat_listener.attribute_updates[4][0] == 0x0029
-    assert thermostat_listener.attribute_updates[4][1] == 0x00
-    assert thermostat_listener.attribute_updates[5][0] == 0x001C  # SCHEDULE
-    assert thermostat_listener.attribute_updates[5][1] == 0x04
-    assert thermostat_listener.attribute_updates[6][0] == 0x0025
-    assert thermostat_listener.attribute_updates[6][1] == 0x01
-    assert thermostat_listener.attribute_updates[7][0] == 0x001E
-    assert thermostat_listener.attribute_updates[7][1] == 0x04
-    assert thermostat_listener.attribute_updates[8][0] == 0x0029
-    assert thermostat_listener.attribute_updates[8][1] == 0x01
-    assert thermostat_listener.attribute_updates[9][0] == 0x001C  # MANUAL
-    assert thermostat_listener.attribute_updates[9][1] == 0x04
-    assert thermostat_listener.attribute_updates[10][0] == 0x0025
-    assert thermostat_listener.attribute_updates[10][1] == 0x00
-    assert thermostat_listener.attribute_updates[11][0] == 0x001E
-    assert thermostat_listener.attribute_updates[11][1] == 0x04
-    assert thermostat_listener.attribute_updates[12][0] == 0x0029
-    assert thermostat_listener.attribute_updates[12][1] == 0x01
+    # the room is warmer than the target, so the valve is never heating
+    assert thermostat_listener.attribute_updates == [
+        (0x0000, 1790),  # TEMP
+        (0x0012, 500),  # TARGET
+        (0x001C, 0x00),  # OFF
+        (0x001E, 0x00),
+        (0x0029, 0x00),
+        (0x001C, 0x04),  # SCHEDULE
+        (0x0025, 0x01),
+        (0x001E, 0x00),
+        (0x0029, 0x00),
+        (0x001C, 0x04),  # MANUAL
+        (0x0025, 0x00),
+        (0x001E, 0x00),
+        (0x0029, 0x00),
+    ]
+
+
+async def test_siterwell_running_state(zigpy_device_from_quirk):
+    """Test the heating state with and without a reported valve position."""
+
+    valve_dev = zigpy_device_from_quirk(zhaquirks.tuya.ts0601_trv.SiterwellGS361_Type2)
+    tuya_cluster = valve_dev.endpoints[1].tuya_manufacturer
+    thermostat = valve_dev.endpoints[1].thermostat
+
+    def report(dp: bytes) -> None:
+        hdr, args = tuya_cluster.deserialize(b"\x09\x32\x02\x00\x01" + dp)
+        tuya_cluster.handle_message(hdr, args)
+
+    idle = Thermostat.RunningState.Idle
+    heating = Thermostat.RunningState.Heat_State_On
+
+    # the valve position isn't reported
+    report(b"\x03\x02\x00\x04\x00\x00\x00\xed")  # room 23.7 °C
+    report(b"\x02\x02\x00\x04\x00\x00\x00\xfa")  # target 25 °C
+    assert thermostat.get("running_state") is None  # it may be off
+    report(b"\x02\x02\x00\x04\x00\x00\x00\x46")  # target 7 °C
+    report(ZCL_TUYA_VALVE_MANUAL[5:])
+    assert thermostat.get("running_state") == idle
+    report(b"\x02\x02\x00\x04\x00\x00\x00\xfa")  # target 25 °C
+    assert thermostat.get("running_state") == heating
+    report(ZCL_TUYA_VALVE_OFF[5:])
+    assert thermostat.get("running_state") == idle
+    report(b"\x03\x02\x00\x04\x00\x00\x00\xec")  # room 23.6 °C
+    assert thermostat.get("running_state") == idle
+    report(ZCL_TUYA_VALVE_SCHEDULE[5:])
+    assert thermostat.get("running_state") == heating
+
+    # a reported valve position is used instead of the temperatures
+    report(b"\x6d\x02\x00\x04\x00\x00\x00\x00")  # closed
+    assert thermostat.get("running_state") == idle
+    report(ZCL_TUYA_VALVE_MANUAL[5:])
+    assert thermostat.get("running_state") == idle
+    report(b"\x6d\x02\x00\x04\x00\x00\x00\x37")  # 55 % open
+    assert thermostat.get("running_state") == heating
+    report(ZCL_TUYA_VALVE_OFF[5:])
+    assert thermostat.get("running_state") == idle
 
 
 @pytest.mark.parametrize(
