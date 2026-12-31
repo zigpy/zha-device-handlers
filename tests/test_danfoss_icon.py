@@ -151,3 +151,32 @@ async def test_room_count(caplog):
             Platform.SENSOR, unique_id=f"{IEEE}-13-local_temperature"
         )
         assert "does not have an endpoint" not in caplog.text
+
+
+async def test_running_state_from_cache():
+    """At startup, running_state comes from the cached output status."""
+    async with zha_gateway() as gateway:
+        device = await _join(gateway)
+        thermostat = device.device.endpoints[1].thermostat
+        thermostat.update_attribute(OUTPUT_STATUS, DanfossOutputStatus.Active)
+        thermostat.read_attributes_raw.reset_mock()
+
+        success, failure = await thermostat.read_attributes(
+            ["running_state"], allow_cache=True, only_cache=True
+        )
+
+        assert success == {"running_state": Thermostat.RunningState.Heat_State_On}
+        assert not failure
+        thermostat.read_attributes_raw.assert_not_called()
+
+
+async def test_unknown_output_status():
+    """An output status outside the spec leaves running_state as it was."""
+    async with zha_gateway() as gateway:
+        device = await _join(gateway)
+        thermostat = device.device.endpoints[1].thermostat
+        thermostat.update_attribute(OUTPUT_STATUS, DanfossOutputStatus.Active)
+
+        thermostat.update_attribute(OUTPUT_STATUS, 0x05)
+
+        assert thermostat.get("running_state") == Thermostat.RunningState.Heat_State_On

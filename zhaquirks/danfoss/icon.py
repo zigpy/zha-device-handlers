@@ -13,12 +13,12 @@ standard climate entities it exposes, per room:
 - Room temperature (the room thermostat's reading, also shown on the climate
   entity)
 
-Each room is its own child device, holding its climate entity, floor sensor
-and the entities above.
-
 and for the main controller (endpoint 232):
 
 - System status, water status, multimaster role, application
+
+Each room is its own child device, holding its climate entity, floor sensor
+and the room entities above. Entities are only made for rooms that exist.
 
 Thermostat 0x4110 (output status) is also mapped to the standard
 running_state, so the climate entities show hvac_action heating/idle.
