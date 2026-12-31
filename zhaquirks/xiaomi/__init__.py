@@ -432,6 +432,8 @@ class XiaomiCluster(CustomCluster):
             "lumi.switch.n0agl1",
             "lumi.switch.n0acn2",
             "lumi.switch.acn047",
+            "lumi.switch.b1naus01",
+            "lumi.switch.b2naus01",
             "lumi.switch.n1aeu1",
             "lumi.switch.n2aeu1",
         ]:
