@@ -658,6 +658,20 @@ class XBeeCommon(CustomDevice):
             .remote_at_command(command, *args, apply_changes=True, **kwargs)
         )
 
+    def _should_filter_packet(self, packet: t.ZigbeePacket) -> bool:
+        """Keep IO samples and serial data that are identical to an earlier packet.
+
+        They carry no sequence number, so a pin returning to an earlier level or a
+        repeated serial message looks the same as a duplicate.
+        """
+        if packet.profile_id == XBEE_PROFILE_ID and packet.cluster_id in (
+            XBEE_IO_CLUSTER,
+            XBEE_DATA_CLUSTER,
+        ):
+            return False
+
+        return super()._should_filter_packet(packet)
+
     def custom_profile_packet_received(self, packet: t.ZigbeePacket) -> None:
         """Deserialize."""
         if packet.profile_id != XBEE_PROFILE_ID:
