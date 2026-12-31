@@ -4,6 +4,7 @@ import datetime
 
 import zigpy.types as t
 from zigpy.zcl import foundation
+from zigpy.zcl.clusters.measurement import RelativeHumidity
 
 from zhaquirks.builder import (
     LIGHT_LUX,
@@ -285,6 +286,7 @@ class NoManufTimeTuyaMCUCluster(TuyaMCUCluster):
     .applies_to("_TZE284_awepdiwi", "TS0601")  # Solar powered
     .applies_to("_TZE284_33bwcga2", "TS0601")  # iHseno
     .applies_to("_TZE284_tgrzpqf4", "TS0601")
+    .applies_to("_TZE284_2nhqasjh", "TS0601")  # Smart Soil Sensor
     .applies_to("_TZE2841000000_tgrzpqf4", "TS0601")
     .tuya_temperature(dp_id=5, scale=10)
     .tuya_battery(dp_id=15)
@@ -503,6 +505,18 @@ class NoManufTimeTuyaMCUCluster(TuyaMCUCluster):
     )
     .adds(TuyaPowerConfigurationCluster2AAA)
     .tuya_enchantment(data_query_spell=True)
+    .skip_configuration()
+    .add_to_registry()
+)
+
+
+# THS317-ET-TY - Temperature sensor with probe
+(
+    TuyaQuirkBuilder("_TZE200_iq4ygaai", "TS0201")
+    .applies_to("_TZE200_01fvxamo", "TS0201")  # OWON THS317-ET-EY
+    .tuya_temperature(dp_id=1, scale=10)
+    .tuya_battery(dp_id=4, battery_type=BatterySize.AAA, battery_qty=2)
+    .removes(RelativeHumidity.cluster_id)  # listed by the device, but no sensor
     .skip_configuration()
     .add_to_registry()
 )
