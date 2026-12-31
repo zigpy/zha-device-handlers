@@ -927,6 +927,64 @@ async def test_io_sample_report_on_at_response(zigpy_device_from_quirk):
     assert analog_listeners[4].attribute_updates[0] == (0x0055, 3.305)
 
 
+async def test_io_sample_repeated(xbee_device: XBeeCommon) -> None:
+    """A pin returning to an earlier level updates its state every time."""
+    on_off_cluster = xbee_device.endpoints[0xD0].on_off
+    states = []
+
+    for level in (1, 0, 1, 0):
+        xbee_device.packet_received(
+            t.ZigbeePacket(
+                profile_id=XBEE_PROFILE_ID,
+                cluster_id=XBEE_IO_CLUSTER,
+                src_ep=XBEE_DATA_ENDPOINT,
+                dst_ep=XBEE_DATA_ENDPOINT,
+                data=t.SerializableBytes(b"\x01\x00\x01\x00\x00" + bytes([level])),
+            )
+        )
+        states.append(on_off_cluster.get(OnOff.AttributeDefs.on_off.name))
+
+    assert states == [1, 0, 1, 0]
+
+
+async def test_receive_serial_data_repeated(
+    xbee_device: XBeeCommon, zha_event_listener: mock.Mock
+) -> None:
+    """The same serial message sent twice is received twice."""
+    for _ in range(2):
+        xbee_device.packet_received(
+            t.ZigbeePacket(
+                profile_id=XBEE_PROFILE_ID,
+                cluster_id=XBEE_DATA_CLUSTER,
+                src_ep=XBEE_DATA_ENDPOINT,
+                dst_ep=XBEE_DATA_ENDPOINT,
+                data=t.SerializableBytes(b"Home"),
+            )
+        )
+
+    assert [call.args[0]["args"] for call in zha_event_listener.mock_calls] == [
+        {"data": "Home"},
+        {"data": "Home"},
+    ]
+
+
+async def test_zdo_duplicate_filtered(xbee_device: XBeeCommon) -> None:
+    """Duplicates of packets with a sequence number are still dropped."""
+    with mock.patch("zigpy.zdo.ZDO.handle_ieee_addr_req") as handle_ieee_addr_req:
+        for _ in range(2):
+            xbee_device.packet_received(
+                t.ZigbeePacket(
+                    profile_id=0,
+                    cluster_id=0x01,
+                    src_ep=0,
+                    dst_ep=0,
+                    data=t.SerializableBytes(b"\x07\x34\x12\x00\x00"),
+                )
+            )
+
+    assert handle_ieee_addr_req.call_count == 1
+
+
 async def test_zdo(zigpy_device_from_quirk):
     """Test receiving ZDO data from XBee device."""
 
