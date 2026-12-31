@@ -30,12 +30,15 @@ from zhaquirks.const import (
     PROFILE_ID,
 )
 from zhaquirks.tuya import (
+    TuyaCommand,
+    TuyaDatapointData,
     TuyaLocalCluster,
     TuyaManufClusterAttributes,
     TuyaOnOff,
     TuyaSwitch,
 )
 from zhaquirks.tuya.builder import TuyaQuirkBuilder
+from zhaquirks.tuya.mcu import TuyaMCUCluster
 
 TUYA_TOTAL_ENERGY_ATTR = 0x0211
 TUYA_CURRENT_ATTR = 0x0212
@@ -358,6 +361,91 @@ class Tuya3PhaseElectricalMeasurement(ElectricalMeasurement, TuyaLocalCluster):
     }
 
 
+# The SDM01 firmware 1.0.6 moved nearly all datapoints, without a change in the device
+# signature: https://github.com/Koenkk/zigbee2mqtt/issues/26905
+# Maps the datapoints of the newer firmware to those of the older one
+SDM01_NEW_TO_OLD_DP: dict[int, int] = {
+    1: 1,  # energy consumed
+    23: 2,  # energy produced
+    29: 111,  # power
+    32: 101,  # frequency
+    50: 15,  # power factor
+    # Phase A
+    103: 102,  # voltage
+    104: 103,  # current
+    105: 104,  # power
+    108: 118,  # power factor
+    109: 112,  # energy consumed
+    110: 113,  # energy produced
+    # Phase B
+    112: 105,
+    113: 106,
+    114: 107,
+    117: 119,
+    118: 114,
+    119: 115,
+    # Phase C
+    121: 108,
+    122: 109,
+    123: 110,
+    126: 120,
+    127: 116,
+    128: 117,
+}
+
+# Datapoints that only one of the firmwares sends. The newer one uses 101 and 102 for
+# settings.
+SDM01_NEW_ONLY_DPS = SDM01_NEW_TO_OLD_DP.keys() - SDM01_NEW_TO_OLD_DP.values()
+SDM01_OLD_ONLY_DPS = (
+    SDM01_NEW_TO_OLD_DP.values() - SDM01_NEW_TO_OLD_DP.keys() - {101, 102}
+)
+
+SDM01_NEW_FIRMWARE_ATTR = "new_firmware_datapoints"
+
+
+class SDM01ManufCluster(TuyaMCUCluster):
+    """Tuya cluster of the SDM01, for both datapoint layouts."""
+
+    def handle_get_data(self, command: TuyaCommand) -> foundation.Status:
+        """Convert datapoints of the newer firmware to those of the older one."""
+        dps = {record.dp for record in command.datapoints}
+        new_firmware = self.get(SDM01_NEW_FIRMWARE_ATTR)
+
+        # Kept in the attribute cache, so it's also known after a restart
+        if not new_firmware and dps & SDM01_NEW_ONLY_DPS:
+            new_firmware = t.Bool.true
+            self.update_attribute(SDM01_NEW_FIRMWARE_ATTR, new_firmware)
+        elif new_firmware is None and dps & SDM01_OLD_ONLY_DPS:
+            new_firmware = t.Bool.false
+            self.update_attribute(SDM01_NEW_FIRMWARE_ATTR, new_firmware)
+
+        if new_firmware is None:
+            # Skip datapoints with a different meaning on each firmware. A voltage
+            # must not be taken for an energy, for example.
+            dp_map = {1: 1}
+        elif new_firmware:
+            dp_map = SDM01_NEW_TO_OLD_DP
+        else:
+            return super().handle_get_data(command)
+
+        self.debug("Converting datapoints %s, new firmware: %s", dps, new_firmware)
+        return super().handle_get_data(
+            TuyaCommand(
+                status=command.status,
+                tsn=command.tsn,
+                datapoints=[
+                    TuyaDatapointData(dp_map[record.dp], record.data)
+                    for record in command.datapoints
+                    if record.dp in dp_map
+                ],
+            )
+        )
+
+    handle_set_data_response = handle_get_data
+    handle_active_status_report = handle_get_data
+    handle_active_status_report_alt = handle_get_data
+
+
 (
     TuyaQuirkBuilder("_TZE204_ugekduaj", "TS0601")
     .applies_to("_TZE284_loejka0i", "TS0601")  # Nous D4Z, reported in #5461
@@ -534,9 +622,14 @@ class Tuya3PhaseElectricalMeasurement(ElectricalMeasurement, TuyaLocalCluster):
         ep_attribute=Tuya3PhaseElectricalMeasurement.ep_attribute,
         attribute_name="power_factor_ph_c",
     )
+    .tuya_attribute(
+        dp_id=255,  # not a datapoint of the device
+        attribute_name=SDM01_NEW_FIRMWARE_ATTR,
+        type=t.Bool,
+    )
     .adds(Tuya3PhaseElectricalMeasurement)
     .skip_configuration()
-    .add_to_registry()
+    .add_to_registry(replacement_cluster=SDM01ManufCluster)
 )
 
 
