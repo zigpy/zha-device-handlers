@@ -29,6 +29,7 @@ class ThirdRealityLightCluster(CustomCluster):
     .applies_to("Third Reality, Inc", "3RCB01057Z")
     .applies_to("Third Reality, Inc", "3RCB1095Z")
     .applies_to("Third Reality, Inc", "3RCB1097Z")
+    .applies_to("Third Reality, Inc", "3RCB1106Z")
     .replaces(ThirdRealityLightCluster, endpoint_id=1)
     .write_attr_button(
         attribute_name=ThirdRealityLightCluster.AttributeDefs.allow_bind.name,
