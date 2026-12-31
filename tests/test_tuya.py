@@ -737,35 +737,6 @@ async def test_zonnsmart_quirk_values_survive_cache_clear(
 
 
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_trv.ZonnsmartTV01_ZG,))
-@pytest.mark.parametrize(
-    "attr",
-    (
-        Thermostat.AttributeDefs.min_heat_setpoint_limit,
-        Thermostat.AttributeDefs.max_heat_setpoint_limit,
-    ),
-)
-async def test_zonnsmart_writable_limits_unsupported(
-    zigpy_device_from_quirk, quirk, attr
-):
-    """Test the limits the valve doesn't have are unsupported and can't be written."""
-
-    valve_dev = zigpy_device_from_quirk(quirk)
-    thermostat = valve_dev.endpoints[1].thermostat
-
-    # a value which an earlier version of the quirk left in the database
-    thermostat._update_attribute(attr.id, 1000)
-    assert thermostat.is_attribute_unsupported(attr)
-
-    with mock.patch.object(valve_dev.endpoints[1], "request") as request:
-        (status,) = await thermostat.write_attributes({attr.name: 1500})
-
-    request.assert_not_called()
-    assert status == [
-        foundation.WriteAttributesStatusRecord(foundation.Status.FAILURE, attr.id)
-    ]
-
-
-@pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_trv.ZonnsmartTV01_ZG,))
 async def test_zonnsmart_local_temperature_calibration(zigpy_device_from_quirk, quirk):
     """Test the calibration uses the 0.1 °C steps of DP 27 and of the ZCL attribute."""
 
@@ -1007,6 +978,35 @@ async def test_siterwell_setpoint_limits(zigpy_device_from_quirk, quirk):
     # the writable limits stay unset, so ZHA falls back to the absolute ones
     assert thermostat.get(Thermostat.AttributeDefs.min_heat_setpoint_limit.name) is None
     assert thermostat.get(Thermostat.AttributeDefs.max_heat_setpoint_limit.name) is None
+
+
+@pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_trv.ZonnsmartTV01_ZG,))
+@pytest.mark.parametrize(
+    "attr",
+    (
+        Thermostat.AttributeDefs.min_heat_setpoint_limit,
+        Thermostat.AttributeDefs.max_heat_setpoint_limit,
+    ),
+)
+async def test_zonnsmart_writable_limits_unsupported(
+    zigpy_device_from_quirk, quirk, attr
+):
+    """Test the limits the valve doesn't have are unsupported and can't be written."""
+
+    valve_dev = zigpy_device_from_quirk(quirk)
+    thermostat = valve_dev.endpoints[1].thermostat
+
+    # a value which an earlier version of the quirk left in the database
+    thermostat._update_attribute(attr.id, 1000)
+    assert thermostat.is_attribute_unsupported(attr)
+
+    with mock.patch.object(valve_dev.endpoints[1], "request") as request:
+        (status,) = await thermostat.write_attributes({attr.name: 1500})
+
+    request.assert_not_called()
+    assert status == [
+        foundation.WriteAttributesStatusRecord(foundation.Status.FAILURE, attr.id)
+    ]
 
 
 @pytest.mark.parametrize("quirk", (zhaquirks.tuya.ts0601_trv.SiterwellGS361_Type1,))
