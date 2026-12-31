@@ -73,10 +73,10 @@ class TuyaManufClusterDinPower(TuyaManufClusterAttributes):
             id=TUYA_TOTAL_ENERGY_ATTR, type=t.uint32_t, is_manufacturer_specific=True
         )
         current: Final = ZCLAttributeDef(
-            id=TUYA_CURRENT_ATTR, type=t.int16s, is_manufacturer_specific=True
+            id=TUYA_CURRENT_ATTR, type=t.int32s, is_manufacturer_specific=True
         )
         power: Final = ZCLAttributeDef(
-            id=TUYA_POWER_ATTR, type=t.uint16_t, is_manufacturer_specific=True
+            id=TUYA_POWER_ATTR, type=t.int32s, is_manufacturer_specific=True
         )
         voltage: Final = ZCLAttributeDef(
             id=TUYA_VOLTAGE_ATTR, type=t.uint16_t, is_manufacturer_specific=True
@@ -193,7 +193,7 @@ class HikingManufClusterDinPower(TuyaManufClusterAttributes):
         )
         voltage_current: Final = ZCLAttributeDef(
             id=HIKING_VOLTAGE_CURRENT_ATTR,
-            type=t.uint32_t,
+            type=t.int32s,
             is_manufacturer_specific=True,
         )
         power: Final = ZCLAttributeDef(
@@ -221,7 +221,10 @@ class HikingManufClusterDinPower(TuyaManufClusterAttributes):
         elif attrid == HIKING_TOTAL_ENERGY_RECEIVED_ATTR:
             self.endpoint.smartenergy_metering.energy_receive_reported(value / 100)
         elif attrid == HIKING_VOLTAGE_CURRENT_ATTR:
-            self.endpoint.electrical_measurement.current_reported(value >> 16)
+            # The value is negative from 32.768 A, when the current sets the sign bit
+            self.endpoint.electrical_measurement.current_reported(
+                (value >> 16) & 0xFFFF
+            )
             self.endpoint.electrical_measurement.voltage_reported(
                 (value & 0x0000FFFF) / 10
             )
