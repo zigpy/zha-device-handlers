@@ -141,7 +141,7 @@ class CustomHeimanCluster(CustomCluster):
         translation_key="target_distance",
         fallback_name="Target distance",
     )
-    # Replace the default delay number to enforce the device's 5.. s range.
+    # Replace the default delay number to enforce the device's 30..1800 s range.
     .prevent_default_entity_creation(
         endpoint_id=1,
         cluster_id=OccupancySensing.cluster_id,
