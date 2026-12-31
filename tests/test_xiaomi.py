@@ -1184,16 +1184,21 @@ async def test_aqara_h1_switch_energy_from_heartbeat(zigpy_device_from_quirk, qu
     ) in em_listener.attribute_updates
 
 
-async def test_xiaomi_total_active_power_clear(zigpy_device_from_quirk):
-    """Tests that the total_active_power attribute is cleared during init."""
+async def test_xiaomi_total_active_power_unsupported(zigpy_device_from_quirk):
+    """Test that a total active power restored from the database is not used."""
 
-    with mock.patch(
-        "zhaquirks.xiaomi.ElectricalMeasurementCluster._update_attribute"
-    ) as update_attribute_mock:
-        zigpy_device_from_quirk(zhaquirks.xiaomi.aqara.plug_eu.PlugMAEU01)
-        update_attribute_mock.assert_called_with(
-            ElectricalMeasurement.AttributeDefs.total_active_power.id, None
-        )
+    device = zigpy_device_from_quirk(zhaquirks.xiaomi.aqara.switch_t1.SwitchT1)
+    cluster = device.endpoints[1].electrical_measurement
+
+    # zigpy's appdb restores the attribute cache after applying quirks
+    cluster._attr_cache.set_value(
+        ElectricalMeasurement.AttributeDefs.total_active_power, 42380
+    )
+    cluster._attr_cache.set_value(ElectricalMeasurement.AttributeDefs.active_power, 120)
+
+    assert cluster.is_attribute_unsupported("total_active_power")
+    assert not cluster.is_attribute_unsupported("active_power")
+    assert cluster.get("active_power") == 120
 
 
 @pytest.mark.parametrize(
