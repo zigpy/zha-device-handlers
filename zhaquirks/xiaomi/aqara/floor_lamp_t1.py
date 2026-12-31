@@ -1,8 +1,4 @@
-"""Aqara Floor Lamp T1 (LB-L18D / LB-L18E) lighting controls.
-
-The selector shows the last known scene; the lamp does not report physical
-button changes. Protocol: https://github.com/Koenkk/zigbee-herdsman-converters/pull/14015
-"""
+"""Aqara Floor Lamp T1 (LB-L18D / LB-L18E) lighting controls."""
 
 import asyncio
 from enum import IntEnum
