@@ -6,8 +6,7 @@ button changes. Protocol: https://github.com/Koenkk/zigbee-herdsman-converters/p
 
 import asyncio
 from enum import IntEnum
-from itertools import groupby
-from typing import Any, Self
+from typing import Any, Final
 
 from zha.application.helpers import write_attributes_safe
 from zha.application.platforms import AttrConfig, ClusterConfig
@@ -21,6 +20,7 @@ from zha.application.platforms.light.const import (
 from zha.application.platforms.select import ZCLEnumSelectEntity
 from zha.exceptions import ZHAException
 from zigpy import types as t
+from zigpy.exceptions import ZigbeeException
 from zigpy.zcl import (
     AttributeClearedEvent,
     AttributeReadEvent,
@@ -29,14 +29,14 @@ from zigpy.zcl import (
     AttributeWrittenEvent,
     foundation,
 )
-from zigpy.zcl.clusters.general import LevelControl, OnOff
+from zigpy.zcl.clusters.general import OnOff
 
-from zhaquirks.builder import EntityType, QuirkBuilder
+from zhaquirks.builder import PERCENTAGE, EntityType, QuirkBuilder
 from zhaquirks.clusters import CustomCluster
 from zhaquirks.xiaomi import AQARA
 
 AQARA_CODE = t.uint16_t(0x115F)
-ZONE_COUNT = 18
+NO_BUILT_IN_SCENE = 0xFF
 # Aqara Home names in wire-ID order. The app calls both 0 and 35 "Relax".
 # https://forum.aqara.com/t/h1-permanent-outdoor-lights-presets-exposed-to-apple-home-assistant/362676/6
 SCENE_NAMES = (
@@ -90,25 +90,6 @@ SCENE_NAMES = (
     "Nebula",
 )
 BuiltInScene = IntEnum("BuiltInScene", SCENE_NAMES, start=0)
-ANIMATIONS = {
-    "breathing": 1,
-    "twinkle": 2,
-    "rainbow_fade": 3,
-    "color_fade": 5,
-    "segment_fade": 6,
-    "wave": 7,
-    "running_wave": 8,
-    "hard_switch": 9,
-    "marquee": 10,
-    "marquee_2": 11,
-    "marquee_fast": 12,
-    "marquee_reverse": 13,
-    "alternating_dim": 15,
-    "color_wipe": 16,
-    "comet": 17,
-    "comet_reverse": 18,
-    "fill": 19,
-}
 
 
 class MusicMode(t.enum8):
@@ -118,113 +99,6 @@ class MusicMode(t.enum8):
     Pulse = 2
     Dash = 3
     Flash = 4
-
-
-def _linear_channel(channel: object) -> float:
-    if type(channel) is not int or not 0 <= channel <= 255:
-        raise ValueError("Each color must have three RGB integers from 0 through 255")
-    v = channel / 255
-    return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
-
-
-def _xy(rgb: object) -> bytes | None:
-    """Pack sRGB into the lamp's two big-endian CIE xy coordinates."""
-    if not isinstance(rgb, list) or len(rgb) != 3:
-        raise ValueError("Expected an RGB triplet")
-    r, g, b = map(_linear_channel, rgb)
-    if r == g == b == 0:
-        return None
-    x = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b
-    y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b
-    z = 0.0193339 * r + 0.1191920 * g + 0.9503041 * b
-    return b"".join(
-        int(v / (x + y + z) * 65535 + 0.5).to_bytes(2, "big") for v in (x, y)
-    )
-
-
-def _pattern_bytes(pattern: dict[str, object]) -> bytes:
-    """Encode the lamp's version prefix and its small integer-keyed CBOR maps."""
-    if pattern.keys() - {"style", "colors", "speed"}:
-        raise ValueError("Pattern fields are style, colors, and optional speed")
-    style, colors = pattern.get("style"), pattern.get("colors")
-    if not isinstance(style, str) or style not in (
-        "zones",
-        "repeat",
-        "gradient",
-        "stretch",
-        *ANIMATIONS,
-    ):
-        raise ValueError(f"Unknown T1 pattern style: {style!r}")
-    limit = ZONE_COUNT if style == "zones" else 6 if style == "repeat" else 8
-    if not isinstance(colors, list) or not 1 <= len(colors) <= limit:
-        raise ValueError(f"{style} needs 1-{limit} RGB colors")
-    palette = [_xy(rgb) for rgb in colors]
-    if style == "zones":
-        # The device consumes runs from the top down. Missing upper zones are off.
-        palette.extend([None] * (ZONE_COUNT - len(palette)))
-        runs = []
-        for xy, group in groupby(reversed(palette)):
-            count = len(list(group))
-            runs.append(
-                (b"\xa1" if xy is None else b"\xa2\x04\x1a" + xy) + bytes([9, count])
-            )
-        return (
-            b"\x01\x00\xa4\x00\x03\x01\x04\x0f"
-            + bytes([len(runs), 16, 0x80 + len(runs)])
-            + b"".join(runs)
-        )
-
-    n = len(palette)
-    if style in ANIMATIONS:
-        speed = pattern.get("speed", 50)
-        if (
-            not isinstance(speed, (int, float))
-            or isinstance(speed, bool)
-            or not 1 <= speed <= 100
-            or speed != int(speed)
-        ):
-            raise ValueError("Animation speed must be an integer from 1 through 100")
-        speed = int(speed)
-        speed_bytes = bytes([speed]) if speed < 24 else bytes([0x18, speed])
-        header = (
-            bytes([0xA5, 0, 1, 7, ANIMATIONS[style], 8])
-            + speed_bytes
-            + bytes([19, n, 20])
-        )
-    else:
-        header = (
-            b"\xa4\x00\x03\x01\x01"
-            if style == "repeat"
-            else bytes([0xA5, 0, 3, 1, 2, 14, 0xF5 if style == "gradient" else 0xF4])
-        )
-        header += bytes([15, n, 16])
-    entry = b"\xa2\x09\x01\x04\x1a" if style == "repeat" else b"\xa1\x04\x1a"
-    body = bytearray(b"\x01\x00" + header + bytes([0x80 + n]))
-    for xy in palette:
-        if xy is None:
-            raise ValueError(
-                "Black means off in zones; use non-black colors for a palette"
-            )
-        body.extend(entry + xy)
-    return bytes(body)
-
-
-class PatternData(t.LongOctetString):
-    """Accept a blueprint's structured palette; serialize as one ZCL long octet string."""
-
-    def __new__(cls, value: bytes | dict[str, object]) -> Self:
-        """Convert a structured palette to the manufacturer's command payload."""
-        if isinstance(value, dict):
-            value = _pattern_bytes(value)
-        if not isinstance(value, bytes):
-            raise TypeError("Expected a T1 pattern object or bytes")
-        return super().__new__(cls, value)
-
-
-class SetPattern(foundation.CommandSchema):
-    """Apply a custom pattern."""
-
-    pattern: PatternData
 
 
 class RecallScene(foundation.CommandSchema):
@@ -242,27 +116,27 @@ class AqaraSceneCluster(CustomCluster):
     class AttributeDefs(foundation.BaseAttributeDefs):
         """Scene and microphone settings."""
 
-        active_scene = foundation.ZCLAttributeDef(
+        active_scene: Final = foundation.ZCLAttributeDef(
             id=t.uint16_t(0x0006),
             type=t.uint8_t,
             access=foundation.ZCLAttributeAccess.Read,
             manufacturer_code=AQARA_CODE,
         )
-        music_sync = foundation.ZCLAttributeDef(
+        music_sync: Final = foundation.ZCLAttributeDef(
             id=t.uint16_t(0x0013),
             type=t.Bool,
             access=foundation.ZCLAttributeAccess.Read
             | foundation.ZCLAttributeAccess.Write,
             manufacturer_code=AQARA_CODE,
         )
-        music_mode = foundation.ZCLAttributeDef(
+        music_mode: Final = foundation.ZCLAttributeDef(
             id=t.uint16_t(0x0015),
             type=MusicMode,
             access=foundation.ZCLAttributeAccess.Read
             | foundation.ZCLAttributeAccess.Write,
             manufacturer_code=AQARA_CODE,
         )
-        music_sensitivity = foundation.ZCLAttributeDef(
+        music_sensitivity: Final = foundation.ZCLAttributeDef(
             id=t.uint16_t(0x0016),
             type=t.uint8_t,
             access=foundation.ZCLAttributeAccess.Read
@@ -273,11 +147,8 @@ class AqaraSceneCluster(CustomCluster):
     class ServerCommandDefs(foundation.BaseCommandDefs):
         """Commands accepted by the lamp."""
 
-        recall_scene = foundation.ZCLCommandDef(
+        recall_scene: Final = foundation.ZCLCommandDef(
             id=t.uint8_t(0x00), schema=RecallScene, manufacturer_code=AQARA_CODE
-        )
-        set_pattern = foundation.ZCLCommandDef(
-            id=t.uint8_t(0x0A), schema=SetPattern, manufacturer_code=AQARA_CODE
         )
 
     @property
@@ -287,58 +158,22 @@ class AqaraSceneCluster(CustomCluster):
         # The lamp returns 0xFF when no built-in scene is running.
         return SCENE_NAMES[scene_id] if scene_id in range(len(SCENE_NAMES)) else None
 
-    async def _send_scene(
-        self,
-        command: foundation.ZCLCommandDef,
-        payload: int | PatternData,
-        active_scene: int,
-    ) -> None:
-        if self.get("music_sync"):
-            await write_attributes_safe(self, {"music_sync": False})
-        await self.command(
-            command.id,
-            payload,
-            expect_reply=False,
-            disable_default_response=True,
-            ask_for_ack=True,
-        )
-        self.update_attribute(self.AttributeDefs.active_scene, active_scene)
-        self.update_attribute(self.AttributeDefs.music_sync, t.Bool.false)
-        self.endpoint.in_clusters[OnOff.cluster_id].update_attribute(
-            OnOff.AttributeDefs.on_off, t.Bool.true
-        )
-
     async def recall_scene(self, scene_id: int) -> None:
         """Recall one of the lamp's built-in scenes."""
         if scene_id not in range(len(SCENE_NAMES)):
             raise ValueError("Built-in scene must be 0-47")
-        await self._send_scene(self.ServerCommandDefs.recall_scene, scene_id, scene_id)
-
-    async def set_pattern(self, pattern: PatternData) -> None:
-        """Apply a palette and restore the previous nonzero brightness."""
-        level = self.endpoint.in_clusters[LevelControl.cluster_id]
-        values, failures = await level.read_attributes(
-            ["current_level"], allow_cache=True
+        music_sync = self.AttributeDefs.music_sync
+        if self.get(music_sync.name) != t.Bool.false:
+            await write_attributes_safe(self, {music_sync.name: False})
+        await self.command(
+            self.ServerCommandDefs.recall_scene.id,
+            scene_id,
+            expect_reply=False,
+            disable_default_response=True,
+            ask_for_ack=True,
         )
-        brightness = values.get("current_level")
-        if brightness is None or brightness not in range(255):
-            raise ZHAException(
-                f"Cannot preserve the lamp's brightness: {brightness!r} ({failures})"
-            )
-        await self._send_scene(self.ServerCommandDefs.set_pattern, pattern, 0xFF)
-        # Setting a custom pattern brings the lamp to full brightness.
-        if 0 < brightness < 254:
-            await asyncio.sleep(0.3)
-            await level.command(
-                LevelControl.ServerCommandDefs.move_to_level.id,
-                brightness,
-                0,
-                0,
-                0,
-                expect_reply=False,
-                disable_default_response=True,
-                ask_for_ack=True,
-            )
+        self.update_attribute(self.AttributeDefs.active_scene, scene_id)
+        self.endpoint.on_off.update_attribute(OnOff.AttributeDefs.on_off, t.Bool.true)
 
 
 class BuiltInSceneSelect(ZCLEnumSelectEntity):
@@ -373,10 +208,12 @@ class FloorLampT1Light(Light):
     """Expose Aqara scene recall through the native light effect picker."""
 
     _transition_brightness_buffer: int | None
+    _recalled_during_transition = False
+    _power_check: asyncio.Task[None] | None = None
 
     @property
     def _scenes(self) -> AqaraSceneCluster:
-        cluster = self.endpoint.zigpy_endpoint.in_clusters[AqaraSceneCluster.cluster_id]
+        cluster = self.endpoint.zigpy_endpoint.aqara_light_scenes
         assert isinstance(cluster, AqaraSceneCluster)
         return cluster
 
@@ -421,22 +258,72 @@ class FloorLampT1Light(Light):
         | AttributeWrittenEvent,
     ) -> None:
         """Honor a locally acknowledged scene recall during an on/off transition."""
+        power_on = event.attribute_id == OnOff.AttributeDefs.on_off.id and event.value
+        if power_on and isinstance(
+            event, (AttributeUpdatedEvent, AttributeReportedEvent)
+        ):
+            self._cancel_power_check()
         if (
-            self.is_transitioning
+            power_on
             and isinstance(event, AttributeUpdatedEvent)
-            and event.attribute_id == OnOff.AttributeDefs.on_off.id
-            and event.value
+            and self.is_transitioning
         ):
             # Scene recall sets this cache locally after acknowledgement. Unlike
             # an in-flight Zigbee report, it supersedes a preceding power-off.
             self._state = True
             self._off_with_transition = False
             self._off_brightness = None
+            self._recalled_during_transition = self._transitioning_individual
             if self._transition_brightness_buffer == 0:
                 self._transition_brightness_buffer = None
             self.maybe_emit_state_changed_event()
             return
         super().handle_attribute_updated(event)
+
+    def _cancel_power_check(self) -> None:
+        if self._power_check is not None:
+            self._power_check.cancel()
+            self._power_check = None
+
+    def async_transition_set_flag(self) -> None:
+        """Supersede any pending power check when a new transition starts."""
+        self._cancel_power_check()
+        self._recalled_during_transition = False
+        super().async_transition_set_flag()
+
+    def async_transition_complete(self, _: Any = None) -> None:
+        """Verify a conflicting off report rather than guessing which command won."""
+        verify_off = (
+            self._recalled_during_transition and self._transition_brightness_buffer == 0
+        )
+        self._recalled_during_transition = False
+        if verify_off:
+            self._transition_brightness_buffer = None
+        super().async_transition_complete()
+        if verify_off:
+            task = self.device.gateway.async_create_task(
+                self._confirm_power(), name=f"confirm_scene_power_{self.unique_id}"
+            )
+            self._power_check = task
+            self._tracked_tasks.append(task)
+            task.add_done_callback(self._tracked_tasks.remove)
+
+    async def _confirm_power(self) -> None:
+        on_off = self.endpoint.zigpy_endpoint.on_off
+        attr = OnOff.AttributeDefs.on_off.name
+        try:
+            values, failures = await on_off.read_attributes([attr], allow_cache=False)
+            if attr in values:
+                # The normal ZHA read-event handler applies the device's reply.
+                return
+            error = failures
+        except (TimeoutError, ZigbeeException) as exc:
+            error = exc
+        self.warning(
+            "Could not verify power after scene recall; using off report: %r", error
+        )
+        self._state = False
+        self.maybe_emit_state_changed_event()
 
     async def async_turn_on(
         self,
@@ -488,7 +375,7 @@ class FloorLampT1Light(Light):
         )
         if applied and (color_temp is not None or xy_color is not None):
             self._scenes.update_attribute(
-                AqaraSceneCluster.AttributeDefs.active_scene, 0xFF
+                AqaraSceneCluster.AttributeDefs.active_scene, NO_BUILT_IN_SCENE
             )
         return applied
 
@@ -501,7 +388,7 @@ class FloorLampT1Light(Light):
         Light, FloorLampT1Light, endpoint_id=1, cluster_id=OnOff.cluster_id
     )
     .switch(
-        "music_sync",
+        AqaraSceneCluster.AttributeDefs.music_sync.name,
         AqaraSceneCluster.cluster_id,
         entity_type=EntityType.STANDARD,
         attribute_initialized_from_cache=False,
@@ -509,7 +396,7 @@ class FloorLampT1Light(Light):
         fallback_name="Music sync",
     )
     .enum(
-        "music_mode",
+        AqaraSceneCluster.AttributeDefs.music_mode.name,
         MusicMode,
         AqaraSceneCluster.cluster_id,
         entity_type=EntityType.STANDARD,
@@ -518,12 +405,12 @@ class FloorLampT1Light(Light):
         fallback_name="Music sync mode",
     )
     .number(
-        "music_sensitivity",
+        AqaraSceneCluster.AttributeDefs.music_sensitivity.name,
         AqaraSceneCluster.cluster_id,
         min_value=0,
         max_value=100,
         step=1,
-        unit="%",
+        unit=PERCENTAGE,
         entity_type=EntityType.STANDARD,
         attribute_initialized_from_cache=False,
         translation_key="music_sync_sensitivity",
@@ -535,9 +422,9 @@ class FloorLampT1Light(Light):
         cluster_id=AqaraSceneCluster.cluster_id,
         entity_type=EntityType.STANDARD,
         unique_id_suffix="built_in_scene",
+        force_create=True,
         translation_key="built_in_scene",
         fallback_name="Built-in scene",
-        force_create=True,
     )
     .add_to_registry()
 )

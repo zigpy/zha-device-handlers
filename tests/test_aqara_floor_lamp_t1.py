@@ -1,11 +1,13 @@
-"""Tests for the Aqara Floor Lamp T1 scene and pattern commands."""
+"""Tests for the Aqara Floor Lamp T1 built-in scenes."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from zha.application.helpers import LightOptions
 from zha.exceptions import ZHAException
 from zha.zigbee.device import BaseDevice
+from zigpy import types as t
 from zigpy.exceptions import DeliveryError
 from zigpy.profiles import zha
 from zigpy.zcl import ClusterType, foundation
@@ -16,7 +18,6 @@ from zhaquirks.xiaomi.aqara.floor_lamp_t1 import (
     AqaraSceneCluster,
     BuiltInSceneSelect,
     FloorLampT1Light,
-    PatternData,
 )
 
 
@@ -52,6 +53,9 @@ async def test_scene_effect_and_select(lamp):
     (light,) = (e for e in entities if isinstance(e, FloorLampT1Light))
     (select,) = (e for e in entities if isinstance(e, BuiltInSceneSelect))
     ep = lamp.endpoints[1]
+    ep.aqara_light_scenes.update_attribute(
+        AqaraSceneCluster.AttributeDefs.music_sync, False
+    )
     with patch.object(ep, "request", new_callable=AsyncMock) as send:
         await light.async_turn_on(effect="Relax (35)")
         await select.async_select_option("Relax (0)")
@@ -92,37 +96,37 @@ async def test_scene_effect_and_select(lamp):
     assert select.current_option is None
 
 
-async def test_custom_zones_restore_brightness(lamp):
-    """A custom pattern replaces a preset and restores dimming after the lamp resets it."""
-    ep = lamp.endpoints[1]
-    scenes = ep.aqara_light_scenes
-    ep.level.update_attribute(LevelControl.AttributeDefs.current_level, 86)
-    scenes.update_attribute(scenes.AttributeDefs.active_scene, 19)
-    with patch.object(ep, "request", new_callable=AsyncMock) as send:
-        await scenes.set_pattern(
-            PatternData(
-                {
-                    "style": "zones",
-                    "colors": [[255, 0, 0]] * 2 + [[0, 0, 0]] * 15 + [[0, 0, 255]],
-                }
-            )
-        )
-    pattern, dim = send.await_args_list
-    header, payload = foundation.ZCLHeader.deserialize(pattern.kwargs["data"])
-    assert (header.manufacturer, header.command_id) == (0x115F, 0x0A)
-    assert int.from_bytes(payload[:2], "little") == len(payload[2:])
-    assert (
-        payload[2:].hex()
-        == "0100a4000301040f031083a2041a26660f5c0901a1090fa2041aa3d6547b0902"
-    )
-    assert dim.kwargs["cluster"] == LevelControl.cluster_id
-    header, payload = foundation.ZCLHeader.deserialize(dim.kwargs["data"])
-    assert (header.command_id, payload) == (0, bytes([86, 0, 0, 0, 0]))
-    assert scenes.scene_name is None
+@pytest.mark.parametrize(
+    "status", [foundation.Status.SUCCESS, foundation.Status.FAILURE]
+)
+async def test_recall_with_unknown_music_sync(lamp, status):
+    """Do not claim music sync is off or apply the scene if the disable write failed."""
+    cluster = lamp.endpoints[1].aqara_light_scenes
+    music_sync = cluster.AttributeDefs.music_sync
+    with (
+        patch.object(cluster, "write_attributes_raw", return_value=[status]) as write,
+        patch.object(cluster, "command", new_callable=AsyncMock) as recall,
+    ):
+        if status == foundation.Status.SUCCESS:
+            await cluster.recall_scene(7)
+            assert cluster.get(music_sync.name) == t.Bool.false
+            assert cluster.scene_name == "Candlelight"
+            recall.assert_awaited_once()
+        else:
+            with pytest.raises(ZHAException, match="music_sync"):
+                await cluster.recall_scene(7)
+            assert cluster.get(music_sync.name) is None
+            assert cluster.scene_name is None
+            recall.assert_not_awaited()
+    (attributes,) = write.await_args.args
+    assert [(attr.attrid, attr.value.value) for attr in attributes] == [
+        (music_sync.id, t.Bool.false)
+    ]
 
 
-async def test_recall_immediately_after_off(lamp):
-    """An acknowledged preset supersedes a buffered off report during a fade."""
+@pytest.fixture
+async def recalled_light(lamp):
+    """Recall a preset during a fade, with an earlier off report already buffered."""
     gateway = MagicMock()
     gateway.config.config.light_options = LightOptions()
     (light,) = (
@@ -131,39 +135,92 @@ async def test_recall_immediately_after_off(lamp):
         if isinstance(e, FloorLampT1Light)
     )
     ep = lamp.endpoints[1]
-    with patch.object(light, "start_polling"):
-        light.on_add()
-    try:
-        with patch.object(
+    ep.aqara_light_scenes.update_attribute(
+        AqaraSceneCluster.AttributeDefs.music_sync, False
+    )
+    with (
+        patch.object(light, "start_polling"),
+        patch.object(
             ep,
             "request",
             new_callable=AsyncMock,
             return_value=(0, foundation.Status.SUCCESS),
-        ):
+        ),
+    ):
+        light.on_add()
+        try:
             await light.async_turn_off(transition=1)
             ep.on_off.update_attribute(OnOff.AttributeDefs.on_off, False)
             await light.async_turn_on(effect="Candlelight")
             assert light.is_on
-            light.async_transition_complete()
-            assert light.is_on
-            assert light.effect == "Candlelight"
-    finally:
-        await light.on_remove()
+            yield light
+        finally:
+            await light.on_remove()
+
+
+def report_off(cluster):
+    """Deliver a server-to-client report of OnOff.on_off = false."""
+    cluster.handle_message(*cluster.deserialize(bytes.fromhex("18 01 0a 0000 10 00")))
 
 
 @pytest.mark.parametrize(
-    ("style", "prefix"),
-    [
-        ("repeat", "0100a4000301010f011081a20901"),
-        ("gradient", "0100a5000301020ef50f011081a1"),
-        ("stretch", "0100a5000301020ef40f011081a1"),
-        ("comet", "0100a50001071108186413011481a1"),
-    ],
+    "readback",
+    [None, True, False, TimeoutError()],
+    ids=["no-late-report", "stale-off", "real-off", "unreachable"],
 )
-def test_pattern_encoding(style, prefix):
-    """Encode each palette layout and animation speed for a known RGB color."""
-    assert PatternData(
-        {"style": style, "colors": [[255, 0, 0]], "speed": 100}
-    ) == bytes.fromhex(prefix + "041aa3d6547b")
-    with pytest.raises(ValueError, match="Black"):
-        PatternData({"style": style, "colors": [[0, 0, 0]]})
+async def test_recall_immediately_after_off(lamp, recalled_light, readback, caplog):
+    """Check a late off report against the lamp, but not an off report before recall."""
+    light = recalled_light
+    power = lamp.endpoints[1].on_off
+    with patch.object(power, "read_attributes_raw", new_callable=AsyncMock) as read:
+        if readback is not None:
+            report_off(power)
+            if isinstance(readback, TimeoutError):
+                read.side_effect = readback
+            else:
+                read.return_value = (
+                    [
+                        foundation.ReadAttributeRecord(
+                            OnOff.AttributeDefs.on_off.id,
+                            foundation.Status.SUCCESS,
+                            foundation.TypeValue(value=t.Bool(readback)),
+                        )
+                    ],
+                )
+        async with asyncio.TaskGroup() as tasks:
+            light.device.gateway.async_create_task.side_effect = tasks.create_task
+            light.async_transition_complete()
+            assert light.is_on
+        if readback is None:
+            read.assert_not_awaited()
+        else:
+            read.assert_awaited_once()
+    assert bool(light.is_on) == (readback is None or readback is True)
+    assert light.effect == "Candlelight"
+    if isinstance(readback, TimeoutError):
+        assert "Could not verify power" in caplog.text
+
+
+async def test_new_scene_supersedes_pending_power_check(lamp, recalled_light):
+    """An earlier readback must not undo a newer preset."""
+    power = lamp.endpoints[1].on_off
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def delayed_read(*args, **kwargs):
+        started.set()
+        await release.wait()
+        raise TimeoutError
+
+    with patch.object(power, "read_attributes_raw", side_effect=delayed_read):
+        async with asyncio.TaskGroup() as tasks:
+            recalled_light.device.gateway.async_create_task.side_effect = (
+                tasks.create_task
+            )
+            report_off(power)
+            recalled_light.async_transition_complete()
+            await asyncio.wait_for(started.wait(), timeout=2)
+            await recalled_light.async_turn_on(effect="Sunset")
+            release.set()
+    assert recalled_light.is_on
+    assert recalled_light.effect == "Sunset"
