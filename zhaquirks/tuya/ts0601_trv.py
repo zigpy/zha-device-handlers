@@ -1898,6 +1898,29 @@ def has_no_zcl_thermostat(device: zigpy.device.Device) -> bool:
     .adds(ZONNSMARTUserInterface)
     .adds(ZONNSMARTWindowDetection)
     .adds(TuyaPowerConfigurationCluster2AA)
+    # Name the switches ZHA creates for the helper OnOff clusters on endpoints 1-3
+    # (boost, child lock, online mode), keeping their unique IDs `{ieee}-{ep}-6`
+    .change_entity_metadata(
+        endpoint_id=1,
+        cluster_id=OnOff.cluster_id,
+        unique_id_suffix="1-6",
+        new_translation_key="boost_heating",
+        new_fallback_name="Boost heating",
+    )
+    .change_entity_metadata(
+        endpoint_id=2,
+        cluster_id=OnOff.cluster_id,
+        unique_id_suffix="2-6",
+        new_translation_key="child_lock",
+        new_fallback_name="Child lock",
+    )
+    .change_entity_metadata(
+        endpoint_id=3,
+        cluster_id=OnOff.cluster_id,
+        unique_id_suffix="3-6",
+        new_translation_key="online_mode",
+        new_fallback_name="Online mode",
+    )
     .adds_endpoint(2, device_type=zha.DeviceType.COMBINED_INTERFACE)
     .adds(ZONNSMARTChildLock, endpoint_id=2)
     .adds(ZONNSMARTWindowOpenedTemp, endpoint_id=2)
