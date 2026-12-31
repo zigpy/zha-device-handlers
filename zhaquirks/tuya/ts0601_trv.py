@@ -994,15 +994,8 @@ class MoesWindowDetection(LocalDataCluster, OnOff):
                 5,
             )
         )
-        data.append(
-            round(
-                self._attr_cache.get(
-                    self.attributes_by_name["window_detection_temperature"].id,
-                    50,
-                )
-                / 100
-            )
-        )
+        # 5 °C, the lowest value the valve takes, if it is not known or was set to 0
+        data.append(round((self.get("window_detection_temperature") or 500) / 100))
         data.append(
             self._attr_cache.get(
                 self.attributes_by_name["on_off"].id,
