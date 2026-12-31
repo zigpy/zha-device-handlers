@@ -11,6 +11,32 @@ zhaquirks.setup()
 
 RMS_CURRENT = ElectricalMeasurement.AttributeDefs.rms_current.id
 RMS_VOLTAGE = ElectricalMeasurement.AttributeDefs.rms_voltage.id
+ACTIVE_POWER = ElectricalMeasurement.AttributeDefs.active_power.id
+
+
+@pytest.mark.parametrize(
+    "frame,update",
+    (
+        # Current, mA
+        ("09 28 02 00 c8 12 02 00 04 00 00 07 fc", (RMS_CURRENT, 2044)),
+        ("09 28 02 00 c8 12 02 00 04 00 00 9c 40", (RMS_CURRENT, 40000)),
+        # Power, 0.1 W
+        ("09 28 02 00 c8 13 02 00 04 00 00 12 34", (ACTIVE_POWER, 466.0)),
+        ("09 28 02 00 c8 13 02 00 04 00 01 67 60", (ACTIVE_POWER, 9200.0)),
+        ("09 28 02 00 c8 13 02 00 04 ff ff ec 78", (ACTIVE_POWER, -500.0)),
+    ),
+)
+async def test_tuya_power_meter_high_load(zigpy_device_from_quirk, frame, update):
+    """Test that current and power are reported, also high and negative values."""
+
+    device = zigpy_device_from_quirk(zhaquirks.tuya.ts0601_din_power.TuyaPowerMeter)
+    tuya_cluster = device.endpoints[1].tuya_manufacturer
+    measurement_listener = ClusterListener(device.endpoints[1].electrical_measurement)
+
+    hdr, args = tuya_cluster.deserialize(bytes.fromhex(frame))
+    tuya_cluster.handle_message(hdr, args)
+
+    assert measurement_listener.attribute_updates == [update]
 
 
 @pytest.mark.parametrize(
@@ -21,6 +47,12 @@ RMS_VOLTAGE = ElectricalMeasurement.AttributeDefs.rms_voltage.id
             bytes.fromhex("09 28 02 00 c8 06 00 00 04 07 fc 09 66"),
             2044,
             240.6,
+        ),
+        # Older firmware, above 32.767 A: the current sets the sign bit of the value
+        (
+            bytes.fromhex("09 28 02 00 c8 06 00 00 04 9c 40 08 fc"),
+            40000,
+            230.0,
         ),
         # Newer firmware: 15-byte raw block, captured from a _TZE200_bkkmqmyo meter
         # 583 W, 36 var, PF 0.801, 3.087 A, 235.6 V
