@@ -123,6 +123,19 @@ class F000LevelControlCluster(NoManufacturerCluster, LevelControl):
                 level = args[0]
             else:
                 level = 0
+
+            # The Tuya level command has no on/off part: level 0 would only become the
+            # lowest level, and a light that is off could stay off. The cached on_off
+            # can lag behind the last command, so `on` is always sent.
+            if command_id == self.ServerCommandDefs.move_to_level_with_on_off.id:
+                if level == 0:
+                    return await self.endpoint.on_off.off(
+                        expect_reply=expect_reply, tsn=tsn
+                    )
+                result = await self.endpoint.on_off.on(expect_reply=expect_reply)
+                if expect_reply and result.status != foundation.Status.SUCCESS:
+                    return result
+
             # convert dim values to 10-1000
             brightness = level * (1000 - 10) // 254 + 10
             self.debug(
