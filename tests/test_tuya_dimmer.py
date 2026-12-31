@@ -448,3 +448,63 @@ async def test_ts110e_level_commands(zigpy_device_from_quirk, quirk):
         )
         # step_mode, step_size, transition_time (uint16)
         assert request.call_args.kwargs["data"][-4:] == b"\x00\x0a\x05\x00"
+
+
+@pytest.mark.parametrize(
+    ("quirk", "endpoint_id"),
+    (
+        (DimmerSwitchWithNeutral1Gang, 1),
+        (DimmerSwitchWithNeutral2Gang, 1),
+        (DimmerSwitchWithNeutral2Gang, 2),
+    ),
+)
+@pytest.mark.parametrize(
+    ("level", "on_off_status", "expected"),
+    (
+        # level 0 switches the light off instead of dimming it to the minimum
+        (0, foundation.Status.SUCCESS, [(OnOff, 0x00, b"")]),
+        # other levels switch it on first, whatever on_off the cache has
+        (
+            254,
+            foundation.Status.SUCCESS,
+            [
+                (OnOff, 0x01, b""),
+                (LevelControl, TUYA_CUSTOM_LEVEL_COMMAND, b"\xe8\x03\x00\x00"),
+            ],
+        ),
+        # a light that can't be switched on isn't sent the level
+        (254, foundation.Status.FAILURE, [(OnOff, 0x01, b"")]),
+    ),
+)
+async def test_ts110e_move_to_level_with_on_off(
+    zigpy_device_from_quirk, quirk, endpoint_id, level, on_off_status, expected
+):
+    """Test that move_to_level_with_on_off also switches the TS110E on and off."""
+
+    endpoint = zigpy_device_from_quirk(quirk).endpoints[endpoint_id]
+    endpoint.on_off.update_attribute(OnOff.AttributeDefs.on_off.id, True)
+
+    async def request(cluster, *args, command_id, **kwargs):
+        is_on_off = cluster == OnOff.cluster_id
+        return foundation.GENERAL_COMMANDS[
+            foundation.GeneralCommand.Default_Response
+        ].schema(
+            command_id=command_id,
+            status=on_off_status if is_on_off else foundation.Status.SUCCESS,
+        )
+
+    with mock.patch.object(endpoint, "request", side_effect=request) as mock_request:
+        result = await endpoint.level.move_to_level_with_on_off(
+            level=level, transition_time=10
+        )
+
+    # ZHA only takes over the new state when the light confirmed it
+    assert result.status == on_off_status
+
+    # the payload follows the 3-byte ZCL header
+    assert [
+        (call.kwargs["cluster"], call.kwargs["command_id"], call.kwargs["data"][3:])
+        for call in mock_request.call_args_list
+    ] == [
+        (cluster.cluster_id, command_id, data) for cluster, command_id, data in expected
+    ]
