@@ -125,6 +125,36 @@ async def test_lower_index_accepted_after_consecutive_drops(zlinky):
     assert metering.get(CURRENT_SUMM) == 42
 
 
+async def test_repeated_zeros_are_never_accepted(zlinky):
+    """Test a device restarted without TIC input can send 0 for as long as it wants."""
+    device, metering, listener = zlinky
+
+    _report(device, CURRENT_SUMM, 87_121_664, tsn=0)
+
+    for tsn in range(1, 3 * MAX_CONSECUTIVE_SUMMATION_DROPS):
+        _report(device, CURRENT_SUMM, 0, tsn=tsn)
+        assert metering.get(CURRENT_SUMM) == 87_121_664
+
+    _report(device, CURRENT_SUMM, 87_121_704, tsn=100)
+    assert metering.get(CURRENT_SUMM) == 87_121_704
+    assert 0 not in [value for _, value in listener.attribute_updates]
+
+
+async def test_zeros_do_not_affect_the_drop_counter(zlinky):
+    """Test a new meter is accepted after 10 non-zero drops, even with 0 in between."""
+    device, metering, _ = zlinky
+
+    _report(device, CURRENT_SUMM, 87_121_664, tsn=0)
+
+    for index in range(1, MAX_CONSECUTIVE_SUMMATION_DROPS):
+        _report(device, CURRENT_SUMM, index, tsn=2 * index)
+        _report(device, CURRENT_SUMM, 0, tsn=2 * index + 1)
+        assert metering.get(CURRENT_SUMM) == 87_121_664
+
+    _report(device, CURRENT_SUMM, 42, tsn=100)
+    assert metering.get(CURRENT_SUMM) == 42
+
+
 async def test_drop_counter_resets_on_valid_value(zlinky):
     """Test sporadic drops never add up to an accepted reset."""
     device, metering, _ = zlinky
@@ -132,10 +162,12 @@ async def test_drop_counter_resets_on_valid_value(zlinky):
     _report(device, CURRENT_SUMM, 1_000_000, tsn=0)
 
     for tsn in range(1, 3 * MAX_CONSECUTIVE_SUMMATION_DROPS, 2):
-        _report(device, CURRENT_SUMM, 0, tsn=tsn)
+        _report(device, CURRENT_SUMM, 23, tsn=tsn)
+        assert metering.get(CURRENT_SUMM) >= 1_000_000
+
         _report(device, CURRENT_SUMM, 1_000_000 + tsn, tsn=tsn + 1)
 
-    assert metering.get(CURRENT_SUMM) >= 1_000_000
+        assert metering.get(CURRENT_SUMM) == 1_000_000 + tsn
 
 
 async def test_read_zero_index_is_ignored(zlinky):

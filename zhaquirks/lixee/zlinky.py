@@ -254,6 +254,7 @@ class ZLinkyTICMetering(CustomCluster, Metering):
         Assistant treats such a drop as a meter reset and adds the whole index to the
         long-term statistics. A lower value is only accepted once it has been received
         `MAX_CONSECUTIVE_SUMMATION_DROPS` times in a row, e.g. after a meter swap.
+        A 0 never counts: the device keeps sending it until it gets a valid TIC frame.
         """
         attr_id = getattr(attrid, "id", attrid)
 
@@ -265,7 +266,10 @@ class ZLinkyTICMetering(CustomCluster, Metering):
                 and cached > 0
                 and value < SUMMATION_RESET_RATIO * cached
             ):
-                drops = self._summation_drops.get(attr_id, 0) + 1
+                drops = self._summation_drops.get(attr_id, 0)
+
+                if value != 0:
+                    drops += 1
 
                 if drops < MAX_CONSECUTIVE_SUMMATION_DROPS:
                     self._summation_drops[attr_id] = drops
