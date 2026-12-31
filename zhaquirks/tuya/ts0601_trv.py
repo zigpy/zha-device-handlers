@@ -1259,9 +1259,7 @@ class ZONNSMARTManufCluster(TuyaManufClusterAttributes):
                 "set_value", value / 10
             )
         elif attrid in (ZONNSMART_TEMPERATURE_ATTR, ZONNSMART_TARGET_TEMP_ATTR):
-            self.endpoint.device.thermostat_bus.listener_event(
-                "state_temp_change", attrid, value
-            )
+            self.endpoint.device.thermostat_bus.listener_event("update_running_state")
 
 
 class ZONNSMARTThermostat(TuyaThermostatCluster):
@@ -1379,28 +1377,23 @@ class ZONNSMARTThermostat(TuyaThermostatCluster):
             self.attributes_by_name["system_mode"].id,
             self.SystemMode.Heat if value else self.SystemMode.Off,
         )
+        self.update_running_state()
 
-    def state_temp_change(self, attrid, value):
-        """Set heating state based on current and set temperature."""
-        if attrid == ZONNSMART_TEMPERATURE_ATTR:
-            temp_current = value * 10
-            temp_set = self._attr_cache.get(
-                self.attributes_by_name["occupied_heating_setpoint"].id
-            )
-        elif attrid == ZONNSMART_TARGET_TEMP_ATTR:
-            temp_current = self._attr_cache.get(
-                self.attributes_by_name["local_temperature"].id
-            )
-            temp_set = value * 10
-        else:
+    def update_running_state(self):
+        """Set heating state based on the mode and the current and set temperature."""
+        if self.get("system_mode") == self.SystemMode.Off:
+            # The valve is closed, whatever the temperatures are
+            self.state_change(0)
             return
+
+        temp_current = self.get("local_temperature")
+        temp_set = self.get("occupied_heating_setpoint")
 
         # Either value can be missing before both temperatures were reported
         if temp_current is None or temp_set is None:
             return
 
-        state = 0 if (int(temp_current) >= int(temp_set)) else 1
-        self.endpoint.device.thermostat_bus.listener_event("state_change", state)
+        self.state_change(0 if temp_current >= temp_set else 1)
 
 
 class ZONNSMARTUserInterface(TuyaUserInterfaceCluster):

@@ -618,7 +618,7 @@ async def test_zonnsmart_state_report(zigpy_device_from_quirk, quirk):
         tuya_cluster.handle_message(hdr, args)
 
     assert len(thermostat_listener.cluster_commands) == 0
-    assert len(thermostat_listener.attribute_updates) == 11
+    assert len(thermostat_listener.attribute_updates) == 13
     assert thermostat_listener.attribute_updates[0][0] == 0x0000  # TEMP
     assert thermostat_listener.attribute_updates[0][1] == 2110
     assert thermostat_listener.attribute_updates[1][0] == 0x0012  # TARGET
@@ -637,6 +637,39 @@ async def test_zonnsmart_state_report(zigpy_device_from_quirk, quirk):
     assert thermostat_listener.attribute_updates[9][1] == 0
     assert thermostat_listener.attribute_updates[10][0] == 0x001C  # HEAT ON
     assert thermostat_listener.attribute_updates[10][1] == 4
+    assert thermostat_listener.attribute_updates[11][0] == 0x001E  # RUNNING MODE
+    assert thermostat_listener.attribute_updates[11][1] == 0
+    assert thermostat_listener.attribute_updates[12][0] == 0x0029  # RUNNING STATE
+    assert thermostat_listener.attribute_updates[12][1] == 0
+
+
+async def test_zonnsmart_not_heating_while_off(zigpy_device_from_quirk):
+    """Test a valve that is off isn't shown as heating in a cold room."""
+
+    valve_dev = zigpy_device_from_quirk(zhaquirks.tuya.ts0601_trv.ZonnsmartTV01_ZG)
+    tuya_cluster = valve_dev.endpoints[1].tuya_manufacturer
+    thermostat = valve_dev.endpoints[1].thermostat
+
+    def report(dp: bytes) -> None:
+        hdr, args = tuya_cluster.deserialize(b"\x09\x32\x02\x00\x01" + dp)
+        tuya_cluster.handle_message(hdr, args)
+
+    report(b"\x18\x02\x00\x04\x00\x00\x00\xc6")  # room 19.8 °C
+    report(b"\x10\x02\x00\x04\x00\x00\x00\xd2")  # target 21 °C
+    assert thermostat.get("running_state") == Thermostat.RunningState.Heat_State_On
+
+    report(b"\x6b\x01\x00\x01\x01")  # heating stop on
+    assert thermostat.get("system_mode") == Thermostat.SystemMode.Off
+    assert thermostat.get("running_mode") == Thermostat.RunningMode.Off
+    assert thermostat.get("running_state") == Thermostat.RunningState.Idle
+
+    report(b"\x18\x02\x00\x04\x00\x00\x00\xc5")  # room 19.7 °C
+    assert thermostat.get("running_state") == Thermostat.RunningState.Idle
+
+    report(b"\x6b\x01\x00\x01\x00")  # heating stop off
+    assert thermostat.get("system_mode") == Thermostat.SystemMode.Heat
+    assert thermostat.get("running_mode") == Thermostat.RunningMode.Heat
+    assert thermostat.get("running_state") == Thermostat.RunningState.Heat_State_On
 
 
 @pytest.mark.parametrize(
