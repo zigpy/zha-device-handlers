@@ -2,6 +2,8 @@
 
 from unittest.mock import AsyncMock, patch
 
+from zha.application.platforms.light import Light
+from zha.application.platforms.light.const import LightEntityFeature
 from zigpy.zcl import ClusterType
 from zigpy.zcl.clusters.general import LevelControl, OnOff
 from zigpy.zcl.clusters.lighting import Color
@@ -14,6 +16,7 @@ from zhaquirks.tuya.ts0505b_power_on import (
     TuyaColorCluster,
     TuyaLevelControl,
     TuyaPowerOnConfigCluster,
+    TuyaTS0505BLight,
 )
 
 zhaquirks.setup()
@@ -221,6 +224,19 @@ async def test_power_on_write_accepts_attribute_keys_and_ignores_unknown(
         config.get(TuyaPowerOnConfigCluster.AttributeDefs.power_on_brightness.name)
         == 50
     )
+
+
+def test_light_entity_does_not_advertise_transition():
+    """Test the light entity removes the transition supported feature flag."""
+    entity = object.__new__(TuyaTS0505BLight)
+    entity._supported_features = (
+        LightEntityFeature.TRANSITION | LightEntityFeature.FLASH
+    )
+
+    with patch.object(Light, "recompute_capabilities"):
+        entity.recompute_capabilities()
+
+    assert entity._supported_features == LightEntityFeature.FLASH
 
 
 def test_as_int_handles_none(zigpy_device_from_v2_quirk):

@@ -21,9 +21,11 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from zha.application.platforms.light import Light
+from zha.application.platforms.light.const import LightEntityFeature
 from zigpy import types as t
 from zigpy.typing import UNDEFINED, UndefinedType
-from zigpy.zcl.clusters.general import LevelControl
+from zigpy.zcl.clusters.general import LevelControl, OnOff
 from zigpy.zcl.clusters.lighting import Color
 from zigpy.zcl.foundation import (
     BaseAttributeDefs,
@@ -135,6 +137,15 @@ class TuyaLevelControl(CustomCluster, LevelControl):
             expect_reply=expect_reply,
             **kwargs,
         )
+
+
+class TuyaTS0505BLight(Light):
+    """Light entity that does not advertise transition support."""
+
+    def recompute_capabilities(self) -> None:
+        """Recompute capabilities without transition support."""
+        super().recompute_capabilities()
+        self._supported_features &= ~LightEntityFeature.TRANSITION
 
 
 class TuyaPowerOnConfigCluster(LocalDataCluster):
@@ -386,6 +397,12 @@ class TuyaPowerOnConfigCluster(LocalDataCluster):
     QuirkBuilder(MANUFACTURER, MODEL)
     .replaces(TuyaColorCluster, Color.cluster_id)
     .replaces(TuyaLevelControl, LevelControl.cluster_id)
+    .replaces_entity(
+        Light,
+        TuyaTS0505BLight,
+        endpoint_id=1,
+        cluster_id=OnOff.cluster_id,
+    )
     .adds(TuyaPowerOnConfigCluster)
     .enum(
         attribute_name=(TuyaPowerOnConfigCluster.AttributeDefs.power_on_behavior.name),
