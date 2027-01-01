@@ -196,14 +196,6 @@ class TuyaMotionDetectionMode(t.enum8):
     Only_radar = 0x02
 
 
-class TuyaMotionDetectionModeZG204ZM(t.enum8):
-    """Tuya motion detection mode enum, ZG-204ZM variation."""
-
-    Only_PIR = 0x00
-    PIR_and_radar = 0x01
-    Only_radar = 0x02
-
-
 base_tuya_motion = (
     TuyaQuirkBuilder()
     .adds(TuyaOccupancySensing)
@@ -1687,7 +1679,7 @@ base_tuya_motion = (
     .tuya_enum(
         dp_id=122,
         attribute_name="motion_detection_mode",
-        enum_class=TuyaMotionDetectionModeZG204ZM,
+        enum_class=TuyaMotionDetectionMode,
         translation_key="motion_detection_mode",
         fallback_name="Motion detection mode",
     )
