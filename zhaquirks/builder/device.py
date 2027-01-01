@@ -23,7 +23,11 @@ from zhaquirks.builder.discovery import (
     discover_quirks_v2_entities,
     quirk_unique_id_base,
 )
-from zhaquirks.builder.metadata import AddedEntityMetadata, QuirkDefinition
+from zhaquirks.builder.metadata import (
+    AddedEntityMetadata,
+    QuirkDefinition,
+    thaw_device_automation_triggers,
+)
 
 if TYPE_CHECKING:
     from zha.application.gateway import Gateway
@@ -187,7 +191,9 @@ class QuirkV2Device(ZigbeeDevice):
     def _quirk_device_automation_triggers(
         self,
     ) -> dict[tuple[str, str], dict[str, str]]:
-        return dict(self._quirk_definition.device_automation_triggers)
+        return thaw_device_automation_triggers(
+            self._quirk_definition.device_automation_triggers
+        )
 
     def _quirk_child_devices(self) -> Sequence[ChildDevice] | None:
         if self._quirk_definition.child_devices is None:
