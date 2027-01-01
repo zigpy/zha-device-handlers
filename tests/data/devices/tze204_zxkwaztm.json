@@ -1,0 +1,707 @@
+{
+  "version": 3,
+  "ieee": "**REDACTED**",
+  "nwk": "0xCAFE",
+  "manufacturer": "_TZE204_zxkwaztm",
+  "model": "TS0601",
+  "friendly_manufacturer": "_TZE204_zxkwaztm",
+  "friendly_model": "TS0601",
+  "name": "_TZE204_zxkwaztm TS0601",
+  "quirk_applied": true,
+  "quirk_class": "zhaquirks.tuya.builder:(_TZE204_zxkwaztm / TS0601)",
+  "exposes_features": [],
+  "manufacturer_code": 4417,
+  "power_source": "Battery or Unknown",
+  "lqi": null,
+  "rssi": null,
+  "last_seen": null,
+  "available": true,
+  "device_type": "EndDevice",
+  "active_coordinator": false,
+  "node_descriptor": {
+    "logical_type": "EndDevice",
+    "complex_descriptor_available": false,
+    "user_descriptor_available": false,
+    "reserved": 0,
+    "aps_flags": 0,
+    "frequency_band": 8,
+    "mac_capability_flags": 128,
+    "manufacturer_code": 4417,
+    "maximum_buffer_size": 66,
+    "maximum_incoming_transfer_size": 66,
+    "server_mask": 10752,
+    "maximum_outgoing_transfer_size": 66,
+    "descriptor_capability_field": 0
+  },
+  "endpoints": {
+    "1": {
+      "profile_id": 260,
+      "device_type": {
+        "name": "SMART_PLUG",
+        "id": 81
+      },
+      "in_clusters": [
+        {
+          "cluster_id": "0x0000",
+          "endpoint_attribute": "basic",
+          "attributes": [
+            {
+              "id": "0x0001",
+              "name": "app_version",
+              "zcl_type": "uint8",
+              "value": 74
+            },
+            {
+              "id": "0x0004",
+              "name": "manufacturer",
+              "zcl_type": "string",
+              "value": "_TZE204_zxkwaztm"
+            },
+            {
+              "id": "0x0005",
+              "name": "model",
+              "zcl_type": "string",
+              "value": "TS0601"
+            }
+          ]
+        },
+        {
+          "cluster_id": "0x0004",
+          "endpoint_attribute": "groups",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0005",
+          "endpoint_attribute": "scenes",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0201",
+          "endpoint_attribute": "thermostat",
+          "attributes": [
+            {
+              "id": "0x001b",
+              "name": "ctrl_sequence_of_oper",
+              "zcl_type": "enum8",
+              "value": 2
+            },
+            {
+              "id": "0x0000",
+              "name": "local_temperature",
+              "zcl_type": "int16",
+              "value": 1520
+            },
+            {
+              "id": "0x0012",
+              "name": "occupied_heating_setpoint",
+              "zcl_type": "int16",
+              "value": 1600
+            },
+            {
+              "id": "0x0029",
+              "name": "running_state",
+              "zcl_type": "map16",
+              "value": 0
+            },
+            {
+              "id": "0xfc00",
+              "name": "schedule_payload",
+              "zcl_type": "string",
+              "value": "0a0000c80f0000a0173b00a0173b00a0173b00a0173b00a0060000aa0e000096"
+            },
+            {
+              "id": "0x001c",
+              "name": "system_mode",
+              "zcl_type": "enum8",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "cluster_id": "0xef00",
+          "endpoint_attribute": "tuya_manufacturer",
+          "attributes": [
+            {
+              "id": "0xef28",
+              "name": "child_lock",
+              "zcl_type": "bool",
+              "value": 0
+            },
+            {
+              "id": "0xef0a",
+              "name": "frost_protection",
+              "zcl_type": "bool",
+              "value": 0
+            },
+            {
+              "id": "0xef6d",
+              "name": "local_temperature_calibration",
+              "zcl_type": "int32",
+              "value": 0
+            },
+            {
+              "id": "0xef02",
+              "name": "preset_mode",
+              "zcl_type": "enum8",
+              "value": 0
+            },
+            {
+              "id": "0xef70",
+              "name": "temperature_delta",
+              "zcl_type": "uint16",
+              "value": 5
+            },
+            {
+              "id": "0xef1f",
+              "name": "working_day",
+              "zcl_type": "enum8",
+              "value": 0
+            }
+          ]
+        }
+      ],
+      "out_clusters": [
+        {
+          "cluster_id": "0x000a",
+          "endpoint_attribute": "time",
+          "attributes": []
+        },
+        {
+          "cluster_id": "0x0019",
+          "endpoint_attribute": "ota",
+          "attributes": [
+            {
+              "id": "0x0002",
+              "name": "current_file_version",
+              "zcl_type": "uint32",
+              "value": 74
+            }
+          ],
+          "last_query_cmd": {
+            "manufacturer_code": 4417,
+            "image_type": 54179,
+            "current_file_version": 74,
+            "hardware_version": null
+          }
+        }
+      ]
+    }
+  },
+  "original_signature": {
+    "manufacturer": "_TZE204_zxkwaztm",
+    "model": "TS0601",
+    "node_desc": {
+      "logical_type": 2,
+      "complex_descriptor_available": 0,
+      "user_descriptor_available": 0,
+      "reserved": 0,
+      "aps_flags": 0,
+      "frequency_band": 8,
+      "mac_capability_flags": 128,
+      "manufacturer_code": 4417,
+      "maximum_buffer_size": 66,
+      "maximum_incoming_transfer_size": 66,
+      "server_mask": 10752,
+      "maximum_outgoing_transfer_size": 66,
+      "descriptor_capability_field": 0
+    },
+    "endpoints": {
+      "1": {
+        "profile_id": "0x0104",
+        "device_type": "0x0051",
+        "input_clusters": [
+          "0x0000",
+          "0x0004",
+          "0x0005",
+          "0xef00"
+        ],
+        "output_clusters": [
+          "0x0019",
+          "0x000a"
+        ]
+      }
+    }
+  },
+  "zha_lib_entities": {
+    "climate": [
+      {
+        "fallback_name": null,
+        "unique_id": "**REDACTED**",
+        "migrate_unique_ids": [],
+        "platform": "climate",
+        "class_name": "Thermostat",
+        "translation_key": "thermostat",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": true,
+        "extra_state_attribute_names": [],
+        "device_ieee": "**REDACTED**",
+        "endpoint_id": 1,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "current_temperature": 15.2,
+        "outdoor_temperature": null,
+        "target_temperature": null,
+        "target_temperature_high": null,
+        "target_temperature_low": null,
+        "hvac_action": "off",
+        "hvac_mode": "off",
+        "preset_mode": "none",
+        "fan_mode": "auto",
+        "max_temp": 30.0,
+        "min_temp": 7.0,
+        "supported_features": 385,
+        "fan_modes": null,
+        "preset_modes": [],
+        "hvac_modes": [
+          "off",
+          "heat"
+        ],
+        "sys_mode": "[0]/off",
+        "occupancy": null,
+        "occupied_cooling_setpoint": null,
+        "occupied_heating_setpoint": 1600,
+        "pi_heating_demand": null,
+        "pi_cooling_demand": null,
+        "unoccupied_cooling_setpoint": null,
+        "unoccupied_heating_setpoint": null
+      }
+    ],
+    "number": [
+      {
+        "fallback_name": "Local temperature calibration",
+        "unique_id": "**REDACTED**",
+        "migrate_unique_ids": [],
+        "platform": "number",
+        "class_name": "NumberConfigurationEntity",
+        "translation_key": "local_temperature_calibration",
+        "translation_placeholders": null,
+        "device_class": "temperature",
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "**REDACTED**",
+        "endpoint_id": 1,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": 0.0,
+        "mode": "auto",
+        "native_max_value": 9.9,
+        "native_min_value": -9.9,
+        "native_step": 0.1,
+        "native_unit_of_measurement": "°C"
+      },
+      {
+        "fallback_name": "Temperature delta",
+        "unique_id": "**REDACTED**",
+        "migrate_unique_ids": [],
+        "platform": "number",
+        "class_name": "NumberConfigurationEntity",
+        "translation_key": "temperature_delta",
+        "translation_placeholders": null,
+        "device_class": "temperature_delta",
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "**REDACTED**",
+        "endpoint_id": 1,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": 0.5,
+        "mode": "auto",
+        "native_max_value": 10,
+        "native_min_value": 0.1,
+        "native_step": 0.1,
+        "native_unit_of_measurement": "°C"
+      }
+    ],
+    "select": [
+      {
+        "fallback_name": "Preset mode",
+        "unique_id": "**REDACTED**",
+        "migrate_unique_ids": [],
+        "platform": "select",
+        "class_name": "ZCLEnumSelectEntity",
+        "translation_key": "preset_mode",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "**REDACTED**",
+        "endpoint_id": 1,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "current_option": "Auto",
+        "enum": "PresetModeV05",
+        "options": [
+          "Auto",
+          "Manual"
+        ]
+      },
+      {
+        "fallback_name": "Working day",
+        "unique_id": "**REDACTED**",
+        "migrate_unique_ids": [],
+        "platform": "select",
+        "class_name": "ZCLEnumSelectEntity",
+        "translation_key": "working_day",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "**REDACTED**",
+        "endpoint_id": 1,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "current_option": "Five Two",
+        "enum": "WorkingDayV03",
+        "options": [
+          "Five Two",
+          "Six One",
+          "Seven"
+        ]
+      }
+    ],
+    "sensor": [
+      {
+        "fallback_name": null,
+        "unique_id": "**REDACTED**",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "LQISensor",
+        "translation_key": "lqi",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": "measurement",
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": false,
+        "enabled": false,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "**REDACTED**",
+        "endpoint_id": null,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": null,
+        "suggested_display_precision": null,
+        "unit": null
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "**REDACTED**",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "RSSISensor",
+        "translation_key": "rssi",
+        "translation_placeholders": null,
+        "device_class": "signal_strength",
+        "state_class": "measurement",
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": false,
+        "enabled": false,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "**REDACTED**",
+        "endpoint_id": null,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": null,
+        "suggested_display_precision": null,
+        "unit": "dBm"
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "**REDACTED**",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "ThermostatHVACAction",
+        "translation_key": "hvac_action",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": null,
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "**REDACTED**",
+        "endpoint_id": 1,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": "off",
+        "suggested_display_precision": null,
+        "unit": null
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "**REDACTED**",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "PiHeatingDemand",
+        "translation_key": "pi_heating_demand",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": "measurement",
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "**REDACTED**",
+        "endpoint_id": 1,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": null,
+        "suggested_display_precision": 0,
+        "unit": "%"
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "**REDACTED**",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "SetpointChangeSource",
+        "translation_key": "setpoint_change_source",
+        "translation_placeholders": null,
+        "device_class": "enum",
+        "state_class": null,
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "**REDACTED**",
+        "endpoint_id": 1,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": null,
+        "suggested_display_precision": null,
+        "unit": null,
+        "options": [
+          "Manual",
+          "Schedule",
+          "External"
+        ]
+      },
+      {
+        "fallback_name": null,
+        "unique_id": "**REDACTED**",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "SetpointChangeSourceTimestamp",
+        "translation_key": "setpoint_change_source_timestamp",
+        "translation_placeholders": null,
+        "device_class": "timestamp",
+        "state_class": null,
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "**REDACTED**",
+        "endpoint_id": 1,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": null,
+        "suggested_display_precision": null,
+        "unit": null
+      },
+      {
+        "fallback_name": "Schedule",
+        "unique_id": "**REDACTED**",
+        "migrate_unique_ids": [],
+        "platform": "sensor",
+        "class_name": "TuyaThermostatScheduleSensor",
+        "translation_key": "schedule",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "diagnostic",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [
+          "weekend_schedule",
+          "workday_schedule",
+          "working_day"
+        ],
+        "device_ieee": "**REDACTED**",
+        "endpoint_id": 1,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "native_value": "Configured",
+        "suggested_display_precision": null,
+        "unit": null,
+        "workday_schedule": [
+          {
+            "hour": 10,
+            "minute": 0,
+            "temperature": 20.0
+          },
+          {
+            "hour": 15,
+            "minute": 0,
+            "temperature": 16.0
+          },
+          {
+            "hour": 23,
+            "minute": 59,
+            "temperature": 16.0
+          },
+          {
+            "hour": 23,
+            "minute": 59,
+            "temperature": 16.0
+          },
+          {
+            "hour": 23,
+            "minute": 59,
+            "temperature": 16.0
+          },
+          {
+            "hour": 23,
+            "minute": 59,
+            "temperature": 16.0
+          }
+        ],
+        "weekend_schedule": [
+          {
+            "hour": 6,
+            "minute": 0,
+            "temperature": 17.0
+          },
+          {
+            "hour": 14,
+            "minute": 0,
+            "temperature": 15.0
+          }
+        ],
+        "working_day": "0",
+        "schedule_payload": null,
+        "schedule_error": null
+      }
+    ],
+    "switch": [
+      {
+        "fallback_name": "Child lock",
+        "unique_id": "**REDACTED**",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "ConfigurableAttributeSwitch",
+        "translation_key": "child_lock",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "**REDACTED**",
+        "endpoint_id": 1,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": false,
+        "inverted": false,
+        "attribute_name": "child_lock",
+        "invert_attribute_name": null,
+        "force_inverted": false,
+        "off_value": 0,
+        "on_value": 1
+      },
+      {
+        "fallback_name": "Frost protection",
+        "unique_id": "**REDACTED**",
+        "migrate_unique_ids": [],
+        "platform": "switch",
+        "class_name": "ConfigurableAttributeSwitch",
+        "translation_key": "frost_protection",
+        "translation_placeholders": null,
+        "device_class": null,
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "**REDACTED**",
+        "endpoint_id": 1,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "is_on": false,
+        "inverted": false,
+        "attribute_name": "frost_protection",
+        "invert_attribute_name": null,
+        "force_inverted": false,
+        "off_value": 0,
+        "on_value": 1
+      }
+    ],
+    "update": [
+      {
+        "fallback_name": null,
+        "unique_id": "**REDACTED**",
+        "migrate_unique_ids": [],
+        "platform": "update",
+        "class_name": "FirmwareUpdateEntity",
+        "translation_key": null,
+        "translation_placeholders": null,
+        "device_class": "firmware",
+        "state_class": null,
+        "entity_category": "config",
+        "entity_registry_enabled_default": true,
+        "enabled": true,
+        "primary": false,
+        "extra_state_attribute_names": [],
+        "device_ieee": "**REDACTED**",
+        "endpoint_id": 1,
+        "available": true,
+        "child_device_id": null,
+        "group_id": null,
+        "installed_version": "0x0000004a",
+        "in_progress": false,
+        "update_percentage": null,
+        "latest_version": null,
+        "release_summary": null,
+        "release_notes": null,
+        "release_url": null,
+        "supported_features": 23
+      }
+    ]
+  },
+  "child_devices": [],
+  "neighbors": [],
+  "routes": []
+}
