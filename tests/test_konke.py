@@ -5,8 +5,9 @@ from unittest import mock
 
 import pytest
 import zigpy.types as t
+from zigpy.zcl import foundation
 
-from tests.common import ZCL_IAS_MOTION_COMMAND, ClusterListener
+from tests.common import ZCL_IAS_MOTION_COMMAND, ClusterListener, wait_for_zigpy_tasks
 import zhaquirks
 from zhaquirks.const import (
     COMMAND_DOUBLE,
@@ -64,6 +65,38 @@ async def test_konke_motion(zigpy_device_from_quirk, quirk):
     assert len(occupancy_listener.attribute_updates) == 2
     assert occupancy_listener.attribute_updates[1][0] == 0x0000
     assert occupancy_listener.attribute_updates[1][1] == 0
+
+
+@pytest.mark.parametrize("frame_control, requested", ((0x09, True), (0x19, False)))
+async def test_motion_default_response(
+    zigpy_device_from_quirk, frame_control, requested
+):
+    """Test a motion report gets a default response only if it requests one."""
+
+    device = zigpy_device_from_quirk(zhaquirks.konke.motion.KonkeMotion)
+    cluster = device.endpoints[1].ias_zone
+
+    with mock.patch.object(cluster, "reply", mock.AsyncMock()) as reply:
+        hdr, args = cluster.deserialize(
+            bytes([frame_control]) + ZCL_IAS_MOTION_COMMAND[1:]
+        )
+        cluster.handle_message(hdr, args)
+        await wait_for_zigpy_tasks()
+
+    cluster._timer_handle.cancel()
+
+    assert reply.call_count == int(requested)
+
+    if requested:
+        assert reply.mock_calls[0].args[1:] == (
+            foundation.GeneralCommand.Default_Response,
+            foundation.GENERAL_COMMANDS[
+                foundation.GeneralCommand.Default_Response
+            ].schema,
+            ZONE_STATUS_CHANGE_COMMAND,
+            foundation.Status.SUCCESS,
+        )
+        assert reply.mock_calls[0].kwargs["tsn"] == hdr.tsn
 
 
 @pytest.mark.parametrize(

@@ -424,6 +424,9 @@ class MotionWithReset(_Motion):
             if self.send_occupancy_event:
                 self.endpoint.device.occupancy_bus.listener_event(OCCUPANCY_EVENT)
 
+        # Sends the default response, if the device requested one
+        super().handle_cluster_request(hdr, args, dst_addressing=dst_addressing)
+
 
 class MotionOnEvent(_Motion):
     """Motion based on received events from occupancy."""
