@@ -329,7 +329,7 @@ class TuyaPowerOnConfigCluster(LocalDataCluster):
                 ):
                     value = self._as_int(value)
 
-            clean_attributes[key] = value
+            clean_attributes[attr_name if attr_name is not None else key] = value
 
         result = await super().write_attributes(
             clean_attributes, manufacturer=manufacturer, **kwargs

@@ -123,7 +123,7 @@ async def test_power_on_write_sends_zeroed_payload_for_modes(
         await config.write_attributes(
             {
                 TuyaPowerOnConfigCluster.AttributeDefs.power_on_behavior.name: (
-                    PowerOnBehavior.Previous
+                    PowerOnBehavior.Previous.value
                 )
             }
         )
@@ -155,9 +155,13 @@ async def test_level_control_command_forces_instant_transition(
 
     with patch.object(level, "request", new_callable=AsyncMock) as request:
         await level.move_to_level_with_on_off(level=128, transition_time=30)
+        await level.command(
+            LevelControl.ServerCommandDefs.move_to_level_with_on_off.id, 64, 30
+        )
 
-    assert request.await_args.kwargs["level"] == 128
-    assert request.await_args.kwargs["transition_time"] == 0
+    assert request.await_args_list[0].kwargs["level"] == 128
+    assert request.await_args_list[0].kwargs["transition_time"] == 0
+    assert request.await_args_list[1].args[3:] == (64, 0)
 
 
 async def test_color_control_command_forces_instant_transition(
@@ -175,9 +179,91 @@ async def test_color_control_command_forces_instant_transition(
             color_y=30000,
             transition_time=30,
         )
+        await color.command(Color.ServerCommandDefs.move_to_color_temp.id, 333, 30)
 
     assert request.await_args_list[0].kwargs["color_temp_mireds"] == 333
     assert request.await_args_list[0].kwargs["transition_time"] == 0
     assert request.await_args_list[1].kwargs["color_x"] == 20000
     assert request.await_args_list[1].kwargs["color_y"] == 30000
     assert request.await_args_list[1].kwargs["transition_time"] == 0
+    assert request.await_args_list[2].args[3:] == (333, 0)
+
+
+async def test_power_on_write_accepts_attribute_keys_and_ignores_unknown(
+    zigpy_device_from_v2_quirk,
+):
+    """Test attribute-name, ZCLAttributeDef, integer, and unknown keys."""
+    device = _device(zigpy_device_from_v2_quirk)
+    config = device.endpoints[1].in_clusters[POWER_ON_CLUSTER_ID]
+    color = device.endpoints[1].in_clusters[Color.cluster_id]
+
+    with patch.object(color, "command", new_callable=AsyncMock) as command:
+        await config.write_attributes(
+            {
+                TuyaPowerOnConfigCluster.AttributeDefs.power_on_behavior: (
+                    PowerOnBehavior.Previous
+                )
+            }
+        )
+        await config.write_attributes(
+            {
+                TuyaPowerOnConfigCluster.AttributeDefs.power_on_brightness.id: 50,
+                0x9999: 1,
+            }
+        )
+
+    assert command.await_count == 2
+    assert (
+        config.get(TuyaPowerOnConfigCluster.AttributeDefs.power_on_behavior.name)
+        == PowerOnBehavior.Customized.value
+    )
+    assert (
+        config.get(TuyaPowerOnConfigCluster.AttributeDefs.power_on_brightness.name)
+        == 50
+    )
+
+
+def test_as_int_handles_none(zigpy_device_from_v2_quirk):
+    """Test _as_int falls back to the default for None."""
+    device = _device(zigpy_device_from_v2_quirk)
+    config = device.endpoints[1].in_clusters[POWER_ON_CLUSTER_ID]
+
+    assert config._as_int(None, 7) == 7
+
+
+async def test_power_on_write_without_color_cluster_logs_warning(
+    zigpy_device_from_v2_quirk, caplog
+):
+    """Test a missing Color Control cluster is handled without raising."""
+    device = _device(zigpy_device_from_v2_quirk)
+    config = device.endpoints[1].in_clusters[POWER_ON_CLUSTER_ID]
+    device.endpoints[1].in_clusters.pop(Color.cluster_id)
+
+    result = await config.write_attributes(
+        {TuyaPowerOnConfigCluster.AttributeDefs.power_on_behavior.name: 1}
+    )
+
+    assert result
+    assert "No Color Control cluster" in caplog.text
+
+
+async def test_power_on_write_command_failure_logs_warning(
+    zigpy_device_from_v2_quirk, caplog
+):
+    """Test a failed Tuya command is logged without raising."""
+    device = _device(zigpy_device_from_v2_quirk)
+    config = device.endpoints[1].in_clusters[POWER_ON_CLUSTER_ID]
+    color = device.endpoints[1].in_clusters[Color.cluster_id]
+
+    with patch.object(
+        color,
+        "command",
+        new_callable=AsyncMock,
+        side_effect=RuntimeError("delivery failed"),
+    ):
+        result = await config.write_attributes(
+            {TuyaPowerOnConfigCluster.AttributeDefs.power_on_behavior.name: 1}
+        )
+
+    assert result
+    assert "Failed to send power-on defaults" in caplog.text
