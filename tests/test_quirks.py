@@ -577,6 +577,49 @@ def test_custom_quirk_registration_error(tmp_path: Path, caplog) -> None:
         sys.modules.pop("mixed_remote", None)
 
 
+def test_custom_quirk_cloned_from_builtin_template(tmp_path: Path) -> None:
+    """Ensure a custom quirk cloned from a built-in template is purged on a reload."""
+
+    custom_quirks = tmp_path / "custom_zha_quirks"
+    custom_quirks.mkdir()
+
+    quirk_file = custom_quirks / "cloned_valve.py"
+    quirk_file.write_text(
+        "from zhaquirks.tuya.tuya_valve import gx02_base_quirk\n"
+        "\n"
+        "(\n"
+        "    gx02_base_quirk.clone()\n"
+        '    .applies_to("custom", "ClonedValve")\n'
+        "    .add_to_registry()\n"
+        ")\n"
+    )
+
+    def custom_entries() -> list:
+        return [
+            entry
+            for entry in zhaquirks.ZHA_DEVICE_REGISTRY
+            if entry.source.label == "(custom / ClonedValve)"
+        ]
+
+    with zhaquirks.ZHA_DEVICE_REGISTRY.preserve_state():
+        try:
+            zhaquirks.setup(custom_quirks_path=str(custom_quirks))
+
+            (entry,) = custom_entries()
+
+            # ZHA is reloaded after the custom quirk was removed
+            quirk_file.unlink()
+            zhaquirks.setup(custom_quirks_path=str(custom_quirks))
+
+            assert not custom_entries()
+
+            assert entry.source.file == str(quirk_file)
+            assert entry.source.line == 4
+            assert entry.source.module == "cloned_valve"
+        finally:
+            sys.modules.pop("cloned_valve", None)
+
+
 def test_register_pending_quirks_error_handling(
     monkeypatch: pytest.MonkeyPatch, caplog
 ) -> None:

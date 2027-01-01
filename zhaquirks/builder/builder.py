@@ -1706,4 +1706,13 @@ class QuirkBuilder:
         new_builder = deepcopy(self, memo={id(self.registry): self.registry})
         if omit_man_model_data:
             new_builder.manufacturer_model_metadata = []
+
+        # The clone belongs to the file cloning it, not to the one of its template: ZHA
+        # finds the custom quirks to remove on a reload by their file
+        current_frame: FrameType = inspect.currentframe()
+        caller: FrameType = current_frame.f_back
+        new_builder.quirk_file = pathlib.Path(caller.f_code.co_filename)
+        new_builder.quirk_file_line = caller.f_lineno
+        new_builder.quirk_module = caller.f_globals["__name__"]
+
         return new_builder
