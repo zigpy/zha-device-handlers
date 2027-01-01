@@ -4,11 +4,13 @@ import pytest
 from zha.application import Platform
 from zha.quirks import DEVICE_REGISTRY
 from zigpy.zcl.clusters.hvac import Thermostat
+from zigpy.zcl.clusters.measurement import TemperatureMeasurement
 
 from tests.zha_helpers import join_device_from_diagnostics, zha_gateway
 import zhaquirks
 from zhaquirks.danfoss.icon import (
     MAIN_CONTROLLER_ENDPOINT,
+    DanfossFloorSensorMode,
     DanfossIconDiagnosticsCluster,
     DanfossIconThermostatCluster,
     DanfossOutputStatus,
@@ -23,6 +25,10 @@ IEEE = "ab:cd:ef:12:34:56:78:90"
 INVALID_TEMPERATURE = -0x8000
 OUTPUT_STATUS = DanfossIconThermostatCluster.AttributeDefs.danfoss_output_status.id
 SYSTEM_MODE = Thermostat.AttributeDefs.system_mode.id
+MEASURED_VALUE = TemperatureMeasurement.AttributeDefs.measured_value.id
+FLOOR_SENSOR_MODE = (
+    DanfossIconThermostatCluster.AttributeDefs.danfoss_room_floor_sensor_mode.id
+)
 WATER_STATUS = (
     DanfossIconDiagnosticsCluster.AttributeDefs.danfoss_system_status_water.id
 )
@@ -106,20 +112,23 @@ async def test_running_state_read_timeout():
 
 
 async def test_invalid_temperature_report():
-    """A report of 0x8000 clears the room temperature instead of -327.68."""
+    """A report of 0x8000 clears the room temperature instead of -327.68.
+
+    Room 2 regulates the room air, so the climate entity shows it too.
+    """
     async with zha_gateway() as gateway:
         device = await _join(gateway)
-        thermostat = device.device.endpoints[1].thermostat
-        climate = _climate(device)
+        thermostat = device.device.endpoints[2].thermostat
+        climate = _climate(device, 2)
         room_temperature = device.get_platform_entity(
-            Platform.SENSOR, unique_id=f"{IEEE}-1-local_temperature"
+            Platform.SENSOR, unique_id=f"{IEEE}-2-local_temperature"
         )
 
         def temperatures():
             """Return the climate and room temperature sensor values."""
             return climate.current_temperature, room_temperature.native_value
 
-        assert temperatures() == (20.66, 20.66)
+        assert temperatures() == (19.01, 19.01)
 
         thermostat.update_attribute(
             Thermostat.AttributeDefs.local_temperature.id, INVALID_TEMPERATURE
@@ -284,3 +293,41 @@ async def test_floor_limits_only_with_floor_sensor():
         )
         assert floor_min.mode == "box"
         assert floor_min.native_value == 15.0
+
+
+async def test_floor_only_current_temperature():
+    """In floor only mode the climate entity shows the floor temperature."""
+    async with zha_gateway() as gateway:
+        device = await _join(gateway)
+        endpoint = device.device.endpoints[1]
+        climate = _climate(device)
+        room_temperature = device.get_platform_entity(
+            Platform.SENSOR, unique_id=f"{IEEE}-1-local_temperature"
+        )
+
+        # Room 1 is in floor only mode: floor 20.27, room air 20.66
+        assert climate.current_temperature == 20.27
+        assert room_temperature.native_value == 20.66
+
+        endpoint.temperature.update_attribute(MEASURED_VALUE, 2150)
+        assert climate.current_temperature == 21.5
+
+        endpoint.temperature.update_attribute(MEASURED_VALUE, INVALID_TEMPERATURE)
+        assert climate.current_temperature is None
+
+        endpoint.thermostat.update_attribute(
+            FLOOR_SENSOR_MODE, DanfossFloorSensorMode.Comfort
+        )
+        assert climate.current_temperature == 20.66
+
+
+async def test_comfort_mode_ignores_floor_temperature():
+    """Outside floor only mode, floor reports don't change the climate entity."""
+    async with zha_gateway() as gateway:
+        device = await _join(gateway)
+        climate = _climate(device, 4)
+
+        # Room 4 has a floor sensor (20.46) but regulates the room air (20.53)
+        device.device.endpoints[4].temperature.update_attribute(MEASURED_VALUE, 2500)
+
+        assert climate.current_temperature == 20.53

@@ -9,9 +9,8 @@ standard climate entities it exposes, per room:
 - Heating output (on/off), with reporting configured for 0x4110
 - Room status (no_error, missing_rt, floor_sensor_disconnected, ...)
 - Floor sensor mode
-- Floor min/max temperature (writable)
-- Room temperature (the room thermostat's reading, also shown on the climate
-  entity)
+- Floor min/max temperature (writable, only for rooms with a floor sensor)
+- Room temperature (the room thermostat's reading of the room air)
 
 and for the main controller (endpoint 232):
 
@@ -25,6 +24,10 @@ running_state, so the climate entities show hvac_action heating, cooling or
 idle. A room counts as cooling when its system mode is cool or, without a heat
 or cool system mode, when the controller reports cool water flow (0x4200).
 
+In floor only mode the controller regulates the floor temperature, so the
+climate entity then shows the floor sensor's temperature instead of the room
+air.
+
 The controller reports local_temperature 0x8000 (-327.68 degrees) for a room
 it has lost contact with. That value is dropped, so the room shows unknown
 instead of a temperature far below zero.
@@ -36,10 +39,16 @@ Icon Zigbee Radio Module and Icon2 Main Controller" (AM535029985638en).
 from typing import Final
 
 from zha.application.platforms import AttrConfig, ClusterConfig
+from zha.application.platforms.climate import Thermostat as ThermostatEntity
 from zha.application.platforms.number import NumberConfigurationEntity
 from zigpy import types as t
 import zigpy.exceptions
-from zigpy.zcl import AttributeUpdatedEvent
+from zigpy.zcl import (
+    AttributeReadEvent,
+    AttributeReportedEvent,
+    AttributeUpdatedEvent,
+    AttributeWrittenEvent,
+)
 from zigpy.zcl.clusters.general import PowerConfiguration
 from zigpy.zcl.clusters.homeautomation import Diagnostic
 from zigpy.zcl.clusters.hvac import Thermostat
@@ -429,17 +438,84 @@ class DanfossFloorLimitNumber(NumberConfigurationEntity):
 
     def _is_supported(self) -> bool:
         """Only create the entity for a room with a floor sensor."""
+        if _floor_temperature(self._cluster) is None:
+            return False
+        return super()._is_supported()
+
+
+def _floor_temperature(thermostat) -> int | None:
+    """Return a room's floor temperature, or None without a valid reading."""
+    floor_sensor = thermostat.endpoint.in_clusters.get(
+        TemperatureMeasurement.cluster_id
+    )
+    floor_temperature = (
+        floor_sensor.get(TemperatureMeasurement.AttributeDefs.measured_value.id)
+        if floor_sensor is not None
+        else None
+    )
+    if floor_temperature in (None, INVALID_FLOOR_TEMPERATURE):
+        return None
+    return floor_temperature
+
+
+class DanfossIconThermostat(ThermostatEntity):
+    """Room thermostat that shows the floor temperature in floor only mode.
+
+    In floor only mode the controller regulates the floor temperature, so the
+    current temperature is the floor sensor's instead of the room air.
+    """
+
+    _server_cluster_config = {
+        **ThermostatEntity._server_cluster_config,
+        TemperatureMeasurement.cluster_id: ClusterConfig(
+            attributes={
+                TemperatureMeasurement.AttributeDefs.measured_value: AttrConfig(
+                    read_on_startup=True
+                ),
+            },
+        ),
+    }
+
+    def _floor_only(self) -> bool:
+        """Return True if the room regulates the floor temperature."""
+        return (
+            self._cluster.get(
+                DanfossIconThermostatCluster.AttributeDefs.danfoss_room_floor_sensor_mode.id
+            )
+            == DanfossFloorSensorMode.Floor_only
+        )
+
+    @property
+    def current_temperature(self) -> float | None:
+        """Return the floor temperature in floor only mode, else the room's."""
+        if not self._floor_only():
+            return super().current_temperature
+        floor_temperature = _floor_temperature(self._cluster)
+        if floor_temperature is None:
+            return None
+        return floor_temperature / 100
+
+    def on_add(self) -> None:
+        """Also follow the floor sensor."""
+        super().on_add()
         floor_sensor = self._cluster.endpoint.in_clusters.get(
             TemperatureMeasurement.cluster_id
         )
-        floor_temperature = (
-            floor_sensor.get(TemperatureMeasurement.AttributeDefs.measured_value.id)
-            if floor_sensor is not None
-            else None
+        event_types = (
+            AttributeReadEvent,
+            AttributeReportedEvent,
+            AttributeUpdatedEvent,
+            AttributeWrittenEvent,
         )
-        if floor_temperature in (None, INVALID_FLOOR_TEMPERATURE):
-            return False
-        return super()._is_supported()
+        for event_type in event_types if floor_sensor is not None else ():
+            self._on_remove_callbacks.append(
+                floor_sensor.on_event(event_type.event_type, self._floor_updated)
+            )
+
+    def _floor_updated(self, event) -> None:
+        """Update the current temperature when the floor temperature changes."""
+        if self._floor_only():
+            self.maybe_emit_state_changed_event()
 
 
 # --- Quirk ------------------------------------------------------------------
@@ -472,6 +548,9 @@ def _add_room(builder: QuirkBuilder, ep: int) -> QuirkBuilder:
             translation_key="channel",
             translation_placeholders={"index": room},
             fallback_name=f"Channel {ep}",
+        )
+        .replaces_entity(
+            ThermostatEntity, DanfossIconThermostat, endpoint_id=ep, cluster_id=TH
         )
         .sensor(
             PowerConfiguration.AttributeDefs.battery_percentage_remaining.name,
