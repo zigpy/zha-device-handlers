@@ -1,0 +1,183 @@
+"""Tests for the Tuya TS0505B power-on defaults and transition quirks."""
+
+from unittest.mock import AsyncMock, patch
+
+from zigpy.zcl import ClusterType
+from zigpy.zcl.clusters.general import LevelControl, OnOff
+from zigpy.zcl.clusters.lighting import Color
+
+import zhaquirks
+from zhaquirks.tuya.ts0505b_power_on import (
+    POWER_ON_CLUSTER_ID,
+    PowerOnBehavior,
+    PowerOnColorMode,
+    TuyaColorCluster,
+    TuyaLevelControl,
+    TuyaPowerOnConfigCluster,
+)
+
+zhaquirks.setup()
+
+
+def _device(zigpy_device_from_v2_quirk):
+    """Return a quirked TS0505B device with its light clusters."""
+    return zigpy_device_from_v2_quirk(
+        "_TZ3210_cjnogdm9",
+        "TS0505B",
+        cluster_ids={
+            1: {
+                OnOff.cluster_id: ClusterType.Server,
+                LevelControl.cluster_id: ClusterType.Server,
+                Color.cluster_id: ClusterType.Server,
+            }
+        },
+    )
+
+
+async def test_power_on_write_sends_custom_color_temperature_payload(
+    zigpy_device_from_v2_quirk,
+):
+    """Test white-mode power-on defaults are sent using the Tuya command."""
+    device = _device(zigpy_device_from_v2_quirk)
+    config = device.endpoints[1].in_clusters[POWER_ON_CLUSTER_ID]
+    color = device.endpoints[1].in_clusters[Color.cluster_id]
+    assert isinstance(config, TuyaPowerOnConfigCluster)
+    assert isinstance(color, TuyaColorCluster)
+
+    with patch.object(color, "command", new_callable=AsyncMock) as command:
+        await config.write_attributes(
+            {
+                TuyaPowerOnConfigCluster.AttributeDefs.power_on_color_temperature.name: 2700,
+                TuyaPowerOnConfigCluster.AttributeDefs.power_on_brightness.name: 78,
+            }
+        )
+
+    command.assert_awaited_once()
+    args = command.await_args.args
+    assert args[0] == TuyaColorCluster.ServerCommandDefs.tuya_on_start_up.id
+    assert args[1] == PowerOnBehavior.Customized.value * 256
+    assert list(args[2]) == [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0x03,
+        0x0C,  # 78% brightness -> 780
+        0x01,
+        0x76,  # 2700 K -> 374
+    ]
+    assert (
+        config.get(TuyaPowerOnConfigCluster.AttributeDefs.power_on_behavior.name)
+        == PowerOnBehavior.Customized.value
+    )
+
+
+async def test_power_on_write_sends_custom_color_payload(
+    zigpy_device_from_v2_quirk,
+):
+    """Test colour-mode power-on defaults are sent using the Tuya command."""
+    device = _device(zigpy_device_from_v2_quirk)
+    config = device.endpoints[1].in_clusters[POWER_ON_CLUSTER_ID]
+    color = device.endpoints[1].in_clusters[Color.cluster_id]
+
+    with patch.object(color, "command", new_callable=AsyncMock) as command:
+        await config.write_attributes(
+            {
+                TuyaPowerOnConfigCluster.AttributeDefs.power_on_color_mode.name: (
+                    PowerOnColorMode.Color
+                ),
+                TuyaPowerOnConfigCluster.AttributeDefs.power_on_hue.name: 200,
+                TuyaPowerOnConfigCluster.AttributeDefs.power_on_saturation.name: 50,
+                TuyaPowerOnConfigCluster.AttributeDefs.power_on_brightness.name: 100,
+            }
+        )
+
+    args = command.await_args.args
+    assert args[0] == TuyaColorCluster.ServerCommandDefs.tuya_on_start_up.id
+    assert args[1] == PowerOnBehavior.Customized.value * 256
+    assert list(args[2]) == [
+        0x00,
+        0xC8,  # hue 200
+        0x01,
+        0xF4,  # saturation 50% -> 500
+        0x03,
+        0xE8,  # brightness 100% -> 1000
+        0,
+        0,
+        0,
+        0,
+    ]
+
+
+async def test_power_on_write_sends_zeroed_payload_for_modes(
+    zigpy_device_from_v2_quirk,
+):
+    """Test previous and initial modes send a zeroed data payload."""
+    device = _device(zigpy_device_from_v2_quirk)
+    config = device.endpoints[1].in_clusters[POWER_ON_CLUSTER_ID]
+    color = device.endpoints[1].in_clusters[Color.cluster_id]
+
+    with patch.object(color, "command", new_callable=AsyncMock) as command:
+        await config.write_attributes(
+            {
+                TuyaPowerOnConfigCluster.AttributeDefs.power_on_behavior.name: (
+                    PowerOnBehavior.Previous
+                )
+            }
+        )
+        await config.write_attributes(
+            {
+                TuyaPowerOnConfigCluster.AttributeDefs.power_on_behavior.name: (
+                    PowerOnBehavior.Initial
+                )
+            }
+        )
+
+    assert [list(call.args[2]) for call in command.await_args_list] == [
+        [0] * 10,
+        [0] * 10,
+    ]
+    assert [call.args[1] for call in command.await_args_list] == [
+        PowerOnBehavior.Previous.value * 256,
+        PowerOnBehavior.Initial.value * 256,
+    ]
+
+
+async def test_level_control_command_forces_instant_transition(
+    zigpy_device_from_v2_quirk,
+):
+    """Test Level Control commands clamp transition_time to zero."""
+    device = _device(zigpy_device_from_v2_quirk)
+    level = device.endpoints[1].in_clusters[LevelControl.cluster_id]
+    assert isinstance(level, TuyaLevelControl)
+
+    with patch.object(level, "request", new_callable=AsyncMock) as request:
+        await level.move_to_level_with_on_off(level=128, transition_time=30)
+
+    assert request.await_args.kwargs["level"] == 128
+    assert request.await_args.kwargs["transition_time"] == 0
+
+
+async def test_color_control_command_forces_instant_transition(
+    zigpy_device_from_v2_quirk,
+):
+    """Test Color Control commands clamp transition_time to zero."""
+    device = _device(zigpy_device_from_v2_quirk)
+    color = device.endpoints[1].in_clusters[Color.cluster_id]
+    assert isinstance(color, TuyaColorCluster)
+
+    with patch.object(color, "request", new_callable=AsyncMock) as request:
+        await color.move_to_color_temp(color_temp_mireds=333, transition_time=30)
+        await color.move_to_color(
+            color_x=20000,
+            color_y=30000,
+            transition_time=30,
+        )
+
+    assert request.await_args_list[0].kwargs["color_temp_mireds"] == 333
+    assert request.await_args_list[0].kwargs["transition_time"] == 0
+    assert request.await_args_list[1].kwargs["color_x"] == 20000
+    assert request.await_args_list[1].kwargs["color_y"] == 30000
+    assert request.await_args_list[1].kwargs["transition_time"] == 0
