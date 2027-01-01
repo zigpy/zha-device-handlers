@@ -84,6 +84,7 @@ async def test_motion_default_response(
         await wait_for_zigpy_tasks()
 
     cluster._timer_handle.cancel()
+    device.endpoints[1].occupancy._timer_handle.cancel()
 
     assert reply.call_count == int(requested)
 
