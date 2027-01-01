@@ -265,3 +265,22 @@ async def test_running_state_without_output_status():
 
         assert thermostat.get(OUTPUT_STATUS) is None
         assert thermostat.get("running_state") == running_state
+
+
+async def test_floor_limits_only_with_floor_sensor():
+    """Floor min/max are only created for rooms whose floor sensor reports."""
+    async with zha_gateway() as gateway:
+        device = await _join(gateway)
+        floor_limits = {
+            unique_id.split("-")[1]
+            for (platform, unique_id) in device.platform_entities
+            if platform == Platform.NUMBER and "danfoss_floor_m" in unique_id
+        }
+
+        # Rooms 1, 3, 4, 7, 9 and 11 have a floor sensor, the others report 0x8000
+        assert floor_limits == {"1", "3", "4", "7", "9", "11"}
+        floor_min = device.get_platform_entity(
+            Platform.NUMBER, unique_id=f"{IEEE}-1-danfoss_floor_min_setpoint"
+        )
+        assert floor_min.mode == "box"
+        assert floor_min.native_value == 15.0

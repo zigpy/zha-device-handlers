@@ -35,12 +35,15 @@ Icon Zigbee Radio Module and Icon2 Main Controller" (AM535029985638en).
 
 from typing import Final
 
+from zha.application.platforms import AttrConfig, ClusterConfig
+from zha.application.platforms.number import NumberConfigurationEntity
 from zigpy import types as t
 import zigpy.exceptions
 from zigpy.zcl import AttributeUpdatedEvent
 from zigpy.zcl.clusters.general import PowerConfiguration
 from zigpy.zcl.clusters.homeautomation import Diagnostic
 from zigpy.zcl.clusters.hvac import Thermostat
+from zigpy.zcl.clusters.measurement import TemperatureMeasurement
 from zigpy.zcl.foundation import DataTypeId, ZCLAttributeDef
 
 from zhaquirks.builder import (
@@ -388,10 +391,67 @@ class DanfossIconDiagnosticsCluster(CustomCluster, Diagnostic):
                     thermostat.update_running_state()
 
 
+# --- Entities ---------------------------------------------------------------
+
+INVALID_FLOOR_TEMPERATURE: Final = -0x8000
+
+
+class DanfossFloorLimitNumber(NumberConfigurationEntity):
+    """Floor min/max temperature, only created for rooms with a floor sensor.
+
+    Every room reports a floor min/max, but they only matter with a floor sensor.
+    The room's TemperatureMeasurement cluster is the floor sensor, which reports
+    0x8000 when the room has none.
+    """
+
+    _attr_native_step = 0.5
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _multiplier = 0.01
+    _server_cluster_config = {
+        Thermostat.cluster_id: ClusterConfig(
+            attributes={
+                DanfossIconThermostatCluster.AttributeDefs.danfoss_floor_min_setpoint: (
+                    AttrConfig(read_on_startup=True)
+                ),
+                DanfossIconThermostatCluster.AttributeDefs.danfoss_floor_max_setpoint: (
+                    AttrConfig(read_on_startup=True)
+                ),
+            },
+        ),
+        TemperatureMeasurement.cluster_id: ClusterConfig(
+            attributes={
+                TemperatureMeasurement.AttributeDefs.measured_value: AttrConfig(
+                    read_on_startup=True
+                ),
+            },
+        ),
+    }
+
+    def _is_supported(self) -> bool:
+        """Only create the entity for a room with a floor sensor."""
+        floor_sensor = self._cluster.endpoint.in_clusters.get(
+            TemperatureMeasurement.cluster_id
+        )
+        floor_temperature = (
+            floor_sensor.get(TemperatureMeasurement.AttributeDefs.measured_value.id)
+            if floor_sensor is not None
+            else None
+        )
+        if floor_temperature in (None, INVALID_FLOOR_TEMPERATURE):
+            return False
+        return super()._is_supported()
+
+
 # --- Quirk ------------------------------------------------------------------
 
 TH: Final = Thermostat.cluster_id
 DIAG: Final = Diagnostic.cluster_id
+FLOOR_MIN: Final = (
+    DanfossIconThermostatCluster.AttributeDefs.danfoss_floor_min_setpoint.name
+)
+FLOOR_MAX: Final = (
+    DanfossIconThermostatCluster.AttributeDefs.danfoss_floor_max_setpoint.name
+)
 HOURLY_ON_CHANGE: Final = ReportingConfig(
     min_interval=0, max_interval=3600, reportable_change=1
 )
@@ -474,27 +534,27 @@ def _add_room(builder: QuirkBuilder, ep: int) -> QuirkBuilder:
             translation_key="floor_sensor_mode",
             fallback_name="Floor sensor mode",
         )
-        .number(
-            DanfossIconThermostatCluster.AttributeDefs.danfoss_floor_min_setpoint.name,
-            TH,
+        .adds_entity(
+            DanfossFloorLimitNumber,
             endpoint_id=ep,
+            cluster_id=TH,
+            attribute_name=FLOOR_MIN,
             min_value=5,
             max_value=35,
-            step=0.5,
-            multiplier=0.01,
-            unit=UnitOfTemperature.CELSIUS,
+            mode="box",
+            unique_id_suffix=FLOOR_MIN,
             translation_key="floor_min_temperature",
             fallback_name="Floor min temperature",
         )
-        .number(
-            DanfossIconThermostatCluster.AttributeDefs.danfoss_floor_max_setpoint.name,
-            TH,
+        .adds_entity(
+            DanfossFloorLimitNumber,
             endpoint_id=ep,
+            cluster_id=TH,
+            attribute_name=FLOOR_MAX,
             min_value=15,
             max_value=35,
-            step=0.5,
-            multiplier=0.01,
-            unit=UnitOfTemperature.CELSIUS,
+            mode="box",
+            unique_id_suffix=FLOOR_MAX,
             translation_key="floor_max_temperature",
             fallback_name="Floor max temperature",
         )
