@@ -1,4 +1,9 @@
-"""Frient Electricity Meter Interface P1 variant."""
+"""Frient Electricity Meter Interface P1 variant.
+
+Endpoint 2 is the electricity meter. Endpoints 64 to 67 are for other meters connected
+to it, e.g. a gas meter. ZHA creates no metering entities for the unused ones, as their
+unit of measure is invalid (0xFF).
+"""
 
 from zha.application.platforms.sensor import (
     Tier1SmartEnergySummation,
@@ -25,13 +30,6 @@ from zhaquirks.builder import QuirkBuilder
         cluster_id=Metering.cluster_id,
         unique_id_suffix="1794-tier2_summation_delivered",
     )
-    # These endpoints are duplicates and completely broken: each one is a "mirror" of
-    # endpoint 2 and will set up duplicate attribute reporting for every attribute, the
-    # attribute reports will instead be emitted from endpoint 2!
-    .prevent_default_entity_creation(endpoint_id=64)
-    .prevent_default_entity_creation(endpoint_id=65)
-    .prevent_default_entity_creation(endpoint_id=66)
-    .prevent_default_entity_creation(endpoint_id=67)
     # No need for battery entity as the device is powered from the meter.
     .prevent_default_entity_creation(
         endpoint_id=2,
